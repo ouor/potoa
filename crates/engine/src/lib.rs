@@ -30,6 +30,8 @@ use potoa_core::{
 };
 use potoa_store::Store;
 
+use crate::jobs::{Models, Scheduler};
+
 pub use events::{Event, EventSink};
 
 /// The outside world, chosen by `src-tauri` or by a test.
@@ -47,18 +49,19 @@ pub struct Ports {
 }
 
 /// What commands and background work both use.
-#[allow(dead_code)] // Until the first commands exist.
 pub(crate) struct Context {
     pub store: Arc<Store>,
     pub ports: Ports,
     pub events: Arc<dyn EventSink>,
     /// Small pictures. May be deleted at any time.
+    #[allow(dead_code)] // Until the pictures exist.
     pub cache: PathBuf,
+    pub models: Models,
 }
 
-#[allow(dead_code)] // As above.
 pub struct Engine {
     pub(crate) context: Arc<Context>,
+    pub(crate) jobs: Scheduler,
 }
 
 impl Engine {
@@ -68,13 +71,16 @@ impl Engine {
         events: Arc<dyn EventSink>,
         cache: PathBuf,
     ) -> AppResult<Self> {
+        let models = Models::new(ports.models.clone());
         let context = Arc::new(Context {
             store,
             ports,
             events,
             cache,
+            models,
         });
-        Ok(Self { context })
+        let jobs = Scheduler::new(context.clone())?;
+        Ok(Self { context, jobs })
     }
 }
 

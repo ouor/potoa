@@ -14,6 +14,7 @@ workspace = true
 potoa-core.workspace = true
 potoa-store.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 specta.workspace = true
 specta-typescript.workspace = true
 tracing.workspace = true

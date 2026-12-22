@@ -1,5 +1,9 @@
 //! What runs in the background (PRD RUN-5 to 10, S11). Scheduling: ARCHITECTURE.md 5.
-#![allow(dead_code)] // Until the scheduler calls it.
+
+mod models;
+pub(crate) mod plan;
+mod scheduler;
+mod tagging;
 
 use std::sync::Arc;
 
@@ -7,10 +11,15 @@ use potoa_core::{
     AppError, AppResult, ErrorCode,
     ids::{JobId, PhotoId},
 };
+use potoa_store::jobs as rows;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::{Context, Engine};
+use self::tagging::Tagging;
+use crate::{Context, Engine, trial::is_ready};
+
+pub(crate) use models::Models;
+pub(crate) use scheduler::Scheduler;
 
 /// A background job as the scheduler sees it: something that does the next bit.
 ///
@@ -50,15 +59,14 @@ pub(crate) struct Progress {
 /// Only reads the database: also used to show the progress of a job that is not running.
 /// `scope` is what the job was started with, as JSON.
 pub(crate) fn open(
-    _context: &Arc<Context>,
-    _job: JobId,
+    context: &Arc<Context>,
+    job: JobId,
     kind: JobKind,
-    _scope: &str,
+    scope: &str,
 ) -> AppResult<Box<dyn Work>> {
     match kind {
         JobKind::Import => Err(AppError::not_implemented("jobs.import")),
-        JobKind::Trial => Err(AppError::not_implemented("jobs.trial")),
-        JobKind::Tags => Err(AppError::not_implemented("jobs.tags")),
+        JobKind::Trial | JobKind::Tags => Ok(Box::new(Tagging::open(context.clone(), job, kind, scope)?)),
         JobKind::Faces => Err(AppError::not_implemented("jobs.faces")),
         JobKind::Save => Err(AppError::not_implemented("jobs.save")),
         JobKind::Restore => Err(AppError::not_implemented("jobs.restore")),
@@ -136,6 +144,33 @@ pub enum IdleState {
     AllDone,
 }
 
+impl JobKind {
+    const ALL: [Self; 6] = [
+        Self::Import,
+        Self::Trial,
+        Self::Tags,
+        Self::Faces,
+        Self::Save,
+        Self::Restore,
+    ];
+
+    /// As in the database.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Import => "import",
+            Self::Trial => "trial",
+            Self::Tags => "tags",
+            Self::Faces => "faces",
+            Self::Save => "save",
+            Self::Restore => "restore",
+        }
+    }
+
+    fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.name() == name)
+    }
+}
+
 impl JobsOverview {
     /// Whether closing the window would stop something.
     pub fn is_working(&self) -> bool {
@@ -154,48 +189,70 @@ pub enum ResumeMode {
     WithoutGpu,
 }
 
+impl Context {
+    pub(crate) fn describe_jobs(&self, jobs: Vec<Job>) -> AppResult<JobsOverview> {
+        let identity = self.ports.models.decision_identity();
+        Ok(self.store.read(|db| {
+            let state = rows::library_state(db)?;
+            let idle = if !state.has_folder {
+                IdleState::NoFolder
+            } else if !is_ready(db)? {
+                IdleState::Imported
+            } else if jobs.is_empty() && plan::Plan::library(db, &identity)?.queue.is_empty() {
+                IdleState::AllDone
+            } else {
+                IdleState::TrialDone
+            };
+            Ok(JobsOverview {
+                jobs,
+                idle,
+                photos: state.photos,
+            })
+        })?)
+    }
+}
+
 impl Engine {
     /// Queues a job. While the same kind with the same scope is open, that job goes on
-    /// instead. `photos` fixes the set of photos in `job_photo`.
+    /// instead. `photos` fixes the set of photos in `job_photo`. Writes to the database, so
+    /// never call it inside a transaction.
     pub(crate) fn start_job(
         &self,
-        _kind: JobKind,
-        _scope: &impl Serialize,
-        _photos: Option<&[PhotoId]>,
+        kind: JobKind,
+        scope: &impl Serialize,
+        photos: Option<&[PhotoId]>,
     ) -> AppResult<JobId> {
-        Err(AppError::not_implemented("jobs.start_job"))
+        let scope =
+            serde_json::to_string(scope).map_err(|_| AppError::new(ErrorCode::Internal, "job scope"))?;
+        self.jobs.start(kind, scope, photos)
     }
 
     pub fn get_jobs(&self) -> AppResult<JobsOverview> {
-        Err(AppError::not_implemented("jobs.get_jobs"))
+        self.context.describe_jobs(self.jobs.jobs())
     }
 
     /// Returns at once. The request in flight still finishes and is kept.
-    pub fn pause_job(&self, _job: JobId) -> AppResult<()> {
-        Err(AppError::not_implemented("jobs.pause_job"))
+    pub fn pause_job(&self, job: JobId) -> AppResult<()> {
+        self.jobs.pause(job)
     }
 
-    pub fn resume_job(&self, _job: JobId, _mode: ResumeMode) -> AppResult<()> {
-        Err(AppError::not_implemented("jobs.resume_job"))
+    pub fn resume_job(&self, job: JobId, mode: ResumeMode) -> AppResult<()> {
+        self.jobs.resume(job, mode)
     }
 
-    pub fn cancel_job(&self, _job: JobId) -> AppResult<()> {
-        Err(AppError::not_implemented("jobs.cancel_job"))
+    pub fn cancel_job(&self, job: JobId) -> AppResult<()> {
+        self.jobs.cancel(job)
     }
 
     /// Finds and groups faces in all photos that lack it.
     pub fn start_faces(&self) -> AppResult<JobId> {
-        Err(AppError::not_implemented("jobs.start_faces"))
+        self.start_job(JobKind::Faces, &(), None)
     }
 
-    /// Analyzes the photos found since the last run: built-in tags and tags applied to
-    /// everything. Only these photos, even if more arrive meanwhile.
-    pub fn start_new_photos(&self) -> AppResult<JobId> {
-        Err(AppError::not_implemented("jobs.start_new_photos"))
-    }
-
-    /// Pauses everything and waits for requests in flight, before the window closes.
+    /// Ends the work of this run and waits for requests in flight, before the window
+    /// closes. Open jobs are found again as interrupted at the next start.
     pub fn stop_all(&self) -> AppResult<()> {
-        Err(AppError::not_implemented("jobs.stop_all"))
+        self.jobs.stop();
+        Ok(())
     }
 }
