@@ -33,8 +33,10 @@
   let others = $state.raw<Props["others"]>(null);
   let found = $state(0);
   let sums = $state.raw<{ everything: ApplyEstimate; search: ApplyEstimate | null } | null>(null);
+  // Derived, so that other props cannot start it again.
+  const isOpen = $derived(open);
   $effect(() => {
-    if (open) return untrack(prepare);
+    if (isOpen) return untrack(prepare);
   });
   function prepare() {
     tags = askedTags;

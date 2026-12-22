@@ -213,6 +213,15 @@
     return answer.value === unknownOf(tag)?.id ? null : (answer.value ?? -1);
   });
 
+  /** Closes what is open here before the screen itself. */
+  function escape(event: KeyboardEvent) {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    if (picking !== null) picking = null;
+    else if (editing) closeEditor();
+    else return;
+    event.preventDefault();
+  }
+
   function describe(photo: PhotoId, index: number) {
     const start = first.get(photo);
     const value = start?.state === "unsure" ? "애매" : labelOf(start?.value);
@@ -237,7 +246,8 @@
   });
 </script>
 
-<section class={{ editing }} aria-label="{tag.name} 시험 결과">
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<section class={{ editing }} aria-label="{tag.name} 시험 결과" onkeydown={escape}>
   <div class="photos">
     {#if comparison}
       {const {
