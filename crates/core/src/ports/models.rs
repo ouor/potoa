@@ -1,6 +1,11 @@
 use std::{collections::BTreeMap, time::Duration};
 
-use crate::{AppResult, criteria::TagDefinition, tag::TagKind};
+use crate::{
+    AppResult,
+    builtin::{BuiltinTag, BuiltinValue},
+    criteria::TagDefinition,
+    tag::TagKind,
+};
 
 /// Model settings that change answers. Every answer is stored with them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,6 +28,18 @@ pub struct Question {
     pub instructions: String,
     /// Value key to criterion, in order. A yes/no question may have none.
     pub options: Vec<(String, String)>,
+}
+
+impl From<&BuiltinTag> for Question {
+    fn from(tag: &BuiltinTag) -> Self {
+        let option = |value: &BuiltinValue| Some((value.key.to_owned(), value.criterion?.to_owned()));
+        Self {
+            key: tag.key.to_owned(),
+            kind: tag.kind,
+            instructions: tag.question.to_owned(),
+            options: tag.values.iter().filter_map(option).collect(),
+        }
+    }
 }
 
 /// Uncalibrated for our photos, so it is stored and never shown as a promise.
@@ -65,15 +82,27 @@ pub trait DraftSession: Send {
     ) -> AppResult<TagDefinition>;
 }
 
+/// One photo the user decided about.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Feedback {
     pub model_answer: String,
     pub human_answer: String,
 }
 
+/// Which model answers. A change makes old answers outdated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelIdentity {
+    /// Names and pinned versions, which stand for exact files.
+    pub model: String,
+    pub runtime: String,
+    /// Raised when the shape of requests changes.
+    pub prompt_version: u32,
+}
+
 /// Starts models. The engine's AI lane owns the only session, so there is never more
 /// than one model on the GPU.
 pub trait ModelHost: Send + Sync {
+    fn decision_identity(&self) -> ModelIdentity;
     /// Returns after the warm-up request, which can take 20 seconds and more.
     fn start_decision(
         &self,
