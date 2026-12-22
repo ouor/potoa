@@ -25,10 +25,10 @@ use tauri_specta::Event as _;
 use crate::{commands::AppEvent, log};
 
 /// `POTOA_DEV_DATA`: another data folder for a second app that runs beside the first one,
-/// for tests. Only in debug builds.
+/// for tests. Release builds know it too, so that an installer can be tried on a PC where
+/// the app is in use.
 pub fn dev_data() -> Option<PathBuf> {
-    let folder = std::env::var_os("POTOA_DEV_DATA").map(PathBuf::from);
-    folder.filter(|_| cfg!(debug_assertions))
+    std::env::var_os("POTOA_DEV_DATA").map(PathBuf::from)
 }
 
 /// Debug builds take the `test` folder of the repository as the first photo folder, without
@@ -64,7 +64,10 @@ impl Folders {
                 downloaded: assets,
             }
         } else {
-            let data = app.path().app_local_data_dir()?;
+            let data = match dev_data() {
+                Some(folder) => folder,
+                None => app.path().app_local_data_dir()?,
+            };
             Self {
                 bundled: app.path().resource_dir()?,
                 downloaded: data.clone(),
