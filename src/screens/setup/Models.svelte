@@ -163,12 +163,19 @@
       <p class="meta">끊겨도 받은 곳부터 이어서 받아요</p>
     </div>
     <div class="buttons">
+      <!-- Only the drafts are left, and they can arrive later. -->
+      {#if ready}{@render onward()}{/if}
       <Button size="l" onclick={() => models.cancel()}>받기 취소</Button>
     </div>
   {:else if problem}
     <Notice tone="danger" title={problem.title} text={problem.help} />
     <div class="buttons">
-      <Button variant="primary" size="l" onclick={() => models.download(ids)}>
+      {#if ready}{@render onward()}{/if}
+      <Button
+        variant={ready ? "secondary" : "primary"}
+        size="l"
+        onclick={() => models.download(ids)}
+      >
         {problem.button}
       </Button>
       <Button variant="ghost" size="l" disabled={registering} onclick={chooseFile}>
@@ -186,11 +193,7 @@
         {/snippet}
       </Notice>
     {/if}
-    <div class="buttons">
-      <Button variant="primary" size="l" onclick={next}>
-        {setup.reached ? "다음" : "태그 화면으로"}
-      </Button>
-    </div>
+    <div class="buttons">{@render onward()}</div>
   {:else}
     <div class="choices">
       {#if drafts && !drafts.ready && !draftsStarted}
@@ -225,6 +228,12 @@
     </div>
   {/if}
 {/if}
+
+{#snippet onward()}
+  <Button variant="primary" size="l" onclick={next}>
+    {setup.reached ? "다음" : "태그 화면으로"}
+  </Button>
+{/snippet}
 
 <Dialog
   open={reading !== null}
