@@ -1,8 +1,11 @@
 //! What runs in the background (PRD RUN-5 to 10, S11). Scheduling: ARCHITECTURE.md 5.
 
+mod faces;
 mod models;
+mod photo;
 pub(crate) mod plan;
 mod scheduler;
+mod speed;
 mod tagging;
 
 use std::sync::Arc;
@@ -15,7 +18,7 @@ use potoa_store::jobs as rows;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use specta::Type;
 
-use self::tagging::Tagging;
+use self::{faces::FindFaces, tagging::Tagging};
 use crate::{Context, Engine, import::Import, trial::is_ready};
 
 pub(crate) use models::Models;
@@ -67,7 +70,7 @@ pub(crate) fn open(
     match kind {
         JobKind::Import => Ok(Box::new(Import::new(context.clone(), read_scope(scope)?))),
         JobKind::Trial | JobKind::Tags => Ok(Box::new(Tagging::open(context.clone(), job, kind, scope)?)),
-        JobKind::Faces => Err(AppError::not_implemented("jobs.faces")),
+        JobKind::Faces => Ok(Box::new(FindFaces::open(context.clone(), job)?)),
         JobKind::Save => Err(AppError::not_implemented("jobs.save")),
         JobKind::Restore => Err(AppError::not_implemented("jobs.restore")),
     }
@@ -193,7 +196,22 @@ pub enum ResumeMode {
     WithoutGpu,
 }
 
+/// The scope `()` as JSON.
+const NO_SCOPE: &str = "null";
+
 impl Context {
+    /// Whether there is something to do for a face job and the user wants it.
+    pub(crate) fn lacks_faces(&self) -> AppResult<bool> {
+        Ok(self.ports.faces.is_some()
+            && self.settings()?.faces_enabled
+            && !self.store.read(potoa_store::faces::not_scanned)?.is_empty())
+    }
+
+    /// Once the first photos are done, new ones wait until the user asks (PRD IMP-8).
+    fn looks_for_faces_after_import(&self) -> AppResult<bool> {
+        Ok(!self.store.read(is_ready)? && self.lacks_faces()?)
+    }
+
     pub(crate) fn describe_jobs(&self, jobs: Vec<Job>) -> AppResult<JobsOverview> {
         let identity = self.ports.models.decision_identity();
         Ok(self.store.read(|db| {
@@ -248,8 +266,12 @@ impl Engine {
         self.jobs.cancel(job)
     }
 
-    /// Finds and groups faces in all photos that lack it.
+    /// Finds and groups faces in all photos that lack it. Before the first trial this
+    /// starts by itself after an import, and later together with [`Engine::start_new_photos`].
     pub fn start_faces(&self) -> AppResult<JobId> {
+        if !self.get_settings()?.faces_enabled {
+            return Err(AppError::invalid("facesEnabled", "switched off"));
+        }
         self.start_job(JobKind::Faces, &(), None)
     }
 

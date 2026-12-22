@@ -285,7 +285,7 @@ impl Engine {
     }
 
     /// Analyzes the photos found since the last run: built-in tags and tags applied to
-    /// everything. Only these photos, even if more arrive meanwhile.
+    /// everything. Only these photos, even if more arrive meanwhile. Also looks for faces.
     pub fn start_new_photos(&self) -> AppResult<JobId> {
         self.require_trial()?;
         let identity = self.context.ports.models.decision_identity();
@@ -294,7 +294,11 @@ impl Engine {
             questions: Questions::Library,
             fixed: true,
         };
-        self.start_job(JobKind::Tags, &scope, Some(&plan.photo_ids()))
+        let job = self.start_job(JobKind::Tags, &scope, Some(&plan.photo_ids()))?;
+        if self.context.lacks_faces()? {
+            self.start_faces()?;
+        }
+        Ok(job)
     }
 
     fn require_trial(&self) -> AppResult<()> {

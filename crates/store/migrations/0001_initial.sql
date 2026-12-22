@@ -286,7 +286,8 @@ CREATE TABLE face_scan (
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE face (
-    id         INTEGER PRIMARY KEY,
+    -- Never used again: the window keeps pictures of faces by this number.
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
     photo_id   INTEGER NOT NULL REFERENCES photo ON DELETE CASCADE,
     setup_id   INTEGER NOT NULL REFERENCES analysis_setup,
     cluster_id INTEGER REFERENCES face_cluster,
@@ -301,14 +302,33 @@ CREATE TABLE face (
 CREATE INDEX face_photo ON face (photo_id);
 CREATE INDEX face_cluster_faces ON face (cluster_id);
 
--- "Same person?" answers, kept between faces so that they survive regrouping.
+-- "Same person?" answers, kept between one face of each side so that they survive
+-- regrouping. "Same" joins the groups instead.
 CREATE TABLE face_pair_answer (
     face_a INTEGER NOT NULL REFERENCES face ON DELETE CASCADE,
     face_b INTEGER NOT NULL REFERENCES face ON DELETE CASCADE,
-    answer TEXT NOT NULL CHECK (answer IN ('same', 'different', 'unknown')),
+    answer TEXT NOT NULL CHECK (answer IN ('different', 'unknown')),
     PRIMARY KEY (face_a, face_b),
     CHECK (face_a < face_b)
 ) STRICT, WITHOUT ROWID;
+
+-- DERIVED: groups that may be the same person and that nobody answered about. The one
+-- with a name is `cluster_a`.
+CREATE TABLE face_question (
+    cluster_a  INTEGER NOT NULL REFERENCES face_cluster ON DELETE CASCADE,
+    cluster_b  INTEGER NOT NULL REFERENCES face_cluster ON DELETE CASCADE,
+    similarity REAL NOT NULL,
+    PRIMARY KEY (cluster_a, cluster_b)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX face_question_b ON face_question (cluster_b);
+
+-- Faces that people see: in groups, and not from documents or removed folders.
+CREATE VIEW shown_face AS
+    SELECT f.id AS face_id, f.photo_id, f.cluster_id, c.person_id,
+        f.score * min(f.box_height, 0.2) AS quality   -- clear and large faces first
+    FROM face f JOIN face_cluster c ON c.id = f.cluster_id
+    JOIN photo p ON p.id = f.photo_id AND p.visible = 1
+    WHERE NOT EXISTS (SELECT 1 FROM not_ordinary n WHERE n.photo_id = f.photo_id);
 
 CREATE TABLE human_person (
     photo_id  INTEGER NOT NULL REFERENCES photo ON DELETE CASCADE,
@@ -317,7 +337,7 @@ CREATE TABLE human_person (
     PRIMARY KEY (photo_id, person_id)
 ) STRICT, WITHOUT ROWID;
 
--- DERIVED from clusters, pair candidates and human_person.
+-- DERIVED from clusters, face_question and human_person.
 CREATE TABLE photo_person (
     photo_id  INTEGER NOT NULL REFERENCES photo ON DELETE CASCADE,
     person_id INTEGER NOT NULL REFERENCES person ON DELETE CASCADE,

@@ -3,13 +3,12 @@
 
 #![allow(clippy::unwrap_used)] // Helpers outside #[test] functions.
 
-use std::{
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
-};
+mod ai_app;
+
+use std::time::Duration;
 
 use potoa_core::{
-    AppError, ErrorCode, builtin,
+    ErrorCode, builtin,
     criteria::{TagDefinition, ValueDefinition},
     ids::{JobId, PhotoId, TagId},
     ports::{Device, RawAnswer},
@@ -17,179 +16,13 @@ use potoa_core::{
     tag::{TagKind, TagScope, TagState},
 };
 use potoa_engine::{
-    Engine, Event, EventSink, Ports,
-    jobs::{IdleState, Job, JobKind, JobStatus, ResumeMode},
+    jobs::{IdleState, JobKind, JobStatus, ResumeMode},
     tags::{ApplyTarget, DraftOutcome, GuessAnswer},
 };
-use potoa_store::{Store, tags};
-use potoa_testkit::{FakeDecoder, FakeModels, FakePower, FakeWorld, Reply, sure_answers};
-use tempfile::TempDir;
+use potoa_store::tags;
+use potoa_testkit::{FakeModels, Reply, sure_answers};
 
-const SOON: Duration = Duration::from_secs(20);
-
-#[derive(Default)]
-struct Events(Mutex<Vec<Event>>);
-
-impl EventSink for Events {
-    fn emit(&self, event: Event) {
-        self.0.lock().unwrap().push(event);
-    }
-}
-
-impl Events {
-    /// Every status a job had, without repeats.
-    fn statuses(&self, kind: JobKind) -> Vec<JobStatus> {
-        let events = self.0.lock().unwrap();
-        let mut statuses: Vec<_> = events
-            .iter()
-            .filter_map(|event| match event {
-                Event::Jobs { overview } => overview.jobs.iter().find(|job| job.kind == kind),
-                _ => None,
-            })
-            .map(|job| job.status)
-            .collect();
-        statuses.dedup();
-        statuses
-    }
-}
-
-struct App {
-    folder: TempDir,
-    store: Arc<Store>,
-    models: FakeModels,
-    decoder: FakeDecoder,
-    power: FakePower,
-    events: Arc<Events>,
-    engine: Option<Engine>,
-}
-
-impl App {
-    fn new(photos: u32, models: FakeModels) -> Self {
-        let folder = tempfile::tempdir().unwrap();
-        let store = Arc::new(Store::open(&folder.path().join("potoa.db")).unwrap());
-        add_photos(&store, 1, photos);
-        let mut app = Self {
-            folder,
-            store,
-            models,
-            decoder: FakeDecoder::default(),
-            power: FakePower::default(),
-            events: Arc::default(),
-            engine: None,
-        };
-        app.start();
-        app
-    }
-
-    /// Ends the engine, as when the app closes, and starts it again on the same data.
-    fn start(&mut self) {
-        self.engine = None;
-        let world = FakeWorld;
-        let ports = Ports {
-            files: Arc::new(world.clone()),
-            power: Arc::new(self.power.clone()),
-            metadata: Arc::new(world.clone()),
-            decoder: Arc::new(self.decoder.clone()),
-            models: Arc::new(self.models.clone()),
-            assets: Arc::new(world),
-            places: None,
-            faces: None,
-        };
-        let cache = self.folder.path().join("cache");
-        self.engine = Some(Engine::new(self.store.clone(), ports, self.events.clone(), cache).unwrap());
-    }
-
-    fn engine(&self) -> &Engine {
-        self.engine.as_ref().unwrap()
-    }
-
-    fn jobs(&self) -> Vec<Job> {
-        self.engine().get_jobs().unwrap().jobs
-    }
-
-    fn wait(&self, what: &str, done: impl Fn(&Self) -> bool) {
-        let start = Instant::now();
-        while !done(self) {
-            assert!(
-                start.elapsed() < SOON,
-                "waited too long for: {what}; jobs {:?}",
-                self.jobs()
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
-
-    fn wait_until_idle(&self) {
-        self.wait("no jobs", |app| app.jobs().is_empty());
-    }
-
-    fn wait_until_paused(&self) -> Job {
-        self.wait("a paused job", |app| {
-            app.jobs()
-                .first()
-                .is_some_and(|job| job.status == JobStatus::Paused)
-        });
-        self.jobs()[0].clone()
-    }
-
-    fn create_tag(&self, definition: TagDefinition) -> TagId {
-        self.store.write(|db| tags::create(db, &definition)).unwrap()
-    }
-
-    fn finish_trial(&self) {
-        self.engine().start_trial(None).unwrap();
-        self.wait_until_idle();
-    }
-
-    fn count(&self, sql: &str) -> u32 {
-        self.store
-            .read(|db| Ok(db.query_row(sql, [], |row| row.get(0))?))
-            .unwrap()
-    }
-
-    /// Photos with an answer to the first built-in question.
-    fn analyzed(&self) -> u32 {
-        self.count("SELECT count(DISTINCT photo_id) FROM ai_answer WHERE probabilities IS NOT NULL")
-    }
-
-    fn failed(&self) -> u32 {
-        self.count("SELECT count(DISTINCT photo_id) FROM ai_answer WHERE error IS NOT NULL")
-    }
-}
-
-/// The photo with id n is `n.jpg`. Every second one has a date: the higher the newer.
-fn add_photos(store: &Store, from: u32, count: u32) {
-    store
-        .write(|db| {
-            db.execute(
-                "INSERT OR IGNORE INTO folder (id, path, path_key) VALUES (1, 'C:\\photos', 'c:\\photos')",
-                [],
-            )?;
-            for id in from..from + count {
-                db.execute(
-                    "INSERT INTO photo (id, fingerprint, format, width, height, auto_date_start, auto_date_end,
-                         auto_date_precision, auto_date_source, main_folder_key, main_name_key, ratio, created_at)
-                     SELECT ?1, 'photo ' || ?1, 'jpeg', 4, 3, d, d + 86400, iif(d IS NULL, NULL, 3),
-                         iif(d IS NULL, NULL, 'capture'), 'c:\\photos', ?1 || '.jpg', 1.3, 0
-                     FROM (SELECT iif(?1 % 2 = 0, 1600000000 + ?1 * 86400, NULL) AS d)",
-                    [id],
-                )?;
-                db.execute(
-                    "INSERT INTO photo_file (id, photo_id, folder_id, path, path_key, size, modified_ns, status,
-                         fields, parsed_name, rules_version, origin)
-                     VALUES (?1, ?1, 1, 'C:\\photos\\' || ?1 || '.jpg', 'c:\\photos\\' || ?1 || '.jpg', 1, 1,
-                         'present', '{}', '', 1, 'unknown')",
-                    [id],
-                )?;
-            }
-            Ok(())
-        })
-        .unwrap();
-}
-
-fn error(code: ErrorCode) -> AppError {
-    AppError::new(code, "from the test")
-}
+use ai_app::{App, add_photos, error};
 
 fn builtin_answers() -> Reply {
     let questions: Vec<_> = builtin::TAGS.iter().map(Into::into).collect();

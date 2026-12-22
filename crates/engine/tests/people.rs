@@ -1,0 +1,437 @@
+//! Finding, grouping and naming faces (PRD 4.4). The angles are explained at `FakeFaces`.
+
+#![allow(clippy::unwrap_used)] // Helpers outside #[test] functions.
+
+mod ai_app;
+
+use std::{fs, path::Path};
+
+use potoa_core::{
+    AppResult, ErrorCode,
+    ids::{ClusterId, FaceId, PersonId, PhotoId},
+    search::{PersonState, SearchQuery},
+};
+use potoa_engine::{
+    ChangeKind,
+    jobs::JobStatus,
+    library::PairAnswer,
+    people::{FaceStage, FaceTarget, Group, NameOutcome},
+    system::Settings,
+};
+use potoa_store::photos;
+use potoa_testkit::FakeModels;
+
+use ai_app::{App, add_photos};
+
+/// One photo for each list of faces, from photo 1 on.
+fn library(photos: &[&[f32]]) -> App {
+    let app = App::new(photos.len() as u32, FakeModels::default());
+    for (index, faces) in photos.iter().enumerate() {
+        app.faces.put(index as u32 + 1, faces);
+    }
+    app
+}
+
+fn scanned(photos: &[&[f32]]) -> App {
+    let app = library(photos);
+    app.scan();
+    app
+}
+
+/// Three photos of somebody at 0 degrees and three at 180.
+const TWO_PEOPLE: [&[f32]; 6] = [&[0.0], &[1.0], &[2.0], &[180.0], &[181.0], &[182.0]];
+
+impl App {
+    fn scan(&self) {
+        self.engine().start_faces().unwrap();
+        self.wait_until_idle();
+    }
+
+    fn add_photo(&self, id: u32, faces: &[f32]) {
+        add_photos(&self.store, id, 1);
+        self.faces.put(id, faces);
+        self.scan();
+    }
+
+    /// The only face of the photo and its cluster.
+    fn face(&self, photo: u32) -> (FaceId, ClusterId) {
+        let faces = self.store.read(|db| photos::faces(db, PhotoId(photo))).unwrap();
+        (faces[0].id, faces[0].cluster.unwrap())
+    }
+
+    fn group_of(&self, photo: u32) -> Group {
+        let faces = self.store.read(|db| photos::faces(db, PhotoId(photo))).unwrap();
+        match faces[0].person {
+            Some(person) => Group::Person(person),
+            None => Group::Cluster(faces[0].cluster.unwrap()),
+        }
+    }
+
+    fn name(&self, photo: u32, name: &str) -> PersonId {
+        let named = self.engine().name_group(self.group_of(photo), name.to_owned());
+        match named.unwrap() {
+            NameOutcome::Named { person } => person,
+            NameOutcome::Taken { by } => panic!("taken by {by:?}"),
+        }
+    }
+
+    fn photos_in(&self, group: Group) -> Vec<u32> {
+        let mut photos: Vec<_> = self
+            .engine()
+            .get_group(group)
+            .unwrap()
+            .faces
+            .iter()
+            .map(|f| f.photo.0)
+            .collect();
+        photos.sort_unstable();
+        photos
+    }
+
+    /// Photos in which the person is, and those where it is a guess.
+    fn found(&self, person: PersonId) -> (Vec<u32>, Vec<u32>) {
+        let query = SearchQuery {
+            people: vec![person],
+            ..SearchQuery::default()
+        };
+        let in_state = |wanted: &[PersonState]| {
+            (1..=self.count("SELECT count(*) FROM photo"))
+                .filter(|&photo| {
+                    let people = self.store.read(|db| photos::people(db, PhotoId(photo))).unwrap();
+                    people
+                        .iter()
+                        .any(|(id, _, state)| *id == person && wanted.contains(state))
+                })
+                .collect::<Vec<_>>()
+        };
+        let sure = in_state(&[PersonState::Auto, PersonState::HumanYes]);
+        assert_eq!(
+            self.engine().search_photos(query).unwrap().sure_count,
+            sure.len() as u32
+        );
+        (sure, in_state(&[PersonState::Unsure]))
+    }
+
+    /// Files of the app that contain the vector of the face, also as a leftover.
+    fn files_with_face(&self, angle: f32) -> usize {
+        let (y, x) = angle.to_radians().sin_cos();
+        let vector = [x.to_le_bytes(), y.to_le_bytes()].concat();
+        let entries = |folder: &Path| fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path());
+        let folder = self.folder.path();
+        entries(folder)
+            .chain(entries(&folder.join("backups")))
+            .filter(|path| path.is_file() && path.extension().is_none_or(|e| e != "db-shm"))
+            .filter(|path| fs::read(path).unwrap().windows(8).any(|bytes| bytes == vector))
+            .count()
+    }
+
+    fn questions(&self) -> u32 {
+        self.engine().get_people().unwrap().questions
+    }
+
+    fn answer(&self, answer: PairAnswer) {
+        let question = self.engine().next_pair_question().unwrap().unwrap();
+        let clusters = question.sides.map(|side| side.cluster);
+        self.engine().answer_pair_question(clusters, answer).unwrap();
+    }
+}
+
+fn code<T: std::fmt::Debug>(result: AppResult<T>) -> ErrorCode {
+    result.unwrap_err().code
+}
+
+#[test]
+fn faces_are_found_grouped_and_named() {
+    let app = library(&[&[0.0], &[1.0], &[2.0, 180.0], &[181.0], &[]]);
+    let overview = app.engine().get_people().unwrap();
+    assert_eq!(overview.stage, FaceStage::NotStarted);
+    app.scan();
+    let overview = app.engine().get_people().unwrap();
+    assert_eq!(overview.stage, FaceStage::Done);
+    assert_eq!(overview.unnamed.len(), 1);
+    assert_eq!(overview.unnamed[0].photos, 3);
+    // In two photos only.
+    assert_eq!(overview.hidden.len(), 1);
+
+    let first = app.name(1, " 첫째 ");
+    let overview = app.engine().get_people().unwrap();
+    assert_eq!(overview.people[0].name, "첫째");
+    assert_eq!(overview.people[0].photos, 3);
+    assert!(overview.unnamed.is_empty());
+    assert_eq!(app.found(first), (vec![1, 2, 3], vec![]));
+
+    let again = app.engine().name_group(app.group_of(4), "첫째".into()).unwrap();
+    assert_eq!(again, NameOutcome::Taken { by: first });
+    assert_eq!(app.name(1, "큰아이"), first);
+    // Names end up as keywords next to those of tags.
+    let taken = app
+        .engine()
+        .name_group(app.group_of(4), "바다".into())
+        .unwrap_err();
+    assert_eq!(
+        (taken.code, taken.field.as_deref()),
+        (ErrorCode::InvalidInput, Some("name"))
+    );
+    assert_eq!(
+        code(app.engine().create_person("큰아이".into())),
+        ErrorCode::InvalidInput
+    );
+}
+
+#[test]
+fn new_faces_never_join_a_named_person() {
+    let app = scanned(&TWO_PEOPLE);
+    let first = app.name(1, "첫째");
+    let unnamed = app.group_of(4);
+    app.add_photo(7, &[1.0]);
+    app.add_photo(8, &[181.0]);
+    assert_eq!(app.photos_in(Group::Person(first)), [1, 2, 3]);
+    assert_eq!(app.found(first), (vec![1, 2, 3], vec![7]));
+    // Groups without a name grow, and keep their id.
+    assert_eq!(app.photos_in(unnamed), [4, 5, 6, 8]);
+
+    let question = app.engine().next_pair_question().unwrap().unwrap();
+    assert_eq!(question.sides[0].name.as_deref(), Some("첫째"));
+    assert_eq!((question.sides[0].photos, question.sides[1].photos), (3, 1));
+    assert_eq!(question.sides[0].faces.len(), 3);
+    app.answer(PairAnswer::Same);
+    assert_eq!(app.found(first), (vec![1, 2, 3, 7], vec![]));
+    assert_eq!(app.questions(), 0);
+    assert_eq!(app.engine().undo().unwrap().kind, ChangeKind::PairAnswer);
+    assert_eq!(app.found(first), (vec![1, 2, 3], vec![7]));
+    assert_eq!(app.questions(), 1);
+}
+
+#[test]
+fn a_question_that_was_answered_is_not_asked_again() {
+    for answer in [PairAnswer::Different, PairAnswer::Unknown] {
+        let app = scanned(&[&[0.0], &[1.0], &[2.0], &[71.0], &[72.0]]);
+        let first = app.name(1, "첫째");
+        assert_eq!(app.found(first).1, [4, 5]);
+        app.answer(answer);
+        assert_eq!(app.questions(), 0);
+        assert!(app.found(first).1.is_empty());
+        app.add_photo(6, &[71.0]);
+        assert_eq!(app.questions(), 0);
+        assert_eq!(app.found(first).0, [1, 2, 3]);
+    }
+}
+
+#[test]
+fn different_groups_stay_apart_when_faces_come_between_them() {
+    let app = scanned(&[&[0.0], &[1.0], &[70.0], &[71.0]]);
+    assert_eq!(app.questions(), 1);
+    app.answer(PairAnswer::Different);
+    for photo in 5..10 {
+        app.add_photo(photo, &[35.0]);
+    }
+    assert_ne!(app.group_of(1), app.group_of(3));
+    assert_eq!(app.questions(), 0);
+}
+
+#[test]
+fn groups_are_merged_and_taken_apart_again() {
+    let app = scanned(&TWO_PEOPLE);
+    let engine = app.engine();
+    // Without names.
+    let (a, b) = (app.group_of(1), app.group_of(4));
+    assert_eq!(engine.merge_groups(vec![a, b], None).unwrap().count, 2);
+    assert_eq!(app.group_of(1), app.group_of(4));
+    // What a person joined is not grouped again.
+    app.add_photo(7, &[90.0]);
+    assert_eq!(app.photos_in(app.group_of(1)), [1, 2, 3, 4, 5, 6]);
+
+    let app = scanned(&TWO_PEOPLE);
+    let engine = app.engine();
+    let (a, b) = (app.group_of(1), app.group_of(4));
+    engine.merge_groups(vec![a, b], None).unwrap();
+    engine.undo().unwrap();
+    assert_eq!((app.group_of(1), app.group_of(4)), (a, b));
+
+    // With two names.
+    let (first, second) = (app.name(1, "첫째"), app.name(4, "둘째"));
+    let both = vec![Group::Person(first), Group::Person(second)];
+    assert_eq!(
+        code(engine.merge_groups(both.clone(), None)),
+        ErrorCode::InvalidInput
+    );
+    assert_eq!(
+        code(engine.merge_groups(vec![both[0], both[0]], None)),
+        ErrorCode::InvalidInput
+    );
+    engine.set_person(vec![PhotoId(2)], second, Some(true)).unwrap();
+    engine.set_person(vec![PhotoId(5)], first, Some(false)).unwrap();
+    engine.merge_groups(both, Some(first)).unwrap();
+    assert_eq!(app.found(first).0, [1, 2, 3, 4, 5, 6]);
+    assert_eq!(engine.get_people().unwrap().people.len(), 1);
+    engine.undo().unwrap();
+    assert_eq!(app.found(first).0, [1, 2, 3]);
+    assert_eq!(app.found(second).0, [2, 4, 5, 6]);
+    assert_eq!(engine.get_people().unwrap().people.len(), 2);
+}
+
+#[test]
+fn moved_faces_never_come_back() {
+    let app = scanned(&[&[0.0], &[1.0], &[2.0], &[3.0], &[180.0], &[181.0]]);
+    let engine = app.engine();
+    let first = app.name(1, "첫째");
+    let face = app.face(4).0;
+    let change = engine.move_faces(vec![face, face], FaceTarget::NewGroup).unwrap();
+    assert_eq!((change.kind, change.count), (ChangeKind::Split, 1));
+    assert_eq!(app.found(first), (vec![1, 2, 3], vec![]));
+    app.add_photo(7, &[3.0]);
+    assert_eq!(app.found(first), (vec![1, 2, 3], vec![7]));
+    assert_eq!(app.photos_in(app.group_of(4)), [4]);
+
+    let app = scanned(&[&[0.0], &[1.0], &[2.0], &[3.0]]);
+    let engine = app.engine();
+    let first = app.name(1, "첫째");
+    let face = app.face(4).0;
+    let target = FaceTarget::NewPerson {
+        name: "둘째".into()
+    };
+    engine.move_faces(vec![face], target).unwrap();
+    let Group::Person(second) = app.group_of(4) else {
+        panic!()
+    };
+    assert_eq!(
+        (app.found(first).0, app.found(second).0),
+        (vec![1, 2, 3], vec![4])
+    );
+    // Already there.
+    let there = FaceTarget::Person { id: second };
+    assert_eq!(engine.move_faces(vec![face], there).unwrap().count, 0);
+    engine.undo().unwrap();
+    assert_eq!(app.found(first).0, [1, 2, 3, 4]);
+    assert_eq!(engine.get_people().unwrap().people.len(), 1);
+    assert_eq!(app.count("SELECT count(*) FROM face_pair_answer"), 0);
+    assert_eq!(app.count("SELECT count(*) FROM human_person"), 0);
+}
+
+#[test]
+fn a_merge_can_only_be_undone_while_its_names_are_free() {
+    let app = scanned(&TWO_PEOPLE);
+    let engine = app.engine();
+    let (first, second) = (app.name(1, "첫째"), app.name(4, "둘째"));
+    let both = vec![Group::Person(first), Group::Person(second)];
+    engine.merge_groups(both, Some(first)).unwrap();
+    engine.create_person("둘째".into()).unwrap();
+    assert_eq!(code(engine.undo()), ErrorCode::Stale);
+    assert_eq!(app.found(first).0.len(), 6);
+    engine.remove_name(first).unwrap();
+    assert_eq!(code(engine.undo()), ErrorCode::NotFound);
+    // The merged group stays together without a name.
+    app.add_photo(7, &[90.0]);
+    assert_eq!(app.photos_in(app.group_of(1)), [1, 2, 3, 4, 5, 6]);
+}
+
+#[test]
+fn faces_in_documents_do_not_count() {
+    let app = scanned(&TWO_PEOPLE);
+    let first = app.name(1, "첫째");
+    let kind = |key: &str| {
+        let tags = app.engine().list_tags().unwrap();
+        let tag = tags
+            .iter()
+            .find(|tag| tag.builtin.as_deref() == Some("kind"))
+            .unwrap();
+        (
+            tag.id,
+            tag.values.iter().find(|value| value.key == key).unwrap().id,
+        )
+    };
+    let (tag, document) = kind("document");
+    let photos = [1, 4, 5].map(PhotoId).to_vec();
+    app.engine()
+        .set_tag_value(photos.clone(), tag, Some(document))
+        .unwrap();
+    assert_eq!(app.found(first).0, [2, 3]);
+    let overview = app.engine().get_people().unwrap();
+    assert_eq!((overview.unnamed.len(), overview.hidden[0].photos), (0, 1));
+    app.engine()
+        .set_tag_value(photos, tag, Some(kind("photo").1))
+        .unwrap();
+    assert_eq!(app.found(first).0, [1, 2, 3]);
+    assert_eq!(app.engine().get_people().unwrap().unnamed[0].photos, 3);
+}
+
+#[test]
+fn faces_can_be_deleted_with_or_without_the_names() {
+    for names_too in [false, true] {
+        let app = scanned(&TWO_PEOPLE);
+        let first = app.name(1, "첫째");
+        app.engine()
+            .set_person(vec![PhotoId(6)], first, Some(true))
+            .unwrap();
+        app.engine().back_up().unwrap();
+        assert!(app.files_with_face(1.0) >= 2);
+        app.engine().delete_faces(names_too).unwrap();
+        assert_eq!(app.files_with_face(1.0), 0);
+        for table in ["face", "face_cluster", "face_scan", "face_question"] {
+            assert_eq!(app.count(&format!("SELECT count(*) FROM {table}")), 0, "{table}");
+        }
+        let people = app.engine().get_people().unwrap();
+        assert_eq!(people.stage, FaceStage::NotStarted);
+        assert_eq!(people.people.len(), usize::from(!names_too));
+        if !names_too {
+            assert_eq!(app.found(first).0, [6]);
+            let detail = app.engine().get_group(Group::Person(first)).unwrap();
+            assert_eq!((detail.photos, detail.faces.len()), (1, 0));
+        }
+    }
+}
+
+#[test]
+fn switching_faces_off_ends_the_search() {
+    let app = library(&TWO_PEOPLE);
+    let settings = Settings {
+        faces_enabled: false,
+        ..Settings::default()
+    };
+    app.engine().update_settings(settings).unwrap();
+    assert_eq!(code(app.engine().start_faces()), ErrorCode::InvalidInput);
+    assert_eq!(app.engine().get_people().unwrap().stage, FaceStage::Off);
+}
+
+#[test]
+fn a_broken_photo_is_reported_and_a_missing_one_tried_again() {
+    let app = library(&TWO_PEOPLE);
+    app.decoder.fail("1.jpg", ErrorCode::FileCorrupt);
+    app.decoder.fail("2.jpg", ErrorCode::FileMissing);
+    app.scan();
+    assert_eq!(app.count("SELECT count(*) FROM face"), 4);
+    let problems = app.engine().list_problem_files().unwrap();
+    assert_eq!((problems.len(), problems[0].code), (1, ErrorCode::FileCorrupt));
+    assert_eq!(app.count("SELECT count(*) FROM face_scan"), 5);
+}
+
+#[test]
+fn a_paused_search_goes_on_where_it_was() {
+    let app = App::new(300, FakeModels::default());
+    for photo in 1..=300 {
+        app.faces.put(photo, &[0.0]);
+    }
+    let job = app.engine().start_faces().unwrap();
+    app.wait("some faces", |app| app.count("SELECT count(*) FROM face") > 5);
+    app.engine().pause_job(job).unwrap();
+    app.wait("a pause", |app| app.jobs()[0].status == JobStatus::Paused);
+    let found = app.count("SELECT count(*) FROM face");
+    assert!(found < 300);
+    app.engine()
+        .resume_job(job, potoa_engine::jobs::ResumeMode::Normal)
+        .unwrap();
+    app.wait_until_idle();
+    assert_eq!(app.count("SELECT count(*) FROM face"), 300);
+    assert_eq!(app.count("SELECT count(*) FROM face_cluster"), 1);
+}
+
+#[test]
+fn new_photos_bring_their_faces() {
+    let app = scanned(&TWO_PEOPLE);
+    app.finish_trial();
+    add_photos(&app.store, 7, 1);
+    app.faces.put(7, &[1.0]);
+    app.engine().start_new_photos().unwrap();
+    app.wait_until_idle();
+    assert_eq!(app.count("SELECT count(*) FROM face"), 7);
+}

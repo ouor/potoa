@@ -1,7 +1,6 @@
 //! Trials and tag jobs: one request to the decision model per step.
 
 use std::{
-    path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -18,18 +17,17 @@ use potoa_store::{
 };
 
 use super::{
-    JobKind, Position, Progress, Step, Work,
+    JobKind, Progress, Step, Work,
     models::{Reply, SETTINGS},
+    photo::{Unreadable, decode, position},
     plan::{Plan, QuestionSet, Scope, range},
+    speed::Speed,
 };
 use crate::Context;
 
 const JPEG_QUALITY: u8 = 90;
 /// So many failures in a row are not the photos' fault.
 const FAILURES_TO_STOP: usize = 5;
-/// Photos to time before a speed counts, and at most how far the average looks back.
-const SPEED_FROM: u32 = 20;
-const SPEED_WINDOW: u32 = 200;
 
 pub(crate) struct Tagging {
     context: Arc<Context>,
@@ -123,39 +121,25 @@ impl Tagging {
         if self.picture.as_ref().is_none_or(|picture| picture.photo != photo) {
             self.picture = None;
             let start = Instant::now();
-            match read_picture(&self.context, photo) {
-                Ok(jpeg) => {
+            match decode(&self.context, photo, SETTINGS.image_side) {
+                Ok(image) => {
                     self.picture = Some(Picture {
                         photo,
-                        jpeg,
+                        jpeg: self.context.ports.decoder.encode_jpeg(&image, JPEG_QUALITY)?,
                         took: start.elapsed(),
                     });
                 }
-                Err(error) => self.picture_failed(photo, error)?,
+                Err(Unreadable::NotNow) => {
+                    self.leave_photo();
+                }
+                Err(Unreadable::Broken(code)) => {
+                    let sets = self.leave_photo();
+                    self.store_failure(&Failure { photo, sets, code }, Stage::Decode)?;
+                }
+                Err(Unreadable::Other(error)) => return Err(error),
             }
         }
         Ok(self.picture.as_ref())
-    }
-
-    fn picture_failed(&mut self, photo: PhotoId, error: AppError) -> AppResult<()> {
-        use ErrorCode::*;
-        let sets = self.leave_photo();
-        match error.code {
-            FileCorrupt | FormatUnsupported => self.store_failure(
-                &Failure {
-                    photo,
-                    sets,
-                    code: error.code,
-                },
-                Stage::Decode,
-            ),
-            // The file may be back at the next run, so the photo stays unanalyzed.
-            FileMissing | FileInUse | FileReadOnly | FileCloudOnly | FileChanged | FolderDisconnected => {
-                tracing::warn!(photo = photo.0, code = ?error.code, "photo skipped for now");
-                Ok(())
-            }
-            _ => Err(error),
-        }
     }
 
     /// Takes the first photo off the queue and returns what it lacks.
@@ -274,28 +258,9 @@ impl Work for Tagging {
             seconds_left: (self.kind != JobKind::Trial)
                 .then(|| self.plan.seconds(&speeds))
                 .flatten(),
-            position: self.plan.queue.front().map(|todo| match todo.photo.year {
-                Some(year) => Position::Month {
-                    year,
-                    month: todo.photo.month,
-                },
-                None => Position::Undated,
-            }),
+            position: self.plan.queue.front().map(|todo| position(&todo.photo)),
         }
     }
-}
-
-fn read_picture(context: &Context, photo: PhotoId) -> AppResult<Vec<u8>> {
-    let source = context.store.read(|db| rows::source(db, photo))?;
-    let source = source.ok_or_else(|| AppError::new(ErrorCode::FileMissing, "no readable file"))?;
-    let path = Path::new(&source.path);
-    // Opening a file that is only in the cloud would download it.
-    if context.ports.files.stat(path)?.cloud_only {
-        return Err(AppError::new(ErrorCode::FileCloudOnly, "photo"));
-    }
-    let decoder = &context.ports.decoder;
-    let image = decoder.decode(path, source.format, source.orientation, SETTINGS.image_side)?;
-    decoder.encode_jpeg(&image, JPEG_QUALITY)
 }
 
 /// As stored: every value key with its probability.
@@ -322,41 +287,4 @@ fn by_revision(
             Ok((*revision, Ok(answer)))
         })
         .collect()
-}
-
-/// Milliseconds per photo: the average of this run once it is long enough, before that
-/// what an earlier run measured.
-struct Speed {
-    before: Option<f64>,
-    photos: u32,
-    average: f64,
-}
-
-impl Speed {
-    fn new(before: Option<f64>) -> Self {
-        Self {
-            before,
-            photos: 0,
-            average: 0.0,
-        }
-    }
-
-    fn add(&mut self, took: Duration) {
-        self.photos += 1;
-        let weight = f64::from(self.photos.min(SPEED_WINDOW));
-        self.average += (took.as_secs_f64() * 1000.0 - self.average) / weight;
-    }
-
-    fn measured(&self) -> Option<f64> {
-        if self.photos >= SPEED_FROM {
-            Some(self.average)
-        } else {
-            self.before
-        }
-    }
-
-    /// For small libraries: better a few photos than nothing.
-    fn any(&self) -> Option<f64> {
-        self.measured().or((self.photos > 0).then_some(self.average))
-    }
 }

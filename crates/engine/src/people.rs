@@ -1,15 +1,24 @@
 //! Faces, groups and names (PRD 4.4, S7, S8).
 
+use std::collections::HashSet;
+
 use potoa_core::{
-    AppError, AppResult,
-    date::{PartialDate, PhotoDate},
+    AppResult,
+    date::{DateSource, PartialDate, PhotoDate},
     ids::{ClusterId, FaceId, PersonId, PhotoId},
+};
+use potoa_store::{
+    StoreResult, Transaction, backup, faces,
+    people::{self, Naming, ShownFace},
+    undo::PairVerdict,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use specta_typescript::Number;
 
-use crate::{Change, Engine, library::PairAnswer};
+use crate::{Change, Engine, jobs::JobKind, library::PairAnswer};
+
+pub use potoa_store::people::{FaceTarget, Group};
 
 /// Fractions of the upright photo.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
@@ -64,18 +73,13 @@ pub struct ClusterCard {
     pub cover: FaceId,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(tag = "type", content = "id", rename_all = "camelCase")]
-pub enum Group {
-    Person(PersonId),
-    Cluster(ClusterId),
-}
-
 /// Newest first, unknown dates last.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupDetail {
     pub name: Option<String>,
+    /// As on the card: also photos of a person without a found face.
+    pub photos: u32,
     pub faces: Vec<GroupFace>,
 }
 
@@ -126,58 +130,185 @@ pub enum NameOutcome {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum FaceTarget {
-    NewGroup,
-    Person { id: PersonId },
-    NewPerson { name: String },
-}
+/// Unnamed groups in fewer photos are not shown at first (PRD PPL-6).
+const PHOTOS_TO_SHOW: u32 = 3;
+const FACES_IN_QUESTION: usize = 4;
 
 impl Engine {
     pub fn get_people(&self) -> AppResult<PeopleOverview> {
-        Err(AppError::not_implemented("people.get_people"))
+        let faces_enabled = self.get_settings()?.faces_enabled;
+        let is_open = self.jobs.jobs().iter().any(|job| job.kind == JobKind::Faces);
+        self.read(|db| {
+            let stage = if !faces_enabled {
+                FaceStage::Off
+            } else if is_open {
+                FaceStage::Running
+            } else if faces::has_scans(db)? {
+                FaceStage::Done
+            } else {
+                FaceStage::NotStarted
+            };
+            let people = people::list(db)?.into_iter().map(|row| PersonCard {
+                id: row.id,
+                name: row.name,
+                photos: row.photos,
+                cover: row.cover,
+            });
+            let unnamed = people::unnamed(db)?.into_iter().map(|row| ClusterCard {
+                id: row.id,
+                photos: row.photos,
+                cover: row.cover,
+            });
+            let (unnamed, hidden) = unnamed.partition(|card| card.photos >= PHOTOS_TO_SHOW);
+            Ok(PeopleOverview {
+                stage,
+                people: people.collect(),
+                unnamed,
+                hidden,
+                questions: people::open_questions(db)?.len() as u32,
+            })
+        })
     }
 
-    pub fn get_group(&self, _group: Group) -> AppResult<GroupDetail> {
-        Err(AppError::not_implemented("people.get_group"))
+    pub fn get_group(&self, group: Group) -> AppResult<GroupDetail> {
+        let (name, photos, faces) = self.read(|db| {
+            let group = people::resolve(db, group)?;
+            let (name, faces) = people::faces(db, group)?;
+            let photos = match group {
+                Group::Person(person) => people::photos_of(db, person)?,
+                Group::Cluster(_) => count_photos(&faces),
+            };
+            Ok((name, photos, faces))
+        })?;
+        let faces = faces.into_iter().map(|row| GroupFace {
+            face: row.face,
+            photo: row.photo,
+            date: row.date,
+        });
+        Ok(GroupDetail {
+            name,
+            photos,
+            faces: faces.collect(),
+        })
     }
 
     /// Also renames a person.
-    pub fn name_group(&self, _group: Group, _name: String) -> AppResult<NameOutcome> {
-        Err(AppError::not_implemented("people.name_group"))
+    pub fn name_group(&self, group: Group, name: String) -> AppResult<NameOutcome> {
+        Ok(match self.change(|db| people::name_group(db, group, &name))? {
+            Naming::Named(person) => NameOutcome::Named { person },
+            Naming::Taken(by) => NameOutcome::Taken { by },
+        })
     }
 
-    pub fn remove_name(&self, _person: PersonId) -> AppResult<()> {
-        Err(AppError::not_implemented("people.remove_name"))
+    pub fn remove_name(&self, person: PersonId) -> AppResult<()> {
+        self.change(|db| people::remove_name(db, person))
     }
 
     /// A person without faces yet, for photos that show them from behind.
-    pub fn create_person(&self, _name: String) -> AppResult<PersonId> {
-        Err(AppError::not_implemented("people.create_person"))
+    pub fn create_person(&self, name: String) -> AppResult<PersonId> {
+        self.change(|db| people::create(db, &name))
     }
 
     /// `keep` is the person whose name stays, when more than one has a name.
-    pub fn merge_groups(&self, _groups: Vec<Group>, _keep: Option<PersonId>) -> AppResult<Change> {
-        Err(AppError::not_implemented("people.merge_groups"))
+    pub fn merge_groups(&self, groups: Vec<Group>, keep: Option<PersonId>) -> AppResult<Change> {
+        self.change(|db| people::merge(db, &groups, keep))
     }
 
     /// The faces never go back by themselves.
-    pub fn move_faces(&self, _faces: Vec<FaceId>, _target: FaceTarget) -> AppResult<Change> {
-        Err(AppError::not_implemented("people.move_faces"))
+    pub fn move_faces(&self, faces: Vec<FaceId>, target: FaceTarget) -> AppResult<Change> {
+        self.change(|db| people::move_faces(db, &faces, &target))
     }
 
     pub fn next_pair_question(&self) -> AppResult<Option<PairQuestion>> {
-        Err(AppError::not_implemented("people.next_pair_question"))
+        self.read(|db| {
+            let Some([a, b]) = people::open_questions(db)?.into_iter().next() else {
+                return Ok(None);
+            };
+            let sides = [side(db, a)?, side(db, b)?];
+            Ok(Some(PairQuestion {
+                years_apart: years_apart(sides[0].dates, sides[1].dates),
+                sides,
+            }))
+        })
     }
 
-    pub fn answer_pair_question(&self, _clusters: [ClusterId; 2], _answer: PairAnswer) -> AppResult<Change> {
-        Err(AppError::not_implemented("people.answer_pair_question"))
+    pub fn answer_pair_question(&self, clusters: [ClusterId; 2], answer: PairAnswer) -> AppResult<Change> {
+        self.change(|db| match answer {
+            PairAnswer::Same => people::answer_same(db, clusters),
+            PairAnswer::Different => people::answer_not_same(db, clusters, PairVerdict::Different),
+            PairAnswer::Unknown => people::answer_not_same(db, clusters, PairVerdict::Unknown),
+        })
     }
 
-    /// Deletes embeddings, face pictures and groups. `names_too` also deletes people and
-    /// what the user decided about them.
-    pub fn delete_faces(&self, _names_too: bool) -> AppResult<()> {
-        Err(AppError::not_implemented("people.delete_faces"))
+    /// Deletes embeddings and groups, also from the backups; pictures of faces are never
+    /// stored. `names_too` also deletes people and what the user decided about them.
+    pub fn delete_faces(&self, names_too: bool) -> AppResult<()> {
+        self.stop_faces()?;
+        self.change(|db| {
+            if names_too {
+                people::delete_names(db)?;
+            }
+            faces::delete_all(db)
+        })?;
+        backup::make_only(&self.context.store)
     }
+
+    pub(crate) fn stop_faces(&self) -> AppResult<()> {
+        for job in self.jobs.jobs() {
+            if job.kind == JobKind::Faces {
+                // An error only says that it has just ended by itself.
+                let _ = self.jobs.cancel(job.id);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn side(db: &Transaction<'_>, cluster: ClusterId) -> StoreResult<PairSide> {
+    let mut faces = people::faces_of_cluster(db, cluster)?;
+    let dates = span(faces.iter().filter_map(|face| face.date));
+    let (name, photos) = match people::owner(db, cluster)? {
+        Some((person, name)) => (Some(name), people::photos_of(db, person)?),
+        None => (None, count_photos(&faces)),
+    };
+    faces.sort_by(|a, b| b.quality.total_cmp(&a.quality));
+    let mut seen = HashSet::new();
+    faces.retain(|face| seen.insert(face.photo));
+    faces.truncate(FACES_IN_QUESTION);
+    Ok(PairSide {
+        cluster,
+        name,
+        photos,
+        faces: faces.into_iter().map(|face| face.face).collect(),
+        dates,
+    })
+}
+
+fn count_photos(faces: &[ShownFace]) -> u32 {
+    faces.iter().map(|face| face.photo).collect::<HashSet<_>>().len() as u32
+}
+
+/// From the first to the last date of the strongest source.
+fn span(dates: impl Iterator<Item = PhotoDate>) -> Option<DateSpan> {
+    let mut dates: Vec<_> = dates.collect();
+    let source = dates.iter().map(|date| date.source).min()?;
+    dates.retain(|date| date.source == source);
+    Some(DateSpan {
+        from: dates.iter().min_by_key(|date| date.value.start()).copied()?,
+        to: dates.iter().max_by_key(|date| date.value.end())?.value,
+    })
+}
+
+/// Years between the end of one and the start of the other. File names and posts say
+/// nothing about somebody's age.
+fn years_apart(a: Option<DateSpan>, b: Option<DateSpan>) -> Option<u32> {
+    let (a, b) = (a?, b?);
+    let tells_age = |span: &DateSpan| matches!(span.from.source, DateSource::Human | DateSource::Capture);
+    if !tells_age(&a) || !tells_age(&b) {
+        return None;
+    }
+    let gap = |early: &DateSpan, late: &DateSpan| {
+        i32::from(late.from.value.start().year()) - i32::from(early.to.start().year())
+    };
+    Some(gap(&a, &b).max(gap(&b, &a)).max(0) as u32)
 }

@@ -10,15 +10,16 @@ use std::{
 
 use potoa_core::{
     AppError, AppResult, ErrorCode,
+    faces::{DIMENSIONS, Embedding},
     photo::{Orientation, PhotoFormat},
     ports::{
-        AssetId, AssetInfo, AssetStore, FileMetadata, FileStat, FileSystem, MetadataTool, PhotoDecoder,
-        Power, RgbImage,
+        AssetId, AssetInfo, AssetStore, DetectedFace, FaceAnalyzer, FaceBox, FileMetadata, FileStat,
+        FileSystem, MetadataTool, PhotoDecoder, Power, RgbImage,
     },
     save::WritableFields,
 };
 
-/// Decodes every path to the same small picture, unless told to fail.
+/// Decodes `<number>.jpg` to one pixel that holds the number, unless told to fail.
 #[derive(Clone, Default)]
 pub struct FakeDecoder(Arc<Mutex<Decoded>>);
 
@@ -58,16 +59,57 @@ impl PhotoDecoder for FakeDecoder {
         if let Some(code) = state.failures.get(&name) {
             return Err(AppError::new(*code, "from the test"));
         }
+        let number: u32 = name.split('.').next().and_then(|n| n.parse().ok()).unwrap_or(0);
         state.names.push(name);
         Ok(RgbImage {
             width: 1,
             height: 1,
-            pixels: vec![0; 3],
+            pixels: number.to_le_bytes()[..3].to_vec(),
         })
     }
 
     fn encode_jpeg(&self, _: &RgbImage, _: u8) -> AppResult<Vec<u8>> {
         Ok(vec![0xFF, 0xD8])
+    }
+}
+
+/// Finds the faces a test put into the pictures of [`FakeDecoder`].
+#[derive(Clone, Default)]
+pub struct FakeFaces(Arc<Mutex<BTreeMap<u32, Vec<f32>>>>);
+
+impl FakeFaces {
+    /// Each face is an angle in degrees, and two are as similar as the cosine between them:
+    /// up to 66 degrees is the same person, up to 75 is worth a question.
+    pub fn put(&self, photo: u32, faces: &[f32]) {
+        let mut photos = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        photos.insert(photo, faces.to_vec());
+    }
+}
+
+impl FaceAnalyzer for FakeFaces {
+    fn analyze(&self, photo: &RgbImage) -> AppResult<Vec<DetectedFace>> {
+        let number = photo
+            .pixels
+            .iter()
+            .rev()
+            .fold(0, |sum, byte| sum << 8 | u32::from(*byte));
+        let photos = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let angles = photos.get(&number).into_iter().flatten().enumerate();
+        let faces = angles.map(|(index, angle)| {
+            let mut vector = Box::new([0.0; DIMENSIONS]);
+            (vector[1], vector[0]) = angle.to_radians().sin_cos();
+            DetectedFace {
+                area: FaceBox {
+                    left: index as f32 * 0.1,
+                    top: 0.1,
+                    width: 0.1,
+                    height: 0.1,
+                },
+                score: 0.9,
+                embedding: Embedding(vector),
+            }
+        });
+        Ok(faces.collect())
     }
 }
 

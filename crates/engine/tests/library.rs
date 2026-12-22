@@ -16,10 +16,11 @@ use potoa_core::{
 };
 use potoa_engine::{
     library::PairAnswer,
+    people::FaceStage,
     review::{ReviewList, ReviewSubmission},
     search::{Condition, Doubt, SectionKind, SuggestionTarget},
-    system::Theme,
-    tags::Applied,
+    system::{Settings, Theme},
+    tags::{Applied, DraftOutcome},
 };
 
 fn date(text: &str) -> PartialDate {
@@ -138,6 +139,26 @@ fn folders_inside_each_other_show_photos_once() {
     assert_eq!(missing.code, ErrorCode::FolderDisconnected);
     let relative = app.engine.add_folder(PathBuf::from("photos")).unwrap_err();
     assert_eq!(relative.field.as_deref(), Some("path"));
+}
+
+#[test]
+fn faces_follow_an_import() {
+    let app = App::new();
+    app.faces.put(1, &[0.0]);
+    app.file("1.jpg", "hash=1");
+    app.add(&app.photos());
+    let people = app.engine.get_people().unwrap();
+    assert_eq!((people.stage, people.hidden.len()), (FaceStage::Done, 1));
+
+    let settings = Settings {
+        faces_enabled: false,
+        ..app.engine.get_settings().unwrap()
+    };
+    app.engine.update_settings(settings).unwrap();
+    app.faces.put(2, &[0.0]);
+    app.file("2.jpg", "hash=2");
+    app.rescan();
+    assert_eq!(app.engine.get_people().unwrap().hidden[0].photos, 1);
 }
 
 #[test]
@@ -427,6 +448,12 @@ fn suggestions_labels_and_relaxed_queries() {
     let SuggestionTarget::Place { id } = places.items[0].target else {
         panic!("{places:?}");
     };
+    // Asking for a tag leads to the same place.
+    let asked = app.engine.draft_tag("제주도 사진".into(), false).unwrap();
+    let DraftOutcome::Redirect { photos, query, .. } = asked else {
+        panic!("{asked:?}");
+    };
+    assert_eq!((photos, query.unwrap().places), (1, vec![id]));
 
     let document = app.value("kind", "document");
     let query = SearchQuery {

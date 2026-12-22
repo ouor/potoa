@@ -518,8 +518,18 @@ pub fn set_strictness(db: &Transaction<'_>, tag: TagId, strictness: Strictness) 
     rebuild_tag(db, tag, Photos::All)
 }
 
-/// Words that a new tag may not use: names, values and keywords of all others.
+/// Words that a new tag may not use: names, values and keywords of all others, and names
+/// of people. They all become keywords in files.
 pub fn taken_words(db: &Transaction<'_>, except: Option<TagId>) -> StoreResult<Vec<String>> {
+    let mut words = tag_words(db, except)?;
+    let mut people = db.prepare("SELECT name FROM person")?;
+    for name in people.query_map([], |row| row.get(0))? {
+        words.push(name?);
+    }
+    Ok(words)
+}
+
+pub(crate) fn tag_words(db: &Transaction<'_>, except: Option<TagId>) -> StoreResult<Vec<String>> {
     let mut statement = db.prepare(
         "SELECT name FROM tag WHERE id IS NOT ?1
          UNION SELECT label FROM tag_value WHERE tag_id IS NOT ?1 AND role = 'normal'

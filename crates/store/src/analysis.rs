@@ -19,6 +19,8 @@ use crate::{
 /// Everything besides the question that can change an answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Setup {
+    /// `tags` or `faces`.
+    pub purpose: &'static str,
     pub model: String,
     pub runtime: String,
     pub image_side: u32,
@@ -36,8 +38,9 @@ pub fn add_setup(db: &Transaction<'_>, setup: &Setup) -> StoreResult<SetupId> {
     db.execute(
         "INSERT INTO analysis_setup
              (purpose, model, runtime, image_side, prompt_version, question_set)
-         VALUES ('tags', ?1, ?2, ?3, ?4, ?5)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
+            setup.purpose,
             setup.model,
             setup.runtime,
             setup.image_side,
@@ -52,9 +55,10 @@ pub fn add_setup(db: &Transaction<'_>, setup: &Setup) -> StoreResult<SetupId> {
 pub fn find_setup(db: &Transaction<'_>, setup: &Setup) -> StoreResult<Option<SetupId>> {
     Ok(db
         .query_row(
-            "SELECT id FROM analysis_setup WHERE purpose = 'tags' AND model = ?1 AND runtime = ?2
-                 AND image_side = ?3 AND prompt_version = ?4 AND question_set = ?5",
+            "SELECT id FROM analysis_setup WHERE purpose = ?1 AND model = ?2 AND runtime = ?3
+                 AND image_side = ?4 AND prompt_version = ?5 AND question_set = ?6",
             params![
+                setup.purpose,
                 setup.model,
                 setup.runtime,
                 setup.image_side,
@@ -256,6 +260,7 @@ pub fn store_answers(
 pub enum Stage {
     Decode,
     Analyze,
+    Faces,
 }
 
 /// Puts the photo's files on the list of problem files.
@@ -268,6 +273,7 @@ pub fn report_problem(
     let stage = match stage {
         Stage::Decode => "decode",
         Stage::Analyze => "analyze",
+        Stage::Faces => "faces",
     };
     db.execute(
         "INSERT OR REPLACE INTO file_problem (path_key, stage, path, photo_id, code, size, modified_ns, at)
@@ -284,8 +290,13 @@ pub fn forget_failures(db: &Transaction<'_>, photo: PhotoId) -> StoreResult<()> 
         "DELETE FROM ai_answer WHERE photo_id = ?1 AND error IS NOT NULL",
         [photo.0],
     )?;
+    // Where faces were found, nothing failed.
     db.execute(
-        "DELETE FROM file_problem WHERE photo_id = ?1 AND stage IN ('decode', 'analyze')",
+        "DELETE FROM face_scan WHERE photo_id = ?1 AND photo_id NOT IN (SELECT photo_id FROM face)",
+        [photo.0],
+    )?;
+    db.execute(
+        "DELETE FROM file_problem WHERE photo_id = ?1 AND stage IN ('decode', 'analyze', 'faces')",
         [photo.0],
     )?;
     tags::rebuild(db, Photos::Only(&[photo]))

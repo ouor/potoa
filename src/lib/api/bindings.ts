@@ -321,11 +321,14 @@ export type Folder = {
 
 export type FolderId = number;
 
+/**  What the user sees as one: a person with all clusters, or a cluster without a name. */
 export type Group = { type: "person"; id: PersonId } | { type: "cluster"; id: ClusterId };
 
 /**  Newest first, unknown dates last. */
 export type GroupDetail = {
 	name?: string | null,
+	/**  As on the card: also photos of a person without a found face. */
+	photos: number,
 	faces: GroupFace[],
 };
 

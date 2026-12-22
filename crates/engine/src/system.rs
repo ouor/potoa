@@ -5,7 +5,7 @@ use potoa_store::{backup, settings};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::Engine;
+use crate::{Context, Engine};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -58,16 +58,26 @@ pub struct License {
 
 const SETTINGS: &str = "settings";
 
-impl Engine {
-    pub fn get_settings(&self) -> AppResult<Settings> {
-        let stored = self.read(|db| settings::get(db, SETTINGS))?;
+impl Context {
+    pub(crate) fn settings(&self) -> AppResult<Settings> {
+        let stored = self.store.read(|db| settings::get(db, SETTINGS))?;
         Ok(stored.unwrap_or_default())
     }
+}
 
+impl Engine {
+    pub fn get_settings(&self) -> AppResult<Settings> {
+        self.context.settings()
+    }
+
+    /// Switching faces off ends the search for them. What was found stays.
     pub fn update_settings(&self, settings: Settings) -> AppResult<()> {
         self.context
             .store
             .write(|db| settings::set(db, SETTINGS, &settings))?;
+        if !settings.faces_enabled {
+            self.stop_faces()?;
+        }
         Ok(())
     }
 

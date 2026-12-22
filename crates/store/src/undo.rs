@@ -5,7 +5,7 @@
 
 use potoa_core::{
     date::PartialDate,
-    ids::{PersonId, PhotoId, RevisionId, TagId, ValueId},
+    ids::{ClusterId, FaceId, PersonId, PhotoId, RevisionId, TagId, ValueId},
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,7 @@ use specta::Type;
 use crate::{
     StoreResult,
     convert::{Db, Words},
-    now_ms, people, photos,
+    faces, now_ms, people, photos,
     review::ReviewSubmission,
     tags::{self, Photos},
 };
@@ -77,8 +77,38 @@ pub enum Before {
         revision: RevisionId,
         correct: Option<bool>,
     },
+    Face {
+        face: FaceId,
+        cluster: Option<ClusterId>,
+        by_human: bool,
+    },
+    Cluster {
+        cluster: ClusterId,
+        person: Option<PersonId>,
+    },
+    PersonName {
+        person: PersonId,
+        /// `None`: the change made this person.
+        name: Option<String>,
+    },
+    PairAnswer {
+        faces: (FaceId, FaceId),
+        answer: Option<PairVerdict>,
+    },
     /// What the review page sent, to show it again.
     ReviewPage(ReviewSubmission),
+}
+
+/// Why two groups are not asked about again. "같음" joins them instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PairVerdict {
+    Different,
+    Unknown,
+}
+
+impl Words for PairVerdict {
+    const WORDS: &'static [(Self, &'static str)] =
+        &[(Self::Different, "different"), (Self::Unknown, "unknown")];
 }
 
 /// `count` is what the user sees. Without items nothing changed, and the step before
@@ -123,7 +153,6 @@ pub fn undo(db: &Transaction<'_>) -> StoreResult<Option<(Change, Vec<Before>)>> 
         })?
         .collect::<StoreResult<Vec<_>>>()?;
     let mut tag_photos = Vec::new();
-    let mut person_photos = Vec::new();
     for item in &items {
         match item {
             Before::Tag {
@@ -142,7 +171,6 @@ pub fn undo(db: &Transaction<'_>) -> StoreResult<Option<(Change, Vec<Before>)>> 
                 present,
             } => {
                 people::put_decision(db, *photo, *person, *present)?;
-                person_photos.push(*photo);
             }
             Before::SampleCheck {
                 photo,
@@ -156,6 +184,19 @@ pub fn undo(db: &Transaction<'_>) -> StoreResult<Option<(Change, Vec<Before>)>> 
                 )?
                 .execute(params![photo.0, tag.0, revision.0, correct])?;
             }
+            Before::Face {
+                face,
+                cluster,
+                by_human,
+            } => {
+                db.prepare_cached("UPDATE face SET cluster_id = ?2, moved_by_human = ?3 WHERE id = ?1")?
+                    .execute(params![face.0, cluster.map(|cluster| cluster.0), by_human])?;
+            }
+            Before::Cluster { cluster, person } => people::put_person(db, *cluster, *person)?,
+            Before::PersonName { person, name } => people::put_name(db, *person, name.as_deref())?,
+            Before::PairAnswer { faces, answer } => {
+                people::put_answer(db, *faces, *answer)?;
+            }
             Before::ReviewPage(_) => {}
         }
     }
@@ -164,12 +205,49 @@ pub fn undo(db: &Transaction<'_>) -> StoreResult<Option<(Change, Vec<Before>)>> 
         let photos: Vec<PhotoId> = group.iter().map(|(_, photo)| *photo).collect();
         tags::rebuild_tag(db, group[0].0, Photos::Only(&photos))?;
     }
-    people::rebuild(db, Photos::Only(&person_photos))?;
+    if matches!(
+        change.kind,
+        ChangeKind::Merge | ChangeKind::Split | ChangeKind::PairAnswer
+    ) {
+        faces::update_questions(db)?;
+    }
+    rebuild_people(db, &items)?;
     db.execute(
         "UPDATE change_batch SET undone_at = ?2 WHERE id = ?1",
         params![batch, now_ms()],
     )?;
     Ok(Some((change, items)))
+}
+
+/// Brings the people of all photos up to date that these items are about.
+pub(crate) fn rebuild_people(db: &Transaction<'_>, items: &[Before]) -> StoreResult<()> {
+    let mut photos = Vec::new();
+    let mut clusters = Vec::new();
+    let mut photo_of = db.prepare_cached("SELECT photo_id FROM face WHERE id = ?1")?;
+    for item in items {
+        match item {
+            Before::Person { photo, .. } => photos.push(*photo),
+            Before::Face { face, .. } => {
+                photos.push(photo_of.query_row([face.0], |row| row.get(0).map(PhotoId))?);
+            }
+            Before::Cluster { cluster, .. } => clusters.push(*cluster),
+            _ => {}
+        }
+    }
+    photos.sort_unstable();
+    photos.dedup();
+    people::rebuild(db, Photos::Only(&photos))?;
+    faces::rebuild_people(db, &clusters)
+}
+
+/// Takes the last step off when it changed groups of faces. For when its items would not
+/// fit any more: clusters were made again, or a person was forgotten.
+pub(crate) fn forget_groups(db: &Transaction<'_>) -> StoreResult<()> {
+    db.execute(
+        "DELETE FROM change_batch WHERE kind IN ('merge', 'split', 'pair_answer')",
+        [],
+    )?;
+    Ok(())
 }
 
 fn last_batch(db: &Transaction<'_>) -> StoreResult<Option<(i64, Change)>> {

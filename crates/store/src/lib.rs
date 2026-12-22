@@ -6,6 +6,7 @@
 pub mod analysis;
 pub mod backup;
 mod convert;
+pub mod faces;
 pub mod jobs;
 pub mod library;
 mod migrate;
@@ -101,6 +102,12 @@ impl Store {
         Ok(result)
     }
 
+    /// The log keeps old pages until it is written over.
+    fn empty_log(&self) -> StoreResult<()> {
+        lock(&self.writer).query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+        Ok(())
+    }
+
     /// Runs `work` on a read-only connection with one consistent view of the data.
     pub fn read<T>(&self, work: impl FnOnce(&Transaction<'_>) -> StoreResult<T>) -> StoreResult<T> {
         let pooled = lock(&self.readers).pop();
@@ -133,6 +140,8 @@ fn configure(connection: &Connection) -> rusqlite::Result<()> {
     connection.pragma_update(None, "temp_store", "memory")?;
     if !connection.is_readonly(rusqlite::MAIN_DB)? {
         connection.pragma_update(None, "journal_mode", "wal")?;
+        // Deleted faces must not stay readable in the file (PRD SET-4).
+        connection.pragma_update(None, "secure_delete", true)?;
         // Decisions of a person and steps of a file save must survive a power cut.
         connection.pragma_update(None, "synchronous", "full")?;
     }

@@ -58,13 +58,23 @@ pub fn make_if_due(store: &Store) -> AppResult<()> {
     {
         return Ok(());
     }
+    make(store, KEEP)
+}
+
+/// Replaces all copies by a new one, after something was deleted for good.
+pub fn make_only(store: &Store) -> AppResult<()> {
+    store.empty_log()?;
+    make(store, 1)
+}
+
+fn make(store: &Store, keep: usize) -> AppResult<()> {
     fs::create_dir_all(folder(&store.path)).map_err(|e| file_error(&e))?;
     let unfinished = folder(&store.path).join("unfinished.tmp");
     remove(&unfinished)?;
     copy(&store.path, &unfinished)?;
-    let finished = file(&store.path, Backup { made_at: now });
+    let finished = file(&store.path, Backup { made_at: now_ms() });
     fs::rename(&unfinished, finished).map_err(|e| file_error(&e))?;
-    for old in list(&store.path)?.into_iter().skip(KEEP) {
+    for old in list(&store.path)?.into_iter().skip(keep) {
         remove(&file(&store.path, old))?;
     }
     Ok(())

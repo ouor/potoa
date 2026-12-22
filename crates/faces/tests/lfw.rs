@@ -1,6 +1,8 @@
 //! The same measurement as `tools/model-bench/face_bench.py`, on the same public photos.
 //! `cargo test --release -p potoa-faces -- --ignored --nocapture`
 
+#![allow(clippy::unwrap_used)] // Helpers outside #[test] functions.
+
 use std::{
     fs,
     path::{Path, PathBuf},

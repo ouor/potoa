@@ -293,7 +293,7 @@ fn check_person(db: &Transaction<'_>, person: PersonId) -> StoreResult<()> {
 }
 
 /// The item to undo, or `None` when this was decided already. Does not rebuild.
-fn decide_person(
+pub(crate) fn decide_person(
     db: &Transaction<'_>,
     photo: PhotoId,
     person: PersonId,

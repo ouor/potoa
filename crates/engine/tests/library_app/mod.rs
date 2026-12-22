@@ -17,7 +17,7 @@ use potoa_core::{
 };
 use potoa_engine::{Engine, Event, EventSink, Ports, jobs::JobStatus, search::SearchResult};
 use potoa_store::Store;
-use potoa_testkit::{FakeDecoder, FakeDisk, FakeModels, FakePower, FakeWorld};
+use potoa_testkit::{FakeDecoder, FakeDisk, FakeFaces, FakeModels, FakePower, FakeWorld};
 use tempfile::TempDir;
 
 struct Silent;
@@ -47,6 +47,7 @@ pub struct App {
     pub engine: Engine,
     store: Arc<Store>,
     disk: FakeDisk,
+    pub faces: FakeFaces,
     pub folder: TempDir,
 }
 
@@ -64,6 +65,7 @@ impl App {
     fn with(files: Arc<dyn FileSystem>, metadata: Arc<dyn MetadataTool>, disk: FakeDisk) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(&folder.path().join("potoa.db")).unwrap());
+        let faces = FakeFaces::default();
         let ports = Ports {
             files,
             power: Arc::new(FakePower::default()),
@@ -72,7 +74,7 @@ impl App {
             models: Arc::new(FakeModels::new([])),
             assets: Arc::new(FakeWorld),
             places: Some(Arc::new(Jeju)),
-            faces: None,
+            faces: Some(Arc::new(faces.clone())),
         };
         let cache = folder.path().join("cache");
         let engine = Engine::new(store.clone(), ports, Arc::new(Silent), cache).unwrap();
@@ -81,6 +83,7 @@ impl App {
             engine,
             store,
             disk,
+            faces,
             folder,
         }
     }

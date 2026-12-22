@@ -58,6 +58,7 @@ impl QuestionSet {
         } = identity.clone();
         Self {
             setup: Setup {
+                purpose: "tags",
                 model,
                 runtime,
                 image_side: SETTINGS.image_side,

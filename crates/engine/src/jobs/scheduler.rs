@@ -143,29 +143,7 @@ impl Scheduler {
 
     /// While the same job is open, it goes on instead of a second one.
     pub fn start(&self, kind: JobKind, scope: String, photos: Option<&[PhotoId]>) -> AppResult<JobId> {
-        let mut state = self.shared.lock();
-        let same = |job: &&Entry| photos.is_none() && job.kind == kind && job.scope == scope;
-        if let Some(id) = state.jobs.iter().find(same).map(|job| job.id) {
-            drop(state);
-            self.resume(id, ResumeMode::Normal)?;
-            return Ok(id);
-        }
-        let store = &self.shared.context.store;
-        let id = store.write(|db| rows::insert(db, kind.name(), &scope, photos))?;
-        state.jobs.push(Entry {
-            id,
-            kind,
-            scope,
-            wish: Wish::Run,
-            mode: ResumeMode::Normal,
-            started: false,
-            total: None,
-            progress: Progress::default(),
-            problem: None,
-        });
-        drop(state);
-        self.shared.announce_jobs(true);
-        Ok(id)
+        self.shared.start(kind, scope, photos)
     }
 
     pub fn pause(&self, job: JobId) -> AppResult<()> {
@@ -173,21 +151,7 @@ impl Scheduler {
     }
 
     pub fn resume(&self, job: JobId, mode: ResumeMode) -> AppResult<()> {
-        let mut state = self.shared.lock();
-        let entry = state.entry(job).ok_or_else(over)?;
-        if entry.wish != Wish::Run {
-            self.shared
-                .context
-                .store
-                .write(|db| rows::set_status(db, job, "queued", None))?;
-            entry.wish = Wish::Run;
-            entry.mode = mode;
-            entry.started = false;
-            entry.problem = None;
-        }
-        drop(state);
-        self.shared.announce_jobs(true);
-        Ok(())
+        self.shared.resume(job, mode)
     }
 
     /// The job is gone at once; a step in flight still stores its result.
@@ -465,14 +429,73 @@ impl Shared {
         Ok(stored?)
     }
 
+    fn start(&self, kind: JobKind, scope: String, photos: Option<&[PhotoId]>) -> AppResult<JobId> {
+        let mut state = self.lock();
+        let same = |job: &&Entry| photos.is_none() && job.kind == kind && job.scope == scope;
+        if let Some(id) = state.jobs.iter().find(same).map(|job| job.id) {
+            drop(state);
+            self.resume(id, ResumeMode::Normal)?;
+            return Ok(id);
+        }
+        let store = &self.context.store;
+        let id = store.write(|db| rows::insert(db, kind.name(), &scope, photos))?;
+        state.jobs.push(Entry {
+            id,
+            kind,
+            scope,
+            wish: Wish::Run,
+            mode: ResumeMode::Normal,
+            started: false,
+            total: None,
+            progress: Progress::default(),
+            problem: None,
+        });
+        drop(state);
+        self.announce_jobs(true);
+        Ok(id)
+    }
+
+    fn resume(&self, job: JobId, mode: ResumeMode) -> AppResult<()> {
+        let mut state = self.lock();
+        let entry = state.entry(job).ok_or_else(over)?;
+        if entry.wish != Wish::Run {
+            self.context
+                .store
+                .write(|db| rows::set_status(db, job, "queued", None))?;
+            entry.wish = Wish::Run;
+            entry.mode = mode;
+            entry.started = false;
+            entry.problem = None;
+        }
+        drop(state);
+        self.announce_jobs(true);
+        Ok(())
+    }
+
     /// Unless the user cancelled it during its last step.
-    fn finish(&self, job: JobId) -> AppResult<()> {
+    fn finish(&self, job: JobId, kind: JobKind) -> AppResult<()> {
+        if kind == JobKind::Import && self.context.looks_for_faces_after_import()? {
+            // Before the import is gone, so that the app never looks idle in between.
+            self.follow_with_faces(job)?;
+        }
         let mut state = self.lock();
         if state.entry(job).is_some() {
             self.context
                 .store
                 .write(|db| rows::set_status(db, job, "done", None))?;
             state.jobs.retain(|entry| entry.id != job);
+        }
+        Ok(())
+    }
+
+    /// A search for faces that the user paused stays paused.
+    fn follow_with_faces(&self, import: JobId) -> AppResult<()> {
+        let mut state = self.lock();
+        let is_open = state.entry(import).is_some();
+        let has_faces = state.jobs.iter().any(|job| job.kind == JobKind::Faces);
+        drop(state);
+        if is_open && !has_faces {
+            self.start(JobKind::Faces, super::NO_SCOPE.to_owned(), None)?;
         }
         Ok(())
     }
@@ -543,7 +566,7 @@ fn run_lane(shared: &Shared, lane: Lane) {
                         shared.announce_results(false);
                         continue;
                     }
-                    Ok(Step::Finished) => shared.finish(job),
+                    Ok(Step::Finished) => shared.finish(job, kind),
                     Err(error) => {
                         tracing::warn!(%error, ?kind, "a job paused by itself");
                         // Gone when the user cancelled it meanwhile.

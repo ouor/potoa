@@ -147,8 +147,13 @@ export const peopleAnswers: Answers = {
   getGroup: (group) => {
     const name = group.type === "person" ? (names.get(group.id) ?? null) : null;
     if (group.type === "person" ? name === null : !clusters.has(group.id)) return fail("notFound");
+    const shown =
+      group.type === "person"
+        ? photos.filter((photo) => known(photo).includes(group.id)).length
+        : new Set(facesOf(group).map(photoOf)).size;
     return ok({
       name,
+      photos: shown,
       faces: facesOf(group)
         .map((face) => ({ face, photo: photoOf(face).id, date: dateOf(photoOf(face)) }))
         .sort((a, b) => (b.date?.value ?? "").localeCompare(a.date?.value ?? "")),
