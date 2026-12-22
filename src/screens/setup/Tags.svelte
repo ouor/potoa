@@ -1,6 +1,8 @@
 <script lang="ts">
   import { commands, type Tag } from "$lib/api";
+  import { changedQuietly } from "$lib/app/changes";
   import { attempt, library } from "$lib/app/library.svelte";
+  import LoadProblem from "$lib/app/LoadProblem.svelte";
   import { setup } from "$lib/app/setup.svelte";
   import { trial } from "$lib/app/trial.svelte";
   import { photoCount, valuesText } from "$lib/text";
@@ -21,7 +23,7 @@
   };
 
   async function toggle(tag: Tag, on: boolean) {
-    if ((await attempt(commands.setTagEnabled(tag.id, on))) !== undefined) library.changed(true);
+    if ((await attempt(commands.setTagEnabled(tag.id, on))) !== undefined) changedQuietly();
   }
 
   let starting = $state(false);
@@ -40,6 +42,9 @@
   <h1>어떤 사진을 찾고 싶나요?</h1>
   <p>켠 태그로 사진을 찾을 수 있어요. 꺼 둔 태그도 함께 분석하니 나중에 켜면 바로 쓸 수 있어요</p>
 </header>
+{#if library.error && tags.length === 0}
+  <LoadProblem title="태그를 불러오지 못했어요" />
+{/if}
 <ul>
   {#each tags as tag (tag.id)}
     <li>
@@ -66,7 +71,9 @@
 </div>
 {#if !trial.overview?.finished && !trial.running}
   <p class="meta">
-    모든 사진을 분석하기 전에 {photoCount(trial.size)}만 먼저 해 보고, AI가 맞게 했는지 확인해요
+    모든 사진을 분석하기 전에 {photoCount(trial.size)}만 먼저 해 보고, AI가 맞게 했는지 확인해요{trial.why
+      ? `. ${trial.why}`
+      : ""}
   </p>
 {/if}
 

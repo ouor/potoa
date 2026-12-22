@@ -5,6 +5,7 @@
   import { commands, type Tag } from "$lib/api";
   import { attempt, library } from "$lib/app/library.svelte";
   import { change } from "$lib/app/changes";
+  import LoadProblem from "$lib/app/LoadProblem.svelte";
   import { settings } from "$lib/app/settings.svelte";
   import { say } from "$lib/app/toasts.svelte";
   import { trial } from "$lib/app/trial.svelte";
@@ -139,6 +140,9 @@
     {/if}
     <Button variant="primary" icon={Plus} onclick={() => leave(makeNew)}>새 태그 만들기</Button>
   </header>
+  {#if library.error && library.tags.length === 0}
+    <div class="problem"><LoadProblem title="태그를 불러오지 못했어요" /></div>
+  {/if}
   <div class="split">
     <ul aria-label="태그 목록">
       {#if open}
@@ -261,6 +265,10 @@
 />
 
 <style>
+  .problem {
+    padding: 0 var(--page-x) var(--sp-4);
+  }
+
   .screen {
     display: flex;
     flex-direction: column;

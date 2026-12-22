@@ -10,7 +10,7 @@
   import { navigation } from "$lib/app/navigation.svelte";
   import { trial } from "$lib/app/trial.svelte";
   import TrialProgress from "$lib/app/TrialProgress.svelte";
-  import { durationText, josa, photoCount, roughCount } from "$lib/text";
+  import { josa, photoCount, roughCount, takesText } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import ConfirmDialog from "$lib/ui/ConfirmDialog.svelte";
   import EmptyState from "$lib/ui/EmptyState.svelte";
@@ -86,23 +86,23 @@
 
   const left = $derived(
     overview
-      ? `남은 ${photoCount(overview.remaining)}${seconds === null ? "" : `, ${durationText(seconds)}`}`
+      ? `남은 ${photoCount(overview.remaining)}${seconds === null ? "" : `, ${takesText(seconds)}`}`
       : "",
   );
   const foot = $derived.by(() => {
     const names = applying.map((tag) => tag.name).join(", ");
-    const time = extra ? `${durationText(extra)}` : null;
+    const time = (more: "" | "더 " = "") => extra && `전체에 적용하면 ${takesText(extra, more)}`;
     if (applying.length > 0 && needsFullRun)
       return {
         title: left,
-        text: `${applying[0]?.draft ? "" : "기준을 고친 "}${josa(names, "은/는")} 따로 분석해요${time ? `. 전체에 적용하면 ${time}이 더 걸려요` : ""}`,
+        text: `${applying[0]?.draft ? "" : "기준을 고친 "}${josa(names, "은/는")} 따로 분석해요${extra ? `. ${time("더 ")}` : ""}`,
       };
     if (applying.length > 0)
       return {
         title: applying[0]?.draft
           ? `${josa(names, "은/는")} 아직 시험한 사진에만 달려 있어요`
           : `${josa(names, "을/를")} 새 기준으로 다시 분석해요`,
-        text: `${time ? `전체에 적용하면 ${time}이 걸려요. ` : ""}다른 태그는 그대로예요`,
+        text: `${extra ? `${time()}. ` : ""}다른 태그는 그대로예요`,
       };
     if (needsFullRun)
       return {
@@ -145,7 +145,11 @@
     <div class="grow">
       <h1>{photoCount(trial.size)} 시험 결과</h1>
       {#if !trial.running && rows.length > 0}
-        <p class="sub">틀린 사진을 눌러 고쳐 주세요. 다 보지 않아도 전체에 적용할 수 있어요</p>
+        <p class="sub">
+          틀린 사진을 눌러 고쳐 주세요. 다 보지 않아도 전체에 적용할 수 있어요{trial.why
+            ? `. ${trial.why}`
+            : ""}
+        </p>
       {/if}
     </div>
     {#if rows.length > 0 && !trial.running}

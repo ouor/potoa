@@ -2,11 +2,12 @@
   import { commands, type ApplyEstimate, type ApplyTarget, type Tag } from "$lib/api";
   import { attempt, library } from "$lib/app/library.svelte";
   import { startFullRun } from "$lib/app/full-run";
+  import { trialSize } from "$lib/app/job-words";
   import { conditionsText } from "$lib/app/query";
   import { search } from "$lib/app/search.svelte";
   import { setup } from "$lib/app/setup.svelte";
   import { say } from "$lib/app/toasts.svelte";
-  import { durationText, josa, photoCount } from "$lib/text";
+  import { durationText, josa, photoCount, takesText } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import Dialog from "$lib/ui/Dialog.svelte";
   import RadioCards from "$lib/ui/RadioCards.svelte";
@@ -114,7 +115,7 @@
       value: "later" as const,
       label: "나중에",
       help: isNew
-        ? `태그만 만들어 둬요. 시험한 ${photoCount(library.summary ? Math.min(200, library.summary.photos) : 200)}에서는 바로 찾을 수 있어요`
+        ? `태그만 만들어 둬요. 시험한 ${photoCount(trialSize(library.summary?.photos ?? 0))}에서는 바로 찾을 수 있어요`
         : "그동안은 이전 기준의 결과로 찾아요. 태그 화면에서 이어서 할 수 있어요",
     },
   ]);
@@ -131,17 +132,9 @@
     busy = true;
     const target: ApplyTarget =
       scope === "search" ? { type: "search", query: search.query } : { type: "everything" };
-    let done = true;
-    for (const { id } of tags) {
-      const outcome: Promise<unknown> =
-        scope === "later"
-          ? attempt(commands.confirmTags([id]))
-          : attempt(commands.applyTags([id], target));
-      if ((await outcome) === undefined) {
-        done = false;
-        break;
-      }
-    }
+    const ids = tags.map((tag) => tag.id);
+    const outcome = scope === "later" ? commands.confirmTags(ids) : commands.applyTags(ids, target);
+    let done = (await attempt(outcome)) !== undefined;
     if (done && others) done = await startFullRun();
     else if (done) {
       await library.loadJobs();
@@ -160,7 +153,7 @@
     <p class="sub">
       다른 기본 태그는 사진 전체를 분석해요{others.seconds === null
         ? ""
-        : `. ${durationText(others.seconds)} 걸려요`}
+        : `. ${takesText(others.seconds)}`}
     </p>
   {/if}
   <RadioCards label={title} {options} value={scope} onchange={(next) => (scope = next)} />

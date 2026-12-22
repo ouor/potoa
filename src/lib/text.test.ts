@@ -1,5 +1,14 @@
 import { expect, test } from "vitest";
-import { dateText, durationText, josa, momentText, pathInFolder, readDate } from "./text";
+import {
+  dateText,
+  durationText,
+  josa,
+  leftText,
+  momentText,
+  pathInFolder,
+  readDate,
+  takesText,
+} from "./text";
 
 test("dates show only what is known", () => {
   expect(dateText("2023")).toBe("2023년");
@@ -11,6 +20,9 @@ test("dates show only what is known", () => {
 
 test("durations are rounded", () => {
   expect(durationText(40)).toBe("1분 안에");
+  expect(takesText(40, "더 ")).toBe("1분 안에 끝나요");
+  expect(takesText(700, "더 ")).toBe("약 12분 더 걸려요");
+  expect(leftText(700)).toBe("약 12분 남음");
   expect(durationText(700)).toBe("약 12분");
   expect(durationText(10_200)).toBe("약 2시간 50분");
   expect(durationText(7_190)).toBe("약 2시간");

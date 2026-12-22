@@ -1,4 +1,5 @@
 import type { FaceStage, Folder, Job, JobsOverview } from "$lib/api";
+import { trialSize } from "$lib/app/job-words";
 import { count, photoCount } from "$lib/text";
 
 export type Stage = { name: string; is: "done" | "now" | "later"; note: string };
@@ -24,7 +25,7 @@ export function stagesOf({ jobs, idle, photos }: JobsOverview, faces: FaceStage 
 
   const [reading, trying, tagging, finding] = [
     "사진 불러오기",
-    "200장 먼저 해 보기",
+    `${photoCount(trialSize(photos))} 먼저 해 보기`,
     "태그 분석",
     "얼굴 찾기",
   ];

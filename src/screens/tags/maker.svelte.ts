@@ -8,6 +8,7 @@ import {
   type TagId,
   type TagQuestion,
 } from "$lib/api";
+import { changedQuietly } from "$lib/app/changes";
 import { attempt, library } from "$lib/app/library.svelte";
 import { say, sayError } from "$lib/app/toasts.svelte";
 import { trial } from "$lib/app/trial.svelte";
@@ -236,7 +237,7 @@ class Maker {
   /** Lets the AI use the answers for a better question. */
   async stopAsking() {
     if (this.id === null || !this.tag || this.busy) return;
-    library.changed(true);
+    changedQuietly();
     if (!this.answers.some((answer) => answer !== "unknown")) return this.finish();
     this.busy = true;
     this.step = "revise";

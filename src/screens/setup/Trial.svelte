@@ -7,7 +7,7 @@
   import { setup } from "$lib/app/setup.svelte";
   import { trial } from "$lib/app/trial.svelte";
   import TrialProgress from "$lib/app/TrialProgress.svelte";
-  import { count, durationText, josa, photoCount, roughCount } from "$lib/text";
+  import { count, josa, photoCount, roughCount, takesText } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import EmptyState from "$lib/ui/EmptyState.svelte";
   import Notice from "$lib/ui/Notice.svelte";
@@ -51,7 +51,11 @@
 {#if trial.running}
   <header>
     <h1>먼저 {photoCount(trial.size)}만 분석하고 있어요</h1>
-    <p>받은 곳과 폴더를 골고루 섞어 골랐어요. 끝나면 맞게 했는지 함께 볼게요</p>
+    <p>
+      받은 곳과 폴더를 골고루 섞어 골랐어요. 끝나면 맞게 했는지 함께 볼게요{trial.why
+        ? `. ${trial.why}`
+        : ""}
+    </p>
   </header>
   <TrialProgress note="다 끝나면 전체 예상 시간도 알려드려요">
     {#snippet actions()}
@@ -80,9 +84,10 @@
   {/if}
   {#if overview.remaining > 0}
     <p>
-      남은 {photoCount(overview.remaining)}을 분석하는 데
-      <b>{typeof overview.seconds === "number" ? durationText(overview.seconds) : "시간이 꽤"}</b> 걸려요.
-      PC를 껐다 켜도 이어서 해요
+      남은 {photoCount(overview.remaining)}을 분석하면
+      <b>
+        {typeof overview.seconds === "number" ? takesText(overview.seconds) : "시간이 꽤 걸려요"}
+      </b>. PC를 껐다 켜도 이어서 해요
     </p>
   {/if}
   <div class="buttons">
@@ -96,7 +101,11 @@
 {:else if overview}
   <header>
     <h1>먼저 {count(trial.size)}장으로 시험해 볼까요?</h1>
-    <p>사진을 골고루 섞어 골라요. 결과를 보고 전체에 적용할지 정하면 돼요</p>
+    <p>
+      사진을 골고루 섞어 골라요. 결과를 보고 전체에 적용할지 정하면 돼요{trial.why
+        ? `. ${trial.why}`
+        : ""}
+    </p>
   </header>
   <div class="buttons">
     <Button variant="primary" size="l" busy={starting && "준비하는 중"} onclick={begin}>

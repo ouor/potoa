@@ -9,6 +9,10 @@ import { conditionsOf, conditionsText, knownOf } from "./query";
 export async function queryText(query: SearchQuery): Promise<string> {
   const answer = await commands.describeQuery(query);
   if (answer.status === "error") return "";
-  const names = { people: new Map(answer.data.people), places: new Map(answer.data.places) };
+  // "제주특별자치도 제주시" says nothing more next to "제주특별자치도".
+  const places = answer.data.places.filter(
+    ([, name]) => !answer.data.places.some(([, other]) => name.startsWith(`${other} `)),
+  );
+  const names = { people: new Map(answer.data.people), places: new Map(places) };
   return conditionsText(knownOf(conditionsOf(query, library.tags, names)));
 }

@@ -1,5 +1,5 @@
 import type { ErrorCode, Job, JobsOverview } from "$lib/api";
-import { count, durationText, photoCount } from "$lib/text";
+import { count, leftText, photoCount } from "$lib/text";
 
 /** What the status bar shows for the most important job (DESIGN chapter 2). */
 export type JobWords = {
@@ -43,7 +43,12 @@ export function jobWords(overview: JobsOverview): JobWords {
       case "imported":
         return { ...done, title: `사진 ${photoCount(overview.photos)} 읽음` };
       case "trialDone":
-        return { title: "시험 끝남", progress: "200장", bar: false, look: "running" };
+        return {
+          title: "시험 끝남",
+          progress: photoCount(trialSize(overview.photos)),
+          bar: false,
+          look: "running",
+        };
       case "allDone":
         return { ...done, title: `사진 ${photoCount(overview.photos)} 분석 끝남` };
     }
@@ -105,14 +110,16 @@ export function jobWords(overview: JobsOverview): JobWords {
         action: "pause",
         actionLabel: files ? "멈추기" : "일시정지",
       };
-      if (typeof job.secondsLeft === "number")
-        words.left = `${durationText(job.secondsLeft)} 남음`.replace("안에 남음", "안에 끝남");
+      if (typeof job.secondsLeft === "number") words.left = leftText(job.secondsLeft);
       else if (job.kind === "tags") words.left = "남은 시간은 시험 후 계산";
       if (job.kind === "import") delete words.action;
       return words;
     }
   }
 }
+
+/** How many photos a trial takes of so many. */
+export const trialSize = (photos: number) => Math.min(200, photos || 200);
 
 /** For screen readers: changes with the step and at every tenth, not with every photo. */
 export function announcement(overview: JobsOverview): string {

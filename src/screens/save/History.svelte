@@ -3,7 +3,7 @@
   import Undo2 from "@lucide/svelte/icons/undo-2";
   import type { SaveRun } from "$lib/api";
   import { errorWords } from "$lib/app/errors";
-  import { failedFiles, notReached, worthRetrying } from "$lib/app/save-words";
+  import { failedFiles, leftAsIs, notReached } from "$lib/app/save-words";
   import { saves } from "$lib/app/saves.svelte";
   import { count, momentText } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
@@ -35,7 +35,8 @@
   }
 </script>
 
-{#snippet entry(run: SaveRun, newest: boolean)}
+{#snippet entry(run: SaveRun)}
+  {const leftHere = $derived(leftAsIs(run.restoreSkipped))}
   {const failed = $derived(failedFiles(run))}
   {const left = $derived(run.status === "done" ? notReached(run) : 0)}
   <li>
@@ -49,14 +50,14 @@
         </p>
       {/if}
       {#if left > 0}<p class="unsure">{count(left)}개는 저장하기 전에 멈췄어요</p>{/if}
-      {#if newest && run.status === "done" && worthRetrying(run) > 0}
+      {#if run.retryable > 0}
         <LinkButton onclick={() => saves.retry(run)}>
-          {left > 0 ? `남은 ${count(worthRetrying(run))}개 저장` : "실패한 파일만 다시 저장"}
+          {left > 0 ? `남은 ${count(run.retryable)}개 저장` : "실패한 파일만 다시 저장"}
         </LinkButton>
       {/if}
       {#if run.restoreSkipped.length > 0}
         <p class="unsure">
-          {count(run.restoreSkipped.length)}개는 저장한 뒤에 바뀌어서 그대로 뒀어요
+          {#each leftHere as line (line)}{line}<br />{/each}
           <FileList files={run.restoreSkipped} title="그대로 둔 파일" first={0} />
         </p>
       {/if}
@@ -107,7 +108,7 @@
       되돌리면 파일에 적은 태그만 저장 전으로 돌아가요. 앱 안의 태그와 이름은 그대로예요
     </p>
     <ul>
-      {#each saves.runs as run, i (run.id)}{@render entry(run, i === 0)}{/each}
+      {#each saves.runs as run (run.id)}{@render entry(run)}{/each}
     </ul>
   {/if}
 </div>

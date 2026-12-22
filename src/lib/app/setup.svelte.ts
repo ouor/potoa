@@ -6,12 +6,18 @@ import { emptyQuery } from "./query";
 import { search } from "./search.svelte";
 import { settings } from "./settings.svelte";
 import { say } from "./toasts.svelte";
+import { trial } from "./trial.svelte";
 
 export const STEPS: { step: SetupStep; name: string }[] = [
   { step: "folder", name: "사진 폴더" },
   { step: "models", name: "분석 프로그램 받기" },
   { step: "tags", name: "찾고 싶은 태그" },
-  { step: "trial", name: "200장 먼저 해 보기" },
+  {
+    step: "trial",
+    get name() {
+      return `${photoCount(trial.size)} 먼저 해 보기`;
+    },
+  },
   { step: "apply", name: "모든 사진에 적용" },
 ];
 export const stepIndex = (step: SetupStep) => STEPS.findIndex((known) => known.step === step);

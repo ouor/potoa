@@ -5,10 +5,10 @@
   import {
     failedFiles,
     hintsFor,
+    leftAsIs,
     notReached,
     restoreResult,
     saveResult,
-    worthRetrying,
   } from "$lib/app/save-words";
   import { count } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
@@ -29,7 +29,7 @@
   const words = $derived(saved ? saveResult(run) : restoreResult(run));
   const failed = $derived(saved ? failedFiles(run) : []);
   const left = $derived(saved ? notReached(run) : 0);
-  const again = $derived(saved ? worthRetrying(run) : 0);
+  const again = $derived(saved ? run.retryable : 0);
 
   let heading = $state<HTMLElement | null>(null);
   onMount(() => heading?.focus());
@@ -59,7 +59,7 @@
 
   {#if !saved && run.restoreSkipped.length > 0}
     <div>
-      <p>{count(run.restoreSkipped.length)}개는 저장한 뒤에 바뀌어서 그대로 뒀어요</p>
+      {#each leftAsIs(run.restoreSkipped) as line (line)}<p>{line}</p>{/each}
       <FileList files={run.restoreSkipped} title="그대로 둔 파일" />
     </div>
   {/if}

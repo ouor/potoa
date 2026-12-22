@@ -3,12 +3,15 @@
   import FolderX from "@lucide/svelte/icons/folder-x";
   import Lock from "@lucide/svelte/icons/lock";
   import Plus from "@lucide/svelte/icons/plus";
-  import { commands, type DateSource, type FolderId } from "$lib/api";
+  import { commands, type DateSource, type FolderId, type ProblemFile } from "$lib/api";
+  import { ERROR_WORDS } from "$lib/app/errors";
   import { addFolder } from "$lib/app/folders";
-  import { attempt, library } from "$lib/app/library.svelte";
+  import { attempt, followLibrary, library } from "$lib/app/library.svelte";
+  import LoadProblem from "$lib/app/LoadProblem.svelte";
   import { setup, showUndated } from "$lib/app/setup.svelte";
   import { count, photoCount, SOURCE_NAMES } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
+  import FileList from "$lib/ui/FileList.svelte";
   import LinkButton from "$lib/ui/LinkButton.svelte";
   import Notice from "$lib/ui/Notice.svelte";
 
@@ -54,6 +57,13 @@
     ].filter(Boolean);
     return parts.length > 0 ? `${parts.join("와 ")}는 건너뛰었어요` : null;
   });
+  /** Files that could not be read, or not all of them. */
+  let problems = $state.raw<ProblemFile[]>([]);
+  followLibrary(async (isCurrent) => {
+    const answer = await commands.listProblemFiles();
+    if (isCurrent() && answer.status === "ok") problems = answer.data;
+  });
+
   const extensions = (files: [string, number][]) =>
     files.map(([name, files]) => `${name.toUpperCase()} ${count(files)}개`).join(", ");
   let details = $state(false);
@@ -109,6 +119,17 @@
   <div class="small">
     <p class="meta">위치가 있는 사진 {photoCount(summary.withPlace)}</p>
     {@render skippedLine()}
+    {#if problems.length > 0}
+      <p class="meta">
+        문제가 있어 건너뛴 파일 {count(problems.length)}개
+        <FileList
+          files={problems}
+          title="문제가 있는 파일"
+          first={0}
+          reason={({ code }) => ERROR_WORDS[code].title}
+        />
+      </p>
+    {/if}
     <p class="meta">
       폴더 {count(folders.length)}개에서 읽었어요
       <LinkButton onclick={() => (changing = true)}>폴더 추가하거나 빼기</LinkButton>
@@ -128,7 +149,9 @@
     <h1>사진이 어느 폴더에 있나요?</h1>
     <p>고른 폴더 안의 폴더까지 모두 읽어요. 사진을 옮기거나 지우지 않아요</p>
   </header>
-  {#if folders.length === 0}
+  {#if library.error && !library.folders}
+    <LoadProblem title="사진 폴더를 불러오지 못했어요" />
+  {:else if folders.length === 0}
     <div>
       <Button variant="primary" size="l" icon={Folder} onclick={choose} disabled={choosing}>
         폴더 고르기

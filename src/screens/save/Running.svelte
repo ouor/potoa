@@ -4,7 +4,7 @@
   import { hintsFor, reasonText } from "$lib/app/save-words";
   import { attempt, library } from "$lib/app/library.svelte";
   import { saves } from "$lib/app/saves.svelte";
-  import { count, durationText } from "$lib/text";
+  import { count, leftText } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import Notice from "$lib/ui/Notice.svelte";
   import ProgressBar from "$lib/ui/ProgressBar.svelte";
@@ -55,10 +55,7 @@
   <div class="line">
     <span>{count(job.done)} / {count(total)}개</span>
     {#if job.status === "running" && typeof job.secondsLeft === "number"}
-      <span class="sub">
-        {durationText(job.secondsLeft)}
-        {job.secondsLeft < 60 ? "끝나요" : "남음"}
-      </span>
+      <span class="sub">{leftText(job.secondsLeft)}</span>
     {/if}
   </div>
   {#if stopped}

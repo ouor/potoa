@@ -6,7 +6,7 @@
   import { search } from "$lib/app/search.svelte";
   import { say } from "$lib/app/toasts.svelte";
   import { trial } from "$lib/app/trial.svelte";
-  import { count, durationText, josa, photoCount } from "$lib/text";
+  import { count, josa, photoCount, takesText } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import ConfirmDialog from "$lib/ui/ConfirmDialog.svelte";
   import LinkButton from "$lib/ui/LinkButton.svelte";
@@ -152,8 +152,8 @@
           </Button>
         </div>
         <p class="meta">
-          {typeof left.seconds === "number" ? `${durationText(left.seconds)} 걸려요. ` : ""}이미
-          분석한 사진은 건너뛰어요{applies ? ". 지금 하는 분석이 끝나면 시작해요" : ""}
+          {typeof left.seconds === "number" ? `${takesText(left.seconds)}. ` : ""}이미 분석한 사진은
+          건너뛰어요{applies ? ". 지금 하는 분석이 끝나면 시작해요" : ""}
         </p>
       {/if}
     </div>

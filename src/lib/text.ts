@@ -56,6 +56,14 @@ export function durationText(seconds: number): string {
   return `약 ${Math.floor(rounded / 60)}시간${rest ? ` ${rest}분` : ""}`;
 }
 
+/** "약 12분 남음", "1분 안에 끝나요" */
+export const leftText = (seconds: number): string =>
+  `${durationText(seconds)} ${seconds < 60 ? "끝나요" : "남음"}`;
+
+/** "약 12분 걸려요", "약 12분 더 걸려요", "1분 안에 끝나요" */
+export const takesText = (seconds: number, more: "" | "더 " = ""): string =>
+  seconds < 60 ? "1분 안에 끝나요" : `${durationText(seconds)} ${more}걸려요`;
+
 export const SOURCE_NAMES: Record<DateSource, string> = {
   human: "직접 정함",
   capture: "촬영일",

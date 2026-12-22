@@ -1,4 +1,5 @@
 import { CommandError, commands, type TagId, type TrialOverview } from "$lib/api";
+import { trialSize } from "./job-words";
 import { attempt, library } from "./library.svelte";
 
 /** The trial of 200 photos: the first run, the tags screen and making a tag share it. */
@@ -9,8 +10,13 @@ class Trial {
   #request = 0;
   job = $derived(library.jobs?.jobs.find((job) => job.kind === "trial"));
   running = $derived(!!this.job);
+  #reads = $derived(library.jobs?.jobs.some((job) => job.kind === "import") ?? false);
   /** Before the photos are drawn: as many as there will be. */
-  size = $derived(this.overview?.photos || Math.min(200, library.summary?.photos ?? 200));
+  size = $derived(
+    this.overview?.photos || trialSize(this.#reads ? 0 : (library.summary?.photos ?? 0)),
+  );
+  /** Why it is not 200, which the user has read about. */
+  why = $derived(this.size < 200 ? "지금 볼 수 있는 사진이 200장보다 적어 모두 시험해요" : null);
 
   /** Whether the question of now has been tried. Tags that are off are not told. */
   has(tag: TagId): boolean {

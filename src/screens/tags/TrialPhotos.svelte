@@ -10,8 +10,9 @@
     type ValueId,
   } from "$lib/api";
   import X from "@lucide/svelte/icons/x";
-  import { attempt, followLibrary, library } from "$lib/app/library.svelte";
-  import { count, durationText, findValue, josa, photoCount, valueName } from "$lib/text";
+  import { changedQuietly } from "$lib/app/changes";
+  import { attempt, followLibrary } from "$lib/app/library.svelte";
+  import { count, findValue, josa, photoCount, takesText, valueName } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import EmptyState from "$lib/ui/EmptyState.svelte";
   import IconButton from "$lib/ui/IconButton.svelte";
@@ -154,7 +155,7 @@
   async function give(photo: PhotoId, value: ValueId | null) {
     if ((await attempt(commands.setTagValue([photo], tag.id, value))) === undefined) return;
     held = new Set([...held].filter((other) => other !== photo));
-    library.changed(true);
+    changedQuietly();
     await load();
   }
 
@@ -202,7 +203,7 @@
       const outcome = commands.answerTagQuestion(tag.id, question, "wrong");
       if ((await attempt(outcome)) === undefined) return;
       held = new Set(held).add(photo);
-      library.changed(true);
+      changedQuietly();
     }
     if (picking === photo) picking = null;
   }
@@ -238,7 +239,7 @@
       );
     parts.push(
       tag.builtin
-        ? `기준을 고치면 줄어들 수 있지만, 이 태그만 따로 분석하느라 전체에 적용할 때 ${extra ? `${durationText(extra)}이` : "시간이"} 더 걸려요`
+        ? `기준을 고치면 줄어들 수 있지만, 이 태그만 따로 분석하느라 전체에 적용할 때 ${extra ? takesText(extra, "더 ") : "시간이 더 걸려요"}`
         : "기준을 고치면 줄어들 수 있어요",
     );
     return parts.join(" ");
@@ -307,15 +308,18 @@
         {/if}
       </div>
       {#if photos.length > 0}
-        <ReviewGrid
-          scroll
-          label={title}
-          {photos}
-          wrong={marks.wrong}
-          answered={marks.answered}
-          ontoggle={toggle}
-          {describe}
-        />
+        <!-- Each list starts at its top. -->
+        {#key onlyChanged || tab?.key}
+          <ReviewGrid
+            scroll
+            label={title}
+            {photos}
+            wrong={marks.wrong}
+            answered={marks.answered}
+            ontoggle={toggle}
+            {describe}
+          />
+        {/key}
       {:else if now}
         <EmptyState icon={Images} title="여기에 드는 사진이 없어요" />
       {/if}

@@ -4,7 +4,6 @@
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import FilePen from "@lucide/svelte/icons/file-pen";
   import Folder from "@lucide/svelte/icons/folder";
-  import FolderX from "@lucide/svelte/icons/folder-x";
   import ImageOff from "@lucide/svelte/icons/image-off";
   import Lock from "@lucide/svelte/icons/lock";
   import SquareCheck from "@lucide/svelte/icons/square-check";
@@ -24,6 +23,7 @@
   import { errorWords } from "$lib/app/errors";
   import { addFolder } from "$lib/app/folders";
   import { isTyping, letter } from "$lib/app/keys";
+  import DisconnectedFolders from "$lib/app/DisconnectedFolders.svelte";
   import EditQuestions from "$lib/app/EditQuestions.svelte";
   import { attempt, followLibrary, library } from "$lib/app/library.svelte";
   import { navigation } from "$lib/app/navigation.svelte";
@@ -312,7 +312,6 @@
   });
 
   let editing = $state(false);
-  const disconnected = $derived(library.folders?.filter((folder) => !folder.connected) ?? []);
   const noFolder = $derived(library.folders?.length === 0);
   const reading = $derived(library.jobs?.jobs.some((job) => job.kind === "import") ?? false);
   const skipped = $derived(
@@ -513,19 +512,7 @@
       {/if}
     {/if}
 
-    {#each disconnected as folder (folder.id)}
-      <div class="strip">
-        <Notice
-          icon={FolderX}
-          title="{josa(folder.path, '이/가')} 연결되지 않았어요"
-          text="작은 그림으로 계속 볼 수 있어요"
-        >
-          {#snippet actions()}
-            <Button size="s" onclick={() => attempt(commands.rescan())}>다시 확인</Button>
-          {/snippet}
-        </Notice>
-      </div>
-    {/each}
+    <div class="strips"><DisconnectedFolders /></div>
     {#if summary?.editQuestions && !results}
       <div class="strip">
         <Notice title="편집한 것 같은 사진 {photoCount(summary.editQuestions)}이 있어요">
@@ -767,8 +754,14 @@
     font-size: inherit;
   }
 
-  .strip {
+  .strip,
+  .strips:not(:empty) {
     padding: var(--sp-1) var(--page-x);
+  }
+
+  .strips {
+    display: grid;
+    gap: var(--sp-2);
   }
 
   .body {

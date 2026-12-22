@@ -35,6 +35,7 @@ const SHORT: Partial<Record<ErrorCode, string>> = {
   fileCorrupt: "깨진 파일",
   folderDisconnected: "드라이브 연결 안 됨",
   formatUnsupported: "다른 정보를 잃을 수 있음",
+  recordUnreadable: "저장 기록을 읽을 수 없음",
 };
 
 /** "읽기 전용 19개, 다른 프로그램이 사용 중 4개" */
@@ -44,13 +45,27 @@ export const reasonCounts = (files: BlockedFile[]): string =>
     .join(", ");
 
 export const failedFiles = (run: SaveRun): BlockedFile[] => [...run.failed, ...run.skipped];
-const LASTING: ErrorCode[] = ["formatUnsupported", "fileCorrupt"];
-/** Without those that would fail again until another program changes the file. */
-export const worthRetrying = (run: SaveRun) =>
-  notReached(run) + failedFiles(run).filter(({ code }) => !LASTING.includes(code)).length;
 /** Stopped before their turn: they are as they were. */
 export const notReached = (run: SaveRun) =>
   Math.max(0, run.planned - run.saved - run.failed.length - run.skipped.length);
+
+const LEFT: Partial<Record<ErrorCode, string>> = {
+  fileChanged: "저장한 뒤에 바뀌어서",
+  formatUnsupported: "사진 안의 다른 정보를 잃을 수 있어서",
+  fileCorrupt: "사진 안의 다른 정보를 잃을 수 있어서",
+  recordUnreadable: "저장 기록을 읽을 수 없어서",
+};
+/** "3개는 저장한 뒤에 바뀌어서 그대로 뒀어요", one line for each reason. */
+export function leftAsIs(files: BlockedFile[]): string[] {
+  const reasons = new Map<string, number>();
+  for (const { code } of files) {
+    const reason = LEFT[code] ?? "되돌릴 수 없어서";
+    reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+  }
+  return [...reasons]
+    .sort((a, b) => b[1] - a[1])
+    .map(([reason, some]) => `${count(some)}개는 ${reason} 그대로 뒀어요`);
+}
 
 type Words = { title: string; text: string };
 

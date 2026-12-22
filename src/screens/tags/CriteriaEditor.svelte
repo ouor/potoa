@@ -1,10 +1,10 @@
 <script lang="ts">
   import { CommandError, commands, type Tag, type TagDefinition } from "$lib/api";
-  import { change } from "$lib/app/changes";
+  import { change, changedQuietly } from "$lib/app/changes";
   import { library } from "$lib/app/library.svelte";
   import { sayError } from "$lib/app/toasts.svelte";
   import { trial } from "$lib/app/trial.svelte";
-  import { durationText, josa, photoCount } from "$lib/text";
+  import { josa, photoCount, takesText } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import { onDestroy, untrack } from "svelte";
   import CriteriaFields from "./CriteriaFields.svelte";
@@ -57,7 +57,7 @@
     }
     tagsView.unsaved = false;
     edited = null;
-    library.changed(true);
+    changedQuietly();
     const started = await trial.start(tag.id);
     busy = false;
     if (started) ontrial();
@@ -89,8 +89,9 @@
     }}
   />
   <p class="meta">
-    기준을 바꾸면 {photoCount(trial.size)}으로 시험한 뒤, 이 태그만 따로 분석해요. 전체에 적용하는
-    시간은 {seconds === null ? "시험한 뒤에 알려드려요" : `${durationText(seconds)}이에요`}
+    기준을 바꾸면 {photoCount(trial.size)}으로 시험한 뒤, 이 태그만 따로 분석해요. {seconds === null
+      ? "전체에 적용하는 시간은 시험한 뒤에 알려드려요"
+      : `전체에 적용하면 ${takesText(seconds)}`}
   </p>
   <Button
     variant={changed && valid ? "primary" : "secondary"}

@@ -4,6 +4,7 @@
   import TagIcon from "@lucide/svelte/icons/tag";
   import Users from "@lucide/svelte/icons/users";
   import { commands, type SearchQuery } from "$lib/api";
+  import { changedQuietly } from "$lib/app/changes";
   import { attempt, library } from "$lib/app/library.svelte";
   import { navigation } from "$lib/app/navigation.svelte";
   import { emptyQuery } from "$lib/app/query";
@@ -49,7 +50,7 @@
   async function turnOn(redirect: Redirect) {
     if (redirect.tag == null) return;
     if ((await attempt(commands.setTagEnabled(redirect.tag, true))) === undefined) return;
-    library.changed(true);
+    changedQuietly();
     if (redirect.photos > 0 && redirect.query) show(redirect.query);
     else navigation.tag = redirect.tag;
   }

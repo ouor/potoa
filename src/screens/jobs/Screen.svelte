@@ -5,18 +5,20 @@
   import Pause from "@lucide/svelte/icons/pause";
   import Play from "@lucide/svelte/icons/play";
   import X from "@lucide/svelte/icons/x";
-  import { commands, type FaceStage, type Job, type ProblemFile } from "$lib/api";
+  import { CommandError, commands, type FaceStage, type Job, type ProblemFile } from "$lib/api";
+  import DisconnectedFolders from "$lib/app/DisconnectedFolders.svelte";
   import EditQuestions from "$lib/app/EditQuestions.svelte";
   import { ERROR_WORDS } from "$lib/app/errors";
   import { startFullRun } from "$lib/app/full-run";
-  import { jobWords } from "$lib/app/job-words";
+  import { jobWords, trialSize } from "$lib/app/job-words";
   import JobProblem from "$lib/app/JobProblem.svelte";
   import { isTyping } from "$lib/app/keys";
   import { attempt, followLibrary, library } from "$lib/app/library.svelte";
+  import LoadProblem from "$lib/app/LoadProblem.svelte";
   import { navigation } from "$lib/app/navigation.svelte";
   import { setup } from "$lib/app/setup.svelte";
   import { say } from "$lib/app/toasts.svelte";
-  import { count, dateText, durationText, photoCount } from "$lib/text";
+  import { count, dateText, leftText, photoCount } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import FileList from "$lib/ui/FileList.svelte";
   import IconButton from "$lib/ui/IconButton.svelte";
@@ -32,16 +34,18 @@
   const writes = $derived(job?.kind === "save" || job?.kind === "restore");
   const folders = $derived(library.folders ?? []);
   const cloudOnly = $derived(folders.reduce((sum, folder) => sum + folder.cloudOnly, 0));
-  const disconnected = $derived(folders.filter((folder) => !folder.connected));
   const skipped = $derived(skippedText(folders));
   const editQuestions = $derived(library.summary?.editQuestions ?? 0);
 
   let faces = $state<FaceStage | null>(null);
   let problems = $state.raw<ProblemFile[]>([]);
+  /** Why these could not be read. */
+  let unread = $state.raw<CommandError | null>(null);
   const kinds = $derived(overview?.jobs.map(({ kind }) => kind).join() ?? "");
   async function load(isCurrent = () => true) {
     const [files, people] = await Promise.all([commands.listProblemFiles(), commands.getPeople()]);
     if (!isCurrent()) return;
+    unread = files.status === "error" ? new CommandError(files.error) : null;
     if (files.status === "ok") problems = files.data;
     if (people.status === "ok") faces = people.data.stage;
   }
@@ -104,6 +108,34 @@
   let editing = $state(false);
 </script>
 
+{#snippet files()}
+  <section>
+    <div class="line">
+      <h2>문제가 있는 파일 {count(problems.length)}개</h2>
+      {#if problems.length > 3}
+        <span class="end">
+          <Button size="s" onclick={() => retry(problems)}>모두 다시 시도</Button>
+        </span>
+      {/if}
+    </div>
+    {#if problems.length === 0}
+      <p class="sub">모든 파일을 읽었어요</p>
+    {:else}
+      <p class="sub">이 파일만 건너뛰고 나머지는 계속해요. 원본 파일은 그대로예요</p>
+      <FileList
+        files={problems}
+        title="문제가 있는 파일"
+        first={3}
+        reason={({ code }) => ERROR_WORDS[code].title}
+      >
+        {#snippet actions(problem)}
+          <Button size="s" onclick={() => retry([problem])}>다시 시도</Button>
+        {/snippet}
+      </FileList>
+    {/if}
+  </section>
+{/snippet}
+
 <svelte:window onkeydown={keydown} />
 
 <div class="page">
@@ -125,10 +157,7 @@
             : `${photoCount(job.done)} 찾음`}
         </span>
         {#if job.status === "running" && typeof job.secondsLeft === "number"}
-          <span class="sub">
-            {durationText(job.secondsLeft)}
-            {job.secondsLeft < 60 ? "끝나요" : "남음"}
-          </span>
+          <span class="sub">{leftText(job.secondsLeft)}</span>
         {/if}
         <span class="end">
           {#if writes}
@@ -158,7 +187,9 @@
         {:else if overview.idle === "imported"}
           <b class="big">사진 {photoCount(overview.photos)}을 읽었어요</b>
           <span class="end">
-            <Button variant="primary" onclick={() => setup.resume()}>200장 먼저 해 보기</Button>
+            <Button variant="primary" onclick={() => setup.resume()}>
+              {photoCount(trialSize(overview.photos))} 먼저 해 보기
+            </Button>
           </span>
         {:else if overview.idle === "trialDone"}
           <div>
@@ -176,6 +207,8 @@
           </b>
         {/if}
       </div>
+    {:else if library.jobsError}
+      <LoadProblem title="작업 현황을 불러오지 못했어요" error={library.jobsError} />
     {/if}
   </section>
 
@@ -188,19 +221,7 @@
           {/snippet}
         </Notice>
       {/if}
-      {#each disconnected as folder (folder.id)}
-        <Notice
-          tone="unsure"
-          title="{folder.path}이 연결되지 않았어요"
-          text="작은 그림으로 계속 볼 수 있어요"
-        >
-          {#snippet actions()}
-            <Button size="s" onclick={() => run(() => attempt(commands.rescan()))}>
-              다시 확인
-            </Button>
-          {/snippet}
-        </Notice>
-      {/each}
+      <DisconnectedFolders />
       {#if cloudOnly > 0}
         <Notice
           title="OneDrive에만 있는 사진 {photoCount(cloudOnly)}은 읽지 않았어요"
@@ -213,31 +234,15 @@
           {/snippet}
         </Notice>
       {/if}
-      <section>
-        <div class="line">
-          <h2>문제가 있는 파일 {count(problems.length)}개</h2>
-          {#if problems.length > 3}
-            <span class="end">
-              <Button size="s" onclick={() => retry(problems)}>모두 다시 시도</Button>
-            </span>
-          {/if}
-        </div>
-        {#if problems.length === 0}
-          <p class="sub">모든 파일을 읽었어요</p>
-        {:else}
-          <p class="sub">이 파일만 건너뛰고 나머지는 계속해요. 원본 파일은 그대로예요</p>
-          <FileList
-            files={problems}
-            title="문제가 있는 파일"
-            first={3}
-            reason={({ code }) => ERROR_WORDS[code].title}
-          >
-            {#snippet actions(problem)}
-              <Button size="s" onclick={() => retry([problem])}>다시 시도</Button>
-            {/snippet}
-          </FileList>
-        {/if}
-      </section>
+      {#if unread}
+        <LoadProblem
+          title="문제가 있는 파일을 불러오지 못했어요"
+          error={unread}
+          onretry={() => load()}
+        />
+      {:else}
+        {@render files()}
+      {/if}
     </div>
 
     <section>

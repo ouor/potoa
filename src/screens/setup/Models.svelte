@@ -4,7 +4,7 @@
   import { commands, type License, type Model } from "$lib/api";
   import { diskFullWords, ERROR_WORDS } from "$lib/app/errors";
   import { setup } from "$lib/app/setup.svelte";
-  import { bytesText, durationText, gigabytes } from "$lib/text";
+  import { bytesText, gigabytes, leftText } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import Checkbox from "$lib/ui/Checkbox.svelte";
   import Dialog from "$lib/ui/Dialog.svelte";
@@ -141,9 +141,7 @@
       <div class="line">
         <b>받는 중</b>
         <span class="sub">
-          {gigabytes(received)} / {bytesText(bytes, 1)}{left === null
-            ? ""
-            : `, ${durationText(left)} ${left < 60 ? "끝나요" : "남음"}`}
+          {gigabytes(received)} / {bytesText(bytes, 1)}{left === null ? "" : `, ${leftText(left)}`}
         </span>
       </div>
       <ProgressBar value={received} max={bytes} label="분석 프로그램 받기" />

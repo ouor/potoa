@@ -1,6 +1,9 @@
-import { expect, test, vi } from "vitest";
-import { commands, type TagQuestion } from "$lib/api";
+import { afterEach, expect, test, vi } from "vitest";
+import type { TagQuestion } from "$lib/api";
+import { hold } from "$lib/testing/hold";
 import { maker } from "./maker.svelte";
+
+afterEach(() => vi.restoreAllMocks());
 
 test("an answer stays with its question while one goes back", async () => {
   const questions: TagQuestion[] = [1, 2, 3].map((photo) => ({ photo, guess: 1 }));
@@ -9,21 +12,16 @@ test("an answer stays with its question while one goes back", async () => {
   maker.questions = questions;
   maker.answers = ["unknown"];
   maker.at = 1;
-  const change = { kind: "tag", count: 1 } as never;
-  let finish: () => void = () => undefined;
-  const answered = vi.spyOn(commands, "answerTagQuestion").mockImplementation(async () => {
-    await new Promise<void>((done) => (finish = done));
-    return { status: "ok", data: change };
-  });
+  const given = hold("answerTagQuestion");
 
   const answer = maker.answer("right");
-  await vi.waitFor(() => expect(answered).toHaveBeenCalledOnce());
+  await given.waits();
   maker.back();
   void maker.answer("wrong");
-  finish();
+  given.letGo(true);
   await answer;
 
-  expect(answered).toHaveBeenCalledOnce();
+  expect(given.calls).toHaveLength(1);
   expect(maker.answers).toEqual(["unknown", "right"]);
   expect(maker.at).toBe(2);
 });
