@@ -574,6 +574,8 @@ pub fn create(db: &Transaction<'_>, definition: &TagDefinition) -> StoreResult<T
     let tag = TagId(db.last_insert_rowid() as u32);
     write_values(db, tag, definition)?;
     select_question(db, tag, definition)?;
+    // It does not apply to screenshots from the start, though nothing was asked yet.
+    rebuild_tag(db, tag, Photos::All)?;
     Ok(tag)
 }
 
@@ -779,7 +781,8 @@ pub(crate) fn add_builtin(db: &Transaction<'_>) -> StoreResult<()> {
                 params![tag.key, position],
             )?;
         } else {
-            add_one_builtin(db, position, tag)?;
+            let added = add_one_builtin(db, position, tag)?;
+            rebuild_tag(db, added, Photos::All)?;
         }
     }
     Ok(())
@@ -795,7 +798,7 @@ fn free_name(db: &Transaction<'_>, name: &str) -> StoreResult<String> {
     Ok(name)
 }
 
-fn add_one_builtin(db: &Transaction<'_>, position: i64, tag: &BuiltinTag) -> StoreResult<()> {
+fn add_one_builtin(db: &Transaction<'_>, position: i64, tag: &BuiltinTag) -> StoreResult<TagId> {
     db.execute(
         "INSERT INTO tag (builtin_key, name, kind, scope, status, enabled, strictness, position)
          VALUES (?1, ?2, ?3, ?4, 'active', ?5, 'normal', ?6)",
@@ -832,7 +835,7 @@ fn add_one_builtin(db: &Transaction<'_>, position: i64, tag: &BuiltinTag) -> Sto
         "UPDATE tag SET current_revision_id = ?2 WHERE id = ?1",
         [id.0, revision],
     )?;
-    Ok(())
+    Ok(id)
 }
 
 pub(crate) fn not_found(what: &str) -> crate::StoreError {

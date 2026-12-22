@@ -550,9 +550,40 @@ fn screenshots_are_not_asked_about_tags_for_ordinary_photos() {
     app.finish_trial();
     let tag = app.create_tag(bicycle());
     let asked = app.models.asked().len();
+    let counts = || {
+        let tags = app.engine().list_tags().unwrap();
+        let counts = tags.into_iter().find(|found| found.id == tag).unwrap().counts;
+        (counts.not_applicable, counts.not_analyzed)
+    };
+    assert_eq!(counts(), (1, 4));
     app.engine().start_trial(Some(tag)).unwrap();
     app.wait_until_idle();
     assert_eq!(app.models.asked().len() - asked, 4);
+    let result = app.engine().get_trial_result(tag).unwrap();
+    let missing = |state| result.photos.iter().filter(|photo| photo.state == state).count();
+    assert_eq!(
+        (missing(TagState::NotApplicable), missing(TagState::NotAnalyzed)),
+        (1, 0)
+    );
+    app.engine()
+        .apply_tags(vec![tag], ApplyTarget::Everything)
+        .unwrap();
+    app.wait_until_idle();
+    assert_eq!(counts(), (1, 0));
+
+    // The user says that it is an ordinary photo after all.
+    app.store
+        .write(|db| {
+            let kind = tags::get(db, TagId(1))?;
+            let screenshot = "SELECT photo_id FROM not_ordinary";
+            let photo = db.query_row(screenshot, [], |row| row.get(0).map(PhotoId))?;
+            tags::answer(db, &[photo], kind.id, Some(kind.values[0].id))
+        })
+        .unwrap();
+    assert_eq!(counts(), (0, 1));
+    app.engine().start_new_photos().unwrap();
+    app.wait_until_idle();
+    assert_eq!((counts(), app.models.asked().len() - asked), ((0, 0), 5));
 }
 
 #[test]
