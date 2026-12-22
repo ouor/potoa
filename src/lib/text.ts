@@ -23,6 +23,19 @@ export function dateText(value: string): string {
   return text;
 }
 
+/** For what the app did, from UTC milliseconds: "오늘 오후 3:20", "12월 20일 오후 9:05". */
+export function momentText(milliseconds: number, now = new Date()): string {
+  const at = new Date(milliseconds);
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const days = Math.ceil((midnight - at.getTime()) / 86_400_000);
+  const hour = at.getHours();
+  const time = `${hour < 12 ? "오전" : "오후"} ${hour % 12 || 12}:${String(at.getMinutes()).padStart(2, "0")}`;
+  if (days <= 0) return `오늘 ${time}`;
+  if (days === 1) return `어제 ${time}`;
+  const year = at.getFullYear() === now.getFullYear() ? "" : `${at.getFullYear()}년 `;
+  return `${year}${at.getMonth() + 1}월 ${at.getDate()}일 ${time}`;
+}
+
 /** 20230501, 20230500 or 20230000: zeros are unknown. */
 export function dayText(day: number): string {
   const [year, month, date] = [Math.floor(day / 10_000), Math.floor(day / 100) % 100, day % 100];

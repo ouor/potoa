@@ -10,9 +10,10 @@ import type {
   FaceStage,
   PersonId,
 } from "../bindings";
-import { byId, changed, fail, ok, photos, startJob, type Answers } from "./core";
+import { byId, changed, emit, fail, ok, photos, startJob, type Answers } from "./core";
 import { dateOf, PEOPLE, type Photo } from "./library";
 import { jobScene, scene } from "./scenes";
+import { onlyNewBackup } from "./settings";
 
 /** Groups of faces without a name. Faces of named people follow from `photo.people`. */
 let clusters = new Map<ClusterId, FaceId[]>();
@@ -139,6 +140,19 @@ export const peopleAnswers: Answers = {
       hidden: stage === "done" ? cards.filter((c) => c.photos < 3) : [],
       questions: stage === "done" ? questions().length : 0,
     });
+  },
+  deleteFaces: (namesToo) => {
+    clusters = new Map();
+    asked = new Set();
+    stage = "notStarted";
+    if (namesToo) names.clear();
+    for (const photo of photos) {
+      const byHand = [...photo.people].filter(([, state]) => state === "yes" && !namesToo);
+      photo.people = new Map(byHand);
+    }
+    onlyNewBackup();
+    emit({ type: "libraryChanged" });
+    return ok(null);
   },
   startFaces: () => {
     stage = "running";

@@ -86,7 +86,15 @@ export function jobWords(overview: JobsOverview): JobWords {
     case "queued":
     case "preparing":
     case "yielding":
-      return { title: "분석 준비 중", bar: false, look: "running" };
+      return {
+        title: files
+          ? "저장 준비 중"
+          : job.kind === "import"
+            ? "사진 읽기 준비 중"
+            : "분석 준비 중",
+        bar: false,
+        look: "running",
+      };
     case "running": {
       const words: JobWords = {
         title: DOING[job.kind],

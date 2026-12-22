@@ -14,11 +14,13 @@
   const job = $derived(library.jobs?.jobs[0]);
   const words = $derived(library.jobs && jobWords(library.jobs));
 
+  const writes = $derived(job?.kind === "save" || job?.kind === "restore");
+
   async function act() {
     if (!job) return;
     if (words?.action === "pause") await attempt(commands.pauseJob(job.id));
     if (words?.action === "resume") await attempt(commands.resumeJob(job.id, "normal"));
-    if (words?.action === "help") navigation.open("jobs");
+    if (words?.action === "help") navigation.open(writes ? "save" : "jobs");
   }
 </script>
 

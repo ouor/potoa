@@ -1,5 +1,5 @@
 /** Search, the detail view, tags and dates of photos, and undo. */
-import type { Condition, PhotoDetail, SearchQuery, Suggestion } from "../bindings";
+import type { EditQuestion, Condition, PhotoDetail, SearchQuery, Suggestion } from "../bindings";
 import { byId, changed, fail, find, last, ok, photos, undoLast, type Answers } from "./core";
 import {
   accounts,
@@ -170,6 +170,11 @@ function detail(photo: Photo): PhotoDetail {
   };
 }
 
+/** Files that look like edited versions of photos that are gone. */
+let editQuestions: EditQuestion[] = photos
+  .slice(30, 30 + (scene.editQuestions ?? 0))
+  .map(({ id }) => ({ oldPhoto: id, newPhoto: id + 1 }));
+
 export const photoAnswers: Answers = {
   getLibrarySummary: () =>
     ok({
@@ -178,8 +183,13 @@ export const photoAnswers: Answers = {
       undated: photos.filter((p) => !dateOf(p)).length,
       withPlace: photos.filter((p) => p.place.length > 0).length,
       newPhotos: scene.newPhotos ?? 0,
-      editQuestions: scene.editQuestions ?? 0,
+      editQuestions: editQuestions.length,
     }),
+  listEditQuestions: () => ok(editQuestions),
+  answerEditQuestion: (question) => {
+    editQuestions = editQuestions.filter((other) => other.oldPhoto !== question.oldPhoto);
+    return ok(null);
+  },
   searchPhotos: (query) => (scene.broken ? fail("internal") : ok(search(photos, query))),
   suggest: (text, query) => {
     const items = suggestions(text, query);

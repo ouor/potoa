@@ -4,8 +4,14 @@ import { sayError } from "./toasts.svelte";
 class SettingsStore {
   current = $state.raw<Settings | null>(null);
 
+  /** Nothing works until the user goes back to a backup (SET-6). */
+  damaged = $state(false);
+
   async load() {
-    this.current = await unwrap(commands.getSettings());
+    const answer = await commands.getSettings();
+    this.damaged = answer.status === "error" && answer.error.code === "databaseDamaged";
+    if (this.damaged) return;
+    this.current = await unwrap(Promise.resolve(answer));
     this.#showTheme();
   }
 

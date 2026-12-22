@@ -4,8 +4,10 @@
   import { library } from "$lib/app/library.svelte";
   import { MENUS, navigation, type Screen } from "$lib/app/navigation.svelte";
   import { settings } from "$lib/app/settings.svelte";
+  import { saves } from "$lib/app/saves.svelte";
   import { setup } from "$lib/app/setup.svelte";
   import Sidebar from "$lib/app/Sidebar.svelte";
+  import StartQuestions from "$lib/app/StartQuestions.svelte";
   import StatusBar from "$lib/app/StatusBar.svelte";
   import { sayError } from "$lib/app/toasts.svelte";
   import { Tooltip } from "bits-ui";
@@ -35,12 +37,13 @@
   onMount(() => {
     settings
       .load()
-      .then(() => setup.begin())
+      .then(() => settings.damaged || setup.begin())
       .catch(sayError);
     return library.start();
   });
 
   $effect(() => setup.tellWhenRead());
+  $effect(() => saves.follow());
 
   let frame = $state<HTMLDivElement | null>(null);
 
@@ -103,6 +106,8 @@
     <div class="status" data-area><StatusBar /></div>
   </div>
 </Tooltip.Provider>
+
+<StartQuestions />
 
 <Toaster
   position="bottom-center"

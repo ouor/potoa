@@ -1,0 +1,164 @@
+<script lang="ts" generics="File extends BlockedFile">
+  import type { BlockedFile } from "$lib/api";
+  import { hintsFor, reasonText } from "$lib/app/save-words";
+  import { count, shortPath } from "$lib/text";
+  import { createVirtualizer } from "@tanstack/svelte-virtual";
+  import { untrack, type Snippet } from "svelte";
+  import Button from "./Button.svelte";
+  import Dialog from "./Dialog.svelte";
+  import LinkButton from "./LinkButton.svelte";
+
+  /** Files with the reason for each: the first few, and all of them in a dialog. */
+  type Props = {
+    files: File[];
+    /** Heads the table and the dialog, such as "저장하지 못한 파일". */
+    title: string;
+    /** 0: only the button that opens the dialog. */
+    first?: number;
+    reason?: (file: File) => string;
+    /** Buttons for each file. */
+    actions?: Snippet<[File]>;
+  };
+  let {
+    files,
+    title,
+    first = 4,
+    reason = ({ code }) => reasonText(code),
+    actions,
+  }: Props = $props();
+
+  let open = $state(false);
+  let viewport = $state<HTMLDivElement | null>(null);
+  const ROW = 44;
+  const virtualizer = createVirtualizer<HTMLDivElement, HTMLDivElement>({
+    count: 0,
+    getScrollElement: () => viewport,
+    estimateSize: () => ROW,
+    overscan: 6,
+  });
+  $effect(() => {
+    const shown = viewport ? files.length : 0;
+    untrack(() => $virtualizer.setOptions({ count: shown }));
+  });
+</script>
+
+{#if first > 0 && files.length > 0}
+  <table>
+    <thead>
+      <tr>
+        <th>{title}</th><th>이유</th>{#if actions}<th></th>{/if}
+      </tr>
+    </thead>
+    <tbody>
+      {#each files.slice(0, first) as file (file.path)}
+        <tr>
+          <td title={file.path}>{shortPath(file.path)}</td>
+          <td>{reason(file)}</td>
+          {#if actions}<td><div class="buttons">{@render actions(file)}</div></td>{/if}
+        </tr>
+      {/each}
+    </tbody>
+  </table>
+{/if}
+{#if files.length > first}
+  <LinkButton onclick={() => (open = true)}>
+    {first > 0 ? `${count(files.length - first)}개 더 보기` : "목록 보기"}
+  </LinkButton>
+{/if}
+
+{#snippet close()}
+  <Button onclick={() => (open = false)}>닫기</Button>
+{/snippet}
+
+<Dialog
+  {open}
+  onclose={() => (open = false)}
+  title="{title} {count(files.length)}개"
+  wide
+  actions={close}
+>
+  {const hints = $derived(hintsFor(files))}
+  {#if hints.length > 0}
+    <ul class="sub">
+      {#each hints as hint (hint)}<li>{hint}</li>{/each}
+    </ul>
+  {/if}
+  <!-- Reached with the keyboard, to scroll it. -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <div class="all" bind:this={viewport} tabindex="0" role="group" aria-label={title}>
+    <div class="rows" style:height="{files.length * ROW}px">
+      {#each $virtualizer.getVirtualItems() as { index, start } (index)}
+        {const file = $derived(files[index])}
+        {#if file}
+          <div class="row" style:transform="translateY({start}px)">
+            <span class="ellipsis" title={file.path}>{file.path}</span>
+            <span class="sub">{reason(file)}</span>
+            {#if actions}<div class="buttons">{@render actions(file)}</div>{/if}
+          </div>
+        {/if}
+      {/each}
+    </div>
+  </div>
+</Dialog>
+
+<style>
+  table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  th {
+    padding: var(--sp-2) 0;
+    color: var(--text-3);
+    font-size: var(--fs-13);
+    font-weight: var(--fw-normal);
+    text-align: start;
+  }
+
+  td {
+    padding: 11px var(--sp-4) 11px 0;
+  }
+
+  tr {
+    border-bottom: 1px solid var(--line);
+  }
+
+  :is(td, th):nth-child(2) {
+    width: 40%;
+    padding-right: 0;
+  }
+
+  .buttons {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: var(--sp-1);
+  }
+
+  td:has(.buttons) {
+    padding-block: 5px;
+    padding-right: 0;
+  }
+
+  .all {
+    overflow: auto;
+    height: 308px;
+    border-block: 1px solid var(--line);
+  }
+
+  .rows {
+    position: relative;
+  }
+
+  .row {
+    position: absolute;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: var(--sp-4);
+    width: 100%;
+    height: 44px;
+    padding-right: var(--sp-3);
+    border-bottom: 1px solid var(--line);
+  }
+</style>

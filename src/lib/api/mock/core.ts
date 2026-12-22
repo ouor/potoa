@@ -77,7 +77,12 @@ if (photos.length === 0 || scene.noFolders) job = null;
 let goal: number | null = job?.total ?? null;
 let step = job?.kind === "import" ? 37 : 1;
 
-type After = { idle?: IdleState; done?: () => void };
+type After = {
+  idle?: IdleState;
+  done?: () => void;
+  /** Instead of `done`, with how far it came. */
+  cancelled?: (done: number) => void;
+};
 let after: After | null = null;
 /** Gave way to a more urgent job and goes on after it. */
 let waiting: { job: Job; goal: number | null; step: number; after: After | null } | null = null;
@@ -129,9 +134,12 @@ export function startJob(kind: JobKind, total: number, then?: After) {
   return ok(job.id);
 }
 
+/** For a job that is there from the start. */
+export const whenJobEnds = (then: After) => (after = then);
+
 /** Also for a cancelled job, with `finished` false. */
 export function endJob(finished = true) {
-  const ended = after;
+  const [ended, reached] = [after, job?.done ?? 0];
   job = waiting?.job ?? null;
   goal = waiting?.goal ?? null;
   step = waiting?.step ?? 1;
@@ -140,7 +148,7 @@ export function endJob(finished = true) {
   if (finished) {
     idle = ended?.idle ?? idle;
     ended?.done?.();
-  }
+  } else ended?.cancelled?.(reached);
   emit({ type: "jobs", overview: overview() });
 }
 

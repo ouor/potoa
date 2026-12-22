@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { dateText, durationText, josa, readDate, shortPath } from "./text";
+import { dateText, durationText, josa, momentText, readDate, shortPath } from "./text";
 
 test("dates show only what is known", () => {
   expect(dateText("2023")).toBe("2023년");
@@ -35,4 +35,15 @@ test("typed dates are read in the usual spellings", () => {
   for (const wrong of ["", "23-07", "2023-13", "2023-02-30", "2023-07-01-05", "7월"]) {
     expect(readDate(wrong)).toBeNull();
   }
+});
+
+test("moments are told from today", () => {
+  const now = new Date(2026, 11, 22, 9, 0);
+  const at = (...parts: [number, number, number, number, number]) =>
+    momentText(new Date(...parts).getTime(), now);
+  expect(at(2026, 11, 22, 0, 5)).toBe("오늘 오전 12:05");
+  expect(at(2026, 11, 21, 23, 59)).toBe("어제 오후 11:59");
+  expect(at(2026, 11, 21, 0, 0)).toBe("어제 오전 12:00");
+  expect(at(2026, 11, 20, 21, 5)).toBe("12월 20일 오후 9:05");
+  expect(at(2025, 11, 20, 12, 0)).toBe("2025년 12월 20일 오후 12:00");
 });

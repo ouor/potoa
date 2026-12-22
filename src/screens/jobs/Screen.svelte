@@ -1,5 +1,371 @@
 <script lang="ts">
-  import NotReady from "$lib/ui/NotReady.svelte";
+  import Check from "@lucide/svelte/icons/check";
+  import ChevronRight from "@lucide/svelte/icons/chevron-right";
+  import Clock from "@lucide/svelte/icons/clock";
+  import FolderOpen from "@lucide/svelte/icons/folder-open";
+  import Pause from "@lucide/svelte/icons/pause";
+  import Play from "@lucide/svelte/icons/play";
+  import X from "@lucide/svelte/icons/x";
+  import { commands, type FaceStage, type Job, type ProblemFile } from "$lib/api";
+  import EditQuestions from "$lib/app/EditQuestions.svelte";
+  import { ERROR_WORDS } from "$lib/app/errors";
+  import { startFullRun } from "$lib/app/full-run";
+  import { jobWords } from "$lib/app/job-words";
+  import JobProblem from "$lib/app/JobProblem.svelte";
+  import { isTyping } from "$lib/app/keys";
+  import { attempt, library } from "$lib/app/library.svelte";
+  import { navigation } from "$lib/app/navigation.svelte";
+  import { setup } from "$lib/app/setup.svelte";
+  import { say } from "$lib/app/toasts.svelte";
+  import { count, dateText, durationText, photoCount } from "$lib/text";
+  import Button from "$lib/ui/Button.svelte";
+  import FileList from "$lib/ui/FileList.svelte";
+  import IconButton from "$lib/ui/IconButton.svelte";
+  import Notice from "$lib/ui/Notice.svelte";
+  import ProgressBar from "$lib/ui/ProgressBar.svelte";
+  import { onMount } from "svelte";
+  import { skippedText, stagesOf } from "./stages";
+
+  /** What runs, what comes next and which files need a look (S11). */
+  const overview = $derived(library.jobs);
+  const job = $derived(overview?.jobs[0]);
+  const words = $derived(overview && jobWords(overview));
+  const writes = $derived(job?.kind === "save" || job?.kind === "restore");
+  const folders = $derived(library.folders ?? []);
+  const cloudOnly = $derived(folders.reduce((sum, folder) => sum + folder.cloudOnly, 0));
+  const disconnected = $derived(folders.filter((folder) => !folder.connected));
+  const skipped = $derived(skippedText(folders));
+  const editQuestions = $derived(library.summary?.editQuestions ?? 0);
+
+  let faces = $state<FaceStage | null>(null);
+  let problems = $state.raw<ProblemFile[]>([]);
+  async function load() {
+    const [files, people] = await Promise.all([commands.listProblemFiles(), commands.getPeople()]);
+    if (files.status === "ok") problems = files.data;
+    if (people.status === "ok") faces = people.data.stage;
+  }
+  const kinds = $derived(overview?.jobs.map(({ kind }) => kind).join() ?? "");
+  $effect(() => {
+    void [library.change, kinds];
+    void load();
+  });
+  const stages = $derived(overview ? stagesOf(overview, faces) : []);
+
+  /** Not the close button: its tooltip would take the first Escape. */
+  let heading = $state<HTMLElement | null>(null);
+  onMount(() => heading?.focus());
+  function keydown(event: KeyboardEvent) {
+    if (event.key !== "Escape" || event.defaultPrevented || navigation.viewer || isTyping(event))
+      return;
+    event.preventDefault();
+    navigation.closeJobs();
+  }
+
+  // The job
+
+  let working = $state(false);
+  async function run(action: () => Promise<unknown>) {
+    working = true;
+    await action();
+    await library.loadJobs();
+    working = false;
+  }
+  const pause = (id: number) => run(() => attempt(commands.pauseJob(id)));
+  const resume = (id: number) => run(() => attempt(commands.resumeJob(id, "normal")));
+
+  function explain({ kind, status, position }: Job): string {
+    if (status !== "running") return "";
+    switch (kind) {
+      case "import":
+        return "읽은 사진부터 바로 볼 수 있어요";
+      case "trial":
+        return "시험이 끝나면 결과를 보고 전체에 적용할 수 있어요";
+      case "save":
+      case "restore":
+        return "한 파일씩 확인하며 바꿔요. 중간에 멈춰도 사진은 망가지지 않아요";
+      case "tags":
+      case "faces": {
+        const first = "최근 사진부터 분석해요. 끝난 사진은 바로 찾을 수 있어요";
+        if (kind === "faces") return "얼굴을 모두 찾은 뒤에 같은 사람끼리 한꺼번에 묶어요";
+        if (!position) return first;
+        if (position.type === "undated") return `${first}. 지금은 날짜 모르는 사진을 보고 있어요`;
+        const month = position.month ? `-${String(position.month).padStart(2, "0")}` : "";
+        return `${first}. 지금은 ${dateText(`${position.year}${month}`)} 사진을 보고 있어요`;
+      }
+    }
+  }
+
+  // Files
+
+  async function retry(files: ProblemFile[]) {
+    const paths = files.length === problems.length ? [] : files.map(({ path }) => path);
+    if ((await attempt(commands.retryProblemFiles(paths))) === undefined) return;
+    const byModel = files.every(({ code }) => code.startsWith("model"));
+    say(byModel ? "다음에 분석할 때 다시 해 볼게요" : "파일을 다시 읽어 볼게요");
+    await Promise.all([load(), library.loadJobs()]);
+  }
+  const show = (file: number) => attempt(commands.showInExplorer(file));
+  let editing = $state(false);
 </script>
 
-<NotReady title="작업" />
+<svelte:window onkeydown={keydown} />
+
+<div class="page">
+  <header>
+    <h1 bind:this={heading} tabindex="-1">작업 현황</h1>
+    <IconButton icon={X} label="닫기" shortcut="Esc" quiet onclick={() => navigation.closeJobs()} />
+  </header>
+
+  <section class="current">
+    {#if job && words}
+      {#if job.problem && !writes}
+        <JobProblem {job} problem={job.problem} />
+      {/if}
+      <div class="line">
+        <b class="big">{words.look === "problem" ? "멈췄어요" : words.title}</b>
+        <span>
+          {typeof job.total === "number"
+            ? `${count(job.done)} / ${count(job.total)}${writes ? "개" : "장"}`
+            : `${photoCount(job.done)} 찾음`}
+        </span>
+        {#if job.status === "running" && typeof job.secondsLeft === "number"}
+          <span class="sub">
+            {durationText(job.secondsLeft)}
+            {job.secondsLeft < 60 ? "끝나요" : "남음"}
+          </span>
+        {/if}
+        <span class="end">
+          {#if writes}
+            <Button onclick={() => navigation.open("save")}>저장 화면 보기</Button>
+          {:else if words.action === "pause"}
+            <Button icon={Pause} disabled={working} onclick={() => pause(job.id)}>일시정지</Button>
+          {:else if words.action === "resume"}
+            <Button variant="primary" icon={Play} disabled={working} onclick={() => resume(job.id)}>
+              이어서 하기
+            </Button>
+          {/if}
+        </span>
+      </div>
+      {#if typeof job.total === "number"}
+        <ProgressBar value={job.done} max={job.total} label={words.title} />
+      {/if}
+      {#if explain(job)}<p class="sub">{explain(job)}</p>{/if}
+    {:else if overview}
+      <div class="line">
+        {#if overview.idle === "noFolder"}
+          <b class="big">아직 불러온 사진이 없어요</b>
+          <span class="end">
+            <Button variant="primary" onclick={() => navigation.open("photos")}>
+              사진 화면으로
+            </Button>
+          </span>
+        {:else if overview.idle === "imported"}
+          <b class="big">사진 {photoCount(overview.photos)}을 읽었어요</b>
+          <span class="end">
+            <Button variant="primary" onclick={() => setup.resume()}>200장으로 시험하기</Button>
+          </span>
+        {:else if overview.idle === "trialDone"}
+          <div>
+            <b class="big">시험이 끝났어요</b>
+            <p class="sub">아직 분석하지 않은 사진이 있어요. 분석하는 동안에도 앱을 쓸 수 있어요</p>
+          </div>
+          <span class="end">
+            <Button variant="primary" disabled={working} onclick={() => run(startFullRun)}>
+              남은 사진 분석하기
+            </Button>
+          </span>
+        {:else}
+          <b class="big finished">
+            <Check size={20} strokeWidth={2.25} />사진 {photoCount(overview.photos)} 분석이 끝났어요
+          </b>
+        {/if}
+      </div>
+    {/if}
+  </section>
+
+  <div class="columns">
+    <div class="files">
+      {#if editQuestions > 0}
+        <Notice title="편집한 것 같은 사진 {photoCount(editQuestions)}이 있어요">
+          {#snippet actions()}
+            <Button size="s" onclick={() => (editing = true)}>확인하기</Button>
+          {/snippet}
+        </Notice>
+      {/if}
+      {#each disconnected as folder (folder.id)}
+        <Notice
+          tone="unsure"
+          title="{folder.path}이 연결되지 않았어요"
+          text="작은 그림으로 계속 볼 수 있어요"
+        >
+          {#snippet actions()}
+            <Button size="s" onclick={() => run(() => attempt(commands.rescan()))}>
+              다시 확인
+            </Button>
+          {/snippet}
+        </Notice>
+      {/each}
+      {#if cloudOnly > 0}
+        <Notice
+          title="OneDrive에만 있는 사진 {photoCount(cloudOnly)}은 읽지 않았어요"
+          text="탐색기에서 ‘항상 이 장치에 유지’를 고른 뒤 폴더를 다시 확인하세요"
+        >
+          {#snippet actions()}
+            <Button size="s" onclick={() => run(() => attempt(commands.rescan()))}>
+              다시 확인
+            </Button>
+          {/snippet}
+        </Notice>
+      {/if}
+      <section>
+        <div class="line">
+          <h2>문제가 있는 파일 {count(problems.length)}개</h2>
+          {#if problems.length > 3}
+            <span class="end">
+              <Button size="s" onclick={() => retry(problems)}>모두 다시 시도</Button>
+            </span>
+          {/if}
+        </div>
+        {#if problems.length === 0}
+          <p class="sub">모든 파일을 읽었어요</p>
+        {:else}
+          <p class="sub">이 파일만 건너뛰고 나머지는 계속해요. 원본 파일은 그대로예요</p>
+          <FileList
+            files={problems}
+            title="문제가 있는 파일"
+            first={3}
+            reason={({ code }) => ERROR_WORDS[code].title}
+          >
+            {#snippet actions(problem)}
+              {const { file } = $derived(problem)}
+              {#if typeof file === "number"}
+                <IconButton
+                  icon={FolderOpen}
+                  label="탐색기에서 보기"
+                  size="s"
+                  quiet
+                  onclick={() => show(file)}
+                />
+              {/if}
+              <Button size="s" onclick={() => retry([problem])}>다시 시도</Button>
+            {/snippet}
+          </FileList>
+        {/if}
+      </section>
+    </div>
+
+    <section>
+      <h2>순서</h2>
+      <ol>
+        {#each stages as stage (stage.name)}
+          <li class={stage.is}>
+            {#if stage.is === "done"}
+              <Check size={18} strokeWidth={2.25} />
+            {:else if stage.is === "now"}
+              <ChevronRight size={18} strokeWidth={2.25} />
+            {:else}
+              <Clock size={18} strokeWidth={1.75} />
+            {/if}
+            <span>{stage.name}</span>
+            <span class="meta">{stage.note}</span>
+          </li>
+        {/each}
+      </ol>
+      {#if skipped}<p class="meta">건너뛴 파일: {skipped}</p>{/if}
+    </section>
+  </div>
+</div>
+
+<EditQuestions open={editing} onclose={() => (editing = false)} />
+
+<style>
+  .page {
+    padding: var(--sp-6) var(--page-x);
+  }
+
+  header,
+  .line {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+  }
+
+  header {
+    justify-content: space-between;
+    padding-bottom: var(--sp-4);
+  }
+
+  h2 {
+    font-size: var(--fs-16);
+    line-height: var(--lh-16);
+  }
+
+  .end {
+    margin-left: auto;
+  }
+
+  .big {
+    font-size: var(--fs-20);
+    line-height: var(--lh-20);
+  }
+
+  .finished {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+  }
+
+  .finished :global(svg),
+  li.done :global(svg) {
+    color: var(--accent);
+  }
+
+  .current {
+    display: grid;
+    gap: var(--sp-3);
+    padding-bottom: var(--sp-8);
+  }
+
+  .columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 300px;
+    gap: var(--sp-10);
+  }
+
+  .files {
+    display: grid;
+    align-content: start;
+    gap: var(--sp-3);
+  }
+
+  .files .line {
+    min-height: var(--h-s);
+  }
+
+  ol {
+    padding: var(--sp-1) 0 var(--sp-3);
+  }
+
+  li {
+    display: grid;
+    grid-template-columns: 24px 1fr auto;
+    align-items: center;
+    gap: var(--sp-2);
+    min-height: 44px;
+  }
+
+  li.now {
+    font-weight: var(--fw-strong);
+  }
+
+  li.later {
+    color: var(--text-2);
+  }
+
+  @media (max-width: 1159px) {
+    .columns {
+      grid-template-columns: minmax(0, 1fr) 260px;
+      gap: var(--sp-6);
+    }
+  }
+</style>

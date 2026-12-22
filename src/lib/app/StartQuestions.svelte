@@ -1,0 +1,226 @@
+<script lang="ts">
+  import { commands, onAppEvent, type Backup, type InterruptedChoice } from "$lib/api";
+  import { count, durationText, momentText, photoCount } from "$lib/text";
+  import Button from "$lib/ui/Button.svelte";
+  import Dialog from "$lib/ui/Dialog.svelte";
+  import { onMount } from "svelte";
+  import { attempt, library } from "./library.svelte";
+  import { navigation } from "./navigation.svelte";
+  import { failedFiles, notReached } from "./save-words";
+  import { saves } from "./saves.svelte";
+  import { settings } from "./settings.svelte";
+  import { setup } from "./setup.svelte";
+
+  /**
+   * What the app asks by itself, one at a time and the most urgent first: a damaged
+   * database, closing during a job, a save and then a job the app did not finish.
+   */
+  let working = $state(false);
+  async function run(action: () => Promise<unknown>) {
+    working = true;
+    await action();
+    working = false;
+  }
+  /** These need an answer: Esc leaves them open. */
+  const stay = () => undefined;
+
+  // Damaged
+
+  let backup = $state.raw<Backup | null | undefined>(undefined);
+  $effect(() => {
+    if (!settings.damaged) return;
+    void commands.listBackups().then((all) => {
+      backup = all.status === "ok" ? (all.data[0] ?? null) : null;
+    });
+  });
+
+  // Closing
+
+  let closing = $state(false);
+  onMount(() =>
+    onAppEvent((event) => {
+      if (event.type === "closeRequested") closing = true;
+    }),
+  );
+  const job = $derived(library.jobs?.jobs[0]);
+  const writes = $derived(job?.kind === "save" || job?.kind === "restore");
+  const progress = $derived.by(() => {
+    if (!job) return "";
+    const unit = writes ? "개" : "장";
+    if (typeof job.total !== "number") return `${count(job.done)}${unit}까지 찾았어요`;
+    return `${count(job.done)} / ${count(job.total)}${unit}까지 끝났어요`;
+  });
+
+  // An unfinished save
+
+  const unfinished = $derived(saves.interrupted);
+  /** Files already put back, or still to put back: it was taking a save back. */
+  const restoring = $derived(
+    unfinished !== null && (unfinished.restoreWaiting > 0 || unfinished.restored > 0),
+  );
+  const left = $derived(
+    unfinished ? (restoring ? unfinished.restoreWaiting : notReached(unfinished)) : 0,
+  );
+
+  async function resolve(choice: InterruptedChoice) {
+    if (!unfinished) return;
+    const { id } = unfinished;
+    const kind = restoring || choice === "restore" ? "restore" : "save";
+    if (choice === "leave") {
+      await attempt(commands.resolveInterruptedSave(id, choice));
+      await saves.load();
+      return;
+    }
+    const error = await saves.begin(kind, id, commands.resolveInterruptedSave(id, choice));
+    if (error) return void saves.load();
+    navigation.open("save");
+  }
+
+  // Unfinished analyses
+
+  let later = $state(false);
+  const interrupted = $derived(
+    library.jobs?.jobs.filter(
+      ({ kind, status }) => status === "interrupted" && kind !== "save" && kind !== "restore",
+    ) ?? [],
+  );
+  const first = $derived(interrupted[0]);
+  const TITLES = {
+    import: "사진을 이어서 읽을까요?",
+    trial: "이어서 시험할까요?",
+    tags: "이어서 분석할까요?",
+    faces: "이어서 얼굴을 찾을까요?",
+  };
+
+  async function goOn() {
+    later = true;
+    for (const { id } of interrupted) await attempt(commands.resumeJob(id, "normal"));
+    await library.loadJobs();
+  }
+
+  const shown = $derived.by(() => {
+    if (settings.damaged) return "damaged";
+    if (closing) return "closing";
+    if (unfinished) return "save";
+    if (first && !later && !setup.open) return "job";
+    return null;
+  });
+
+  /** Enter must not end the app. */
+  let stayOpen = $state<HTMLElement | null>(null);
+</script>
+
+<Dialog open={shown === "damaged"} onclose={stay} title="앱 정보가 손상됐어요">
+  <p>
+    사진은 그대로예요.
+    {#if backup}
+      {momentText(backup.madeAt)} 백업으로 되돌릴 수 있어요. 그 뒤에 바꾼 태그와 이름은 다시 정해야 해요
+    {:else if backup === null}
+      되돌릴 백업이 없어요
+    {/if}
+  </p>
+  {#snippet actions()}
+    <Button disabled={working} onclick={() => run(() => attempt(commands.quit()))}>종료</Button>
+    {#if backup}
+      <Button
+        variant="primary"
+        busy={working && "되돌리는 중"}
+        onclick={() => run(() => attempt(commands.restoreBackup()))}
+      >
+        백업으로 되돌리기
+      </Button>
+    {/if}
+  {/snippet}
+</Dialog>
+
+<Dialog
+  open={shown === "closing"}
+  onclose={() => working || (closing = false)}
+  focus={() => stayOpen}
+  title={writes ? "아직 사진 파일을 바꾸고 있어요" : "아직 분석하고 있어요"}
+>
+  <p>
+    {progress}.
+    {writes
+      ? "하던 파일만 마치고 종료해요. 모든 사진은 온전하고, 다음에 이어서 할 수 있어요"
+      : "종료해도 다음에 이어서 할 수 있어요"}
+  </p>
+  {#snippet actions()}
+    <Button busy={working && "마무리하는 중"} onclick={() => run(() => attempt(commands.quit()))}>
+      멈추고 종료
+    </Button>
+    <Button
+      variant="primary"
+      bind:ref={stayOpen}
+      disabled={working}
+      onclick={() => (closing = false)}
+    >
+      계속 작업
+    </Button>
+  {/snippet}
+</Dialog>
+
+<Dialog
+  open={shown === "save"}
+  onclose={stay}
+  title={restoring ? "지난번 되돌리기가 중간에 멈췄어요" : "지난번 저장이 중간에 멈췄어요"}
+>
+  {#if unfinished}
+    <p>
+      {#if restoring}
+        {count(unfinished.restored)}개를 되돌렸고 {count(left)}개가 남았어요. 모든 사진은 온전해요
+      {:else}
+        {count(unfinished.planned)}개 중 {count(unfinished.saved)}개를 저장했어요{failedFiles(
+          unfinished,
+        ).length > 0
+          ? `. ${count(failedFiles(unfinished).length)}개는 저장하지 못했어요`
+          : ""}. 모든 사진은 온전해요
+      {/if}
+    </p>
+    <div class="choices">
+      <Button
+        variant="write"
+        size="l"
+        disabled={working}
+        onclick={() => run(() => resolve("continue"))}
+      >
+        {left > 0 ? `남은 ${count(left)}개 ` : ""}{restoring ? "되돌리기" : "이어 저장"}
+      </Button>
+      {#if !restoring && unfinished.saved > 0}
+        <Button size="l" disabled={working} onclick={() => run(() => resolve("restore"))}>
+          저장한 {count(unfinished.saved)}개 되돌리기
+        </Button>
+      {/if}
+      <Button variant="ghost" disabled={working} onclick={() => run(() => resolve("leave"))}>
+        이대로 두기
+      </Button>
+    </div>
+  {/if}
+</Dialog>
+
+<Dialog
+  open={shown === "job"}
+  onclose={() => (later = true)}
+  title={first ? TITLES[first.kind as keyof typeof TITLES] : ""}
+>
+  {#if first}
+    <p>
+      {typeof first.total === "number"
+        ? `지난번에 ${count(first.done)} / ${photoCount(first.total)}까지 끝났어요`
+        : "지난번에 다 읽기 전에 앱이 꺼졌어요"}{typeof first.secondsLeft === "number"
+        ? `. ${durationText(first.secondsLeft)} ${first.secondsLeft < 60 ? "끝나요" : "남았어요"}`
+        : ""}
+    </p>
+  {/if}
+  {#snippet actions()}
+    <Button onclick={() => (later = true)}>나중에</Button>
+    <Button variant="primary" onclick={goOn}>이어서 하기</Button>
+  {/snippet}
+</Dialog>
+
+<style>
+  .choices {
+    display: grid;
+    gap: var(--sp-2);
+  }
+</style>

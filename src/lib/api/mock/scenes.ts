@@ -20,6 +20,8 @@ export type LibraryScene = {
   faces?: "off" | "none";
   /** `searchPhotos` fails. */
   broken?: boolean;
+  /** The database cannot be read. */
+  damaged?: boolean;
   /** Not chosen yet. */
   noFolders?: boolean;
 };
@@ -47,6 +49,7 @@ export const LIBRARY_SCENES = {
   facesoff: { ...usual, label: "사람 묶기 꺼짐", faces: "off" },
   nofaces: { ...usual, label: "얼굴 없음", faces: "none" },
   broken: { ...usual, label: "불러오기 오류", broken: true },
+  damaged: { ...usual, label: "앱 정보 손상", damaged: true },
 } satisfies Record<string, LibraryScene>;
 
 export type JobScene = {
@@ -79,6 +82,10 @@ export const JOB_SCENES = {
   faces: { label: "얼굴 찾기", kind: "faces", status: "running" },
   save: { label: "저장", kind: "save", status: "running" },
   restore: { label: "저장 되돌리기", kind: "restore", status: "running" },
+  savePaused: { label: "저장 멈춤", kind: "save", status: "paused" },
+  saveDisk: { label: "저장 중 공간 부족", kind: "save", status: "paused", problem: "diskFull" },
+  saveInterrupted: { label: "저장 중 꺼졌음", kind: "save", status: "interrupted" },
+  restoreInterrupted: { label: "되돌리다 꺼졌음", kind: "restore", status: "interrupted" },
   pausing: { label: "멈추는 중", kind: "tags", status: "pausing" },
   paused: { label: "일시정지", kind: "tags", status: "paused" },
   interrupted: { label: "앱이 꺼졌음", kind: "tags", status: "interrupted" },
@@ -109,6 +116,13 @@ export const MODEL_SCENES = {
   broken: { label: "파일 손상" },
 };
 
+/** What was saved to the files before. */
+export const SAVE_SCENES = {
+  usual: { label: "저장 기록 있음" },
+  first: { label: "저장한 적 없음" },
+  nothing: { label: "저장할 것 없음" },
+};
+
 const address = new URLSearchParams(globalThis.location?.search ?? "");
 
 function chosen<T extends object>(from: T, name: string, fallback: keyof T): keyof T {
@@ -126,6 +140,7 @@ export const modelScene = chosen(
   "models",
   setupName === "folder" || setupName === "models" ? "missing" : "ready",
 );
+export const saveScene = chosen(SAVE_SCENES, "save", "usual");
 export const themeName = address.get("theme");
 /** Milliseconds every answer takes. */
 export const delay = Number(address.get("delay") ?? 30);
@@ -154,6 +169,7 @@ export function showScenePanel() {
     choice("job", JOB_SCENES, jobName),
     choice("setup", SETUP_SCENES, setupName),
     choice("models", MODEL_SCENES, modelScene),
+    choice("save", SAVE_SCENES, saveScene),
     choice(
       "theme",
       { system: { label: "Windows" }, light: { label: "밝게" }, dark: { label: "어둡게" } },

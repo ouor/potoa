@@ -10,7 +10,7 @@ import { peopleAnswers } from "./people";
 import { photoAnswers } from "./photos";
 import { reviewAnswers } from "./review";
 import { saveAnswers } from "./save";
-import { showScenePanel } from "./scenes";
+import { scene, showScenePanel } from "./scenes";
 import { settingsAnswers } from "./settings";
 import { setupAnswers } from "./setup";
 import { tagAnswers } from "./tags";
@@ -29,7 +29,11 @@ const answers: Partial<Commands> = {
 };
 
 export const mockCommands = new Proxy(answers, {
-  get: (known, name: string) => known[name as keyof Commands] ?? (() => fail("notImplemented")),
+  get: (known, name: string) => {
+    if (scene.damaged && !["getAppVersion", "listBackups", "restoreBackup", "quit"].includes(name))
+      return () => fail("databaseDamaged");
+    return known[name as keyof Commands] ?? (() => fail("notImplemented"));
+  },
 }) as Commands;
 
 if (import.meta.env.MODE === "mock" && !import.meta.env.VITEST) showScenePanel();

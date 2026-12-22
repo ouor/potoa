@@ -1,20 +1,34 @@
 /** Settings, versions, licences and backups. */
 import type { Settings } from "../bindings";
 import { ok, type Answers } from "./core";
-import { SETUP_SCENES, setupName, themeName } from "./scenes";
+import { scene, SETUP_SCENES, setupName, themeName } from "./scenes";
 
 let settings: Settings = {
   theme: themeName === "light" || themeName === "dark" ? themeName : "system",
-  facesEnabled: true,
+  facesEnabled: scene.faces !== "off",
   setupStep: SETUP_SCENES[setupName].step,
   dismissed: [],
 };
+
+/** One this morning, and two from the days before. */
+let backups = [4, 28, 52].map((hours) => ({ madeAt: Date.now() - hours * 3_600_000 }));
+export const onlyNewBackup = () => (backups = [{ madeAt: Date.now() }]);
 
 export const settingsAnswers: Answers = {
   getAppVersion: () => Promise.resolve("0.0.0-mock"),
   getSettings: () => ok(settings),
   updateSettings: (next) => {
     settings = next;
+    return ok(null);
+  },
+  listBackups: () => ok(backups),
+  // The app would start again.
+  restoreBackup: () => {
+    location.search = location.search.replace("scene=damaged", "");
+    return ok(null);
+  },
+  quit: () => {
+    document.body.textContent = "종료됨 (가짜 자료)";
     return ok(null);
   },
 };

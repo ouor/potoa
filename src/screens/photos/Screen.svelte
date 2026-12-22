@@ -22,6 +22,7 @@
   import { change } from "$lib/app/changes";
   import { errorWords } from "$lib/app/errors";
   import { isTyping, letter } from "$lib/app/keys";
+  import EditQuestions from "$lib/app/EditQuestions.svelte";
   import { attempt, library } from "$lib/app/library.svelte";
   import { navigation } from "$lib/app/navigation.svelte";
   import { conditionsText } from "$lib/app/query";
@@ -288,6 +289,7 @@
     void grid?.focusPhoto(photo);
   });
 
+  let editing = $state(false);
   const disconnected = $derived(library.folders?.filter((folder) => !folder.connected) ?? []);
   const noFolder = $derived(library.folders?.length === 0);
   const reading = $derived(library.jobs?.jobs.some((job) => job.kind === "import") ?? false);
@@ -507,7 +509,7 @@
       <div class="strip">
         <Notice title="편집한 것 같은 사진 {photoCount(summary.editQuestions)}이 있어요">
           {#snippet actions()}
-            <Button size="s" onclick={() => navigation.open("jobs")}>확인하기</Button>
+            <Button size="s" onclick={() => (editing = true)}>확인하기</Button>
           {/snippet}
         </Notice>
       </div>
@@ -672,6 +674,8 @@
 {#snippet quickAnswer(photo: PhotoId)}
   <QuickAnswer {photo} doubts={doubts.get(photo) ?? []} onanswer={() => answered(photo)} />
 {/snippet}
+
+<EditQuestions open={editing} onclose={() => (editing = false)} />
 
 <DateSetter
   photos={dating?.photos ?? null}

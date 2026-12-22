@@ -15,6 +15,8 @@ type Viewer = {
 
 class Navigation {
   screen = $state<Screen>("photos");
+  /** Where the user was before the jobs, which lie outside the menu. */
+  #before: Menu = "photos";
   viewer = $state<Viewer | null>(null);
   /** Chosen on another screen for the save screen, which takes it once. */
   saveTarget = $state.raw<SaveTarget | null>(null);
@@ -36,7 +38,12 @@ class Navigation {
   #show(screen: Screen) {
     this.asksBeforeLeaving = null;
     this.viewer = null;
+    if (this.screen !== "jobs") this.#before = this.screen;
     this.screen = screen;
+  }
+
+  closeJobs() {
+    this.open(this.#before);
   }
 
   view(viewer: Viewer) {
