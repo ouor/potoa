@@ -10,3 +10,4 @@ build/
 *.gguf
 *.onnx
 .env*
+/test/photo/
