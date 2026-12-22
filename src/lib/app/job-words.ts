@@ -1,0 +1,115 @@
+import type { ErrorCode, Job, JobsOverview } from "$lib/api";
+import { count, durationText, photoCount } from "$lib/text";
+
+/** What the status bar shows for the most important job (DESIGN chapter 2). */
+export type JobWords = {
+  title: string;
+  /** After the bar: how far, and how long still. */
+  progress?: string;
+  left?: string;
+  bar: boolean;
+  look: "running" | "done" | "problem" | "plain";
+  action?: "pause" | "resume" | "help";
+  actionLabel?: string;
+};
+
+const DOING: Record<Job["kind"], string> = {
+  import: "사진 읽는 중",
+  trial: "시험하는 중",
+  tags: "태그 분석 중",
+  faces: "얼굴 찾는 중",
+  save: "사진에 저장하는 중",
+  restore: "저장 되돌리는 중",
+};
+
+const PROBLEMS: Partial<Record<ErrorCode, string>> = {
+  gpuOutOfMemory: "그래픽 메모리 부족",
+  gpuUnavailable: "쓸 수 있는 그래픽카드 없음",
+  diskFull: "저장 공간 부족",
+  modelMissing: "분석 프로그램 없음",
+  modelFailed: "분석 프로그램 오류",
+  modelTimeout: "분석 프로그램이 응답하지 않음",
+  folderDisconnected: "폴더 연결 끊김",
+};
+
+export function jobWords(overview: JobsOverview): JobWords {
+  const job = overview.jobs[0];
+  if (!job) {
+    const done = { bar: false, look: "done" } as const;
+    switch (overview.idle) {
+      case "noFolder":
+        return { title: "아직 불러온 사진이 없어요", bar: false, look: "plain" };
+      case "imported":
+        return { ...done, title: `사진 ${photoCount(overview.photos)} 읽음` };
+      case "trialDone":
+        return { title: "시험 끝남", progress: "200장", bar: false, look: "running" };
+      case "allDone":
+        return { ...done, title: `사진 ${photoCount(overview.photos)} 분석 끝남` };
+    }
+  }
+
+  const files = job.kind === "save" || job.kind === "restore";
+  const unit = files ? "개" : "장";
+  const counted = typeof job.total === "number";
+  const progress = counted
+    ? `${count(job.done)} / ${count(job.total ?? 0)}${unit}`
+    : `${count(job.done)}${unit} 찾음`;
+
+  switch (job.status) {
+    case "pausing":
+      return {
+        title: "멈추는 중",
+        progress: files ? "하던 파일만 마치고 멈춰요" : "하던 사진만 마치고 멈춰요",
+        bar: false,
+        look: "running",
+      };
+    case "paused":
+    case "interrupted":
+      if (job.problem) {
+        return {
+          title: `멈춤: ${PROBLEMS[job.problem] ?? "문제가 생김"}`,
+          progress: `${progress}까지 저장됨`,
+          bar: false,
+          look: "problem",
+          action: "help",
+          actionLabel: "해결 방법 보기",
+        };
+      }
+      return {
+        title: "일시정지됨",
+        progress,
+        bar: false,
+        look: "running",
+        action: "resume",
+        actionLabel: "이어서 하기",
+      };
+    case "queued":
+    case "preparing":
+    case "yielding":
+      return { title: "분석 준비 중", bar: false, look: "running" };
+    case "running": {
+      const words: JobWords = {
+        title: DOING[job.kind],
+        progress,
+        bar: counted,
+        look: "running",
+        action: "pause",
+        actionLabel: files ? "멈추기" : "일시정지",
+      };
+      if (typeof job.secondsLeft === "number")
+        words.left = `${durationText(job.secondsLeft)} 남음`.replace("안에 남음", "안에 끝남");
+      else if (job.kind === "tags") words.left = "남은 시간은 시험 후 계산";
+      if (job.kind === "import") delete words.action;
+      return words;
+    }
+  }
+}
+
+/** For screen readers: changes with the step and at every tenth, not with every photo. */
+export function announcement(overview: JobsOverview): string {
+  const words = jobWords(overview);
+  const job = overview.jobs[0];
+  if (!job?.total || job.status !== "running") return words.title;
+  const tenth = Math.floor((job.done / job.total) * 10) * 10;
+  return `${words.title} ${tenth}%`;
+}

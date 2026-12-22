@@ -1,0 +1,85 @@
+/** Words and numbers as DESIGN chapter 7 writes them. */
+import { josa } from "es-hangul";
+import type { DateSource, Tag, TagValue, ValueId } from "$lib/api";
+
+export { josa };
+
+export const count = (value: number) => value.toLocaleString("ko-KR");
+export const photoCount = (value: number) => `${count(value)}장`;
+
+/** `2023`, `2023-05`, `2023-05-01` or `2023-05-01T12:30:45`: only what is known. */
+export function dateText(value: string): string {
+  const [year, month, day] = value.slice(0, 10).split("-").map(Number);
+  let text = `${year}년`;
+  if (month) text += ` ${month}월`;
+  if (day) text += ` ${day}일`;
+  if (value.length > 10) {
+    const [hour = 0, minute = "00"] = [Number(value.slice(11, 13)), value.slice(14, 16)];
+    text += ` ${hour < 12 ? "오전" : "오후"} ${hour % 12 || 12}:${minute}`;
+  }
+  return text;
+}
+
+export function rangeText(from: string, to: string): string {
+  return from === to ? dateText(from) : `${dateText(from)} ~ ${dateText(to)}`;
+}
+
+/** Rounded, because it is an estimate: "약 2시간 50분", "약 12분", "1분 안에". */
+export function durationText(seconds: number): string {
+  if (seconds < 60) return "1분 안에";
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `약 ${minutes}분`;
+  const rounded = Math.round(minutes / 10) * 10;
+  const rest = rounded % 60;
+  return `약 ${Math.floor(rounded / 60)}시간${rest ? ` ${rest}분` : ""}`;
+}
+
+export const SOURCE_NAMES: Record<DateSource, string> = {
+  human: "직접 정함",
+  capture: "촬영일",
+  fileName: "파일 이름 날짜",
+  post: "게시일",
+};
+
+export const findValue = (tag: Tag, value: ValueId): TagValue | undefined =>
+  tag.values.find((candidate) => candidate.id === value);
+
+/** A value that is understood without its tag: "바다", "음식", "음식: 아니오". */
+export function valueName(tag: Tag, value: TagValue): string {
+  if (value.role === "yes") return tag.name;
+  return value.role === "normal" ? value.label : `${tag.name}: ${value.label}`;
+}
+
+/** Keeps the drive and the file name: `D:\가족사진\…\IMG_4127.HEIC`. */
+export function shortPath(path: string): string {
+  const parts = path.split("\\");
+  if (parts.length <= 4) return path;
+  return [parts[0], parts[1], "…", parts.at(-1)].join("\\");
+}
+
+/** "2023", "2023-7", "2023.07.01", "2023년 7월" as `2023-07-01`, or `null`. */
+export function readDate(text: string): string | null {
+  const parts = text.trim().match(/\d+/g);
+  if (!parts || parts.length > 3 || !/^[\d\s.\-/년월일]+$/.test(text)) return null;
+  const [year = "", ...rest] = parts;
+  if (!/^\d{4}$/.test(year) || rest.some((part) => part.length > 2)) return null;
+  const value = [year, ...rest.map((part) => part.padStart(2, "0"))].join("-");
+  return isRealDate(value) ? value : null;
+}
+
+/** `2023-02-30` is not. */
+export function isRealDate(value: string): boolean {
+  const [year = 0, month = 1, day = 1] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+/** Today at the precision of `like`, to compare as text. */
+export function todayLike(like: string): string {
+  const now = new Date();
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`.slice(
+    0,
+    like.length,
+  );
+}

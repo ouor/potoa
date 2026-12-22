@@ -1,0 +1,53 @@
+import { CommandError, type ErrorCode } from "$lib/api";
+
+type Words = { title: string; help?: string };
+
+/** What to say for each code: what happened, then what can be done (DESIGN chapter 7). */
+export const ERROR_WORDS: Record<ErrorCode, Words> = {
+  notImplemented: { title: "아직 준비 중인 기능이에요" },
+  internal: { title: "하던 일을 마치지 못했어요", help: "사진은 그대로예요. 다시 해 보세요" },
+  invalidInput: { title: "입력한 내용을 확인해 주세요" },
+  notFound: { title: "찾는 것이 더 이상 없어요" },
+  stale: { title: "그사이 내용이 바뀌었어요", help: "바뀐 내용을 확인하고 다시 해 보세요" },
+  trialRequired: { title: "먼저 200장으로 시험해 주세요" },
+  modelMissing: {
+    title: "분석 프로그램이 필요해요",
+    help: "사진 보기와 날짜로 찾기는 지금도 할 수 있어요",
+  },
+  modelFailed: { title: "여러 번 해 봤지만 분석하지 못했어요" },
+  gpuUnavailable: {
+    title: "쓸 수 있는 그래픽카드가 없어요",
+    help: "그래픽카드 없이도 할 수 있지만 훨씬 오래 걸려요",
+  },
+  gpuOutOfMemory: {
+    title: "그래픽 메모리가 부족해서 멈췄어요",
+    help: "끝난 결과는 저장돼 있고 원본 사진은 그대로예요",
+  },
+  modelTimeout: { title: "시간이 너무 오래 걸려 분석하지 못했어요" },
+  downloadFailed: {
+    title: "인터넷이 끊겨 멈췄어요",
+    help: "받은 곳부터 이어서 받을 수 있어요",
+  },
+  checksumMismatch: { title: "받은 파일이 온전하지 않아요", help: "잘못된 파일은 지웠어요" },
+  diskFull: { title: "저장 공간이 부족해서 멈췄어요", help: "끝난 결과는 남아 있어요" },
+  fileMissing: { title: "파일을 찾을 수 없어요", help: "옮겼다면 옮긴 폴더를 추가하세요" },
+  fileInUse: { title: "다른 프로그램이 쓰고 있어요" },
+  fileReadOnly: { title: "읽기 전용이에요" },
+  fileCloudOnly: {
+    title: "OneDrive에만 있는 사진이에요",
+    help: "탐색기에서 ‘항상 이 장치에 유지’를 고른 뒤 폴더를 다시 확인하세요",
+  },
+  fileCorrupt: { title: "파일이 깨져 열 수 없어요" },
+  fileChanged: { title: "다른 프로그램이 바꾼 파일이에요" },
+  formatUnsupported: { title: "아직 볼 수 없는 형식이에요" },
+  folderDisconnected: {
+    title: "폴더가 연결되지 않았어요",
+    help: "작은 그림으로 계속 볼 수 있어요",
+  },
+  databaseDamaged: { title: "앱 정보가 손상됐어요", help: "사진은 그대로예요" },
+  cancelled: { title: "취소했어요" },
+};
+
+export function errorWords(error: unknown): Words {
+  return ERROR_WORDS[error instanceof CommandError ? error.error.code : "internal"];
+}
