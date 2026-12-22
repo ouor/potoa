@@ -20,7 +20,7 @@
   let left = $state.raw<string[]>([]);
   let cancel = $state<HTMLElement | null>(null);
 
-  const on = $derived(settings.current?.facesEnabled ?? true);
+  const on = $derived(settings.current?.facesEnabled === true);
 
   async function ask() {
     namesToo = false;
