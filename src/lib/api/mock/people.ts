@@ -252,6 +252,7 @@ export const peopleAnswers: Answers = {
     return ok({ sides, yearsApart: strong && found[0] % 2 === 0 ? 3 : null });
   },
   answerPairQuestion: ([, cluster], answer) => {
+    if (!questions().some(([id]) => id === cluster)) return fail("stale");
     const faces = clusters.get(cluster) ?? [];
     const [person] = names.keys();
     const outcome = regroup("pairAnswer", 1, faces.map(photoOf), () => {

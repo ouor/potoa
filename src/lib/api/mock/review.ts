@@ -69,7 +69,11 @@ export const reviewAnswers: Answers = {
     return ok({ photos: found.slice(0, size).map((p) => p.id), remaining: found.length });
   },
   submitReview: (submission) => {
-    const { list, tag, value, shown, wrong } = submission;
+    const { list, tag, value } = submission;
+    // Photos that left the list meanwhile are not touched.
+    const listed = new Set(inGroup(list, tag, value).map((photo) => photo.id));
+    const shown = submission.shown.filter((photo) => listed.has(photo));
+    const wrong = submission.wrong.filter(({ photo }) => shown.includes(photo));
     const before = { held, counted, sample: new Set(samples.get(tag)) };
     held = new Set(held);
     counted = new Map(counted);
@@ -87,6 +91,7 @@ export const reviewAnswers: Answers = {
       shown.forEach((photo) => samples.get(tag)?.delete(photo));
       if (samples.get(tag)?.size === 0) sample = { ...now, warn: now.wrong >= 3 };
     }
+    if (shown.length === 0) return ok({ remaining: listed.size, sample });
     const targets = shown.flatMap((id) => byId.get(id) ?? []);
     void changed(
       "review",
@@ -109,8 +114,8 @@ export const reviewAnswers: Answers = {
     return ok({ remaining: inGroup(list, tag, value).length, sample });
   },
   undoReview: () => {
-    if (last?.change.kind !== "review") return fail("notFound");
+    if (last?.change.kind !== "review") return fail("stale");
     undoLast();
-    return undone ? ok(undone) : fail("notFound");
+    return undone ? ok(undone) : fail("stale");
   },
 };
