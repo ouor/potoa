@@ -1,0 +1,2 @@
+# Prettier and rustfmt expect LF, also in a Windows checkout.
+* text=auto eol=lf
