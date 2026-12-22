@@ -26,7 +26,7 @@
   import { change } from "$lib/app/changes";
   import { errorWords } from "$lib/app/errors";
   import { isTyping, letter } from "$lib/app/keys";
-  import { attempt, library } from "$lib/app/library.svelte";
+  import { attempt, followLibrary, library } from "$lib/app/library.svelte";
   import { navigation } from "$lib/app/navigation.svelte";
   import { emptyQuery } from "$lib/app/query";
   import { search } from "$lib/app/search.svelte";
@@ -62,21 +62,18 @@
 
   onMount(() => root?.focus());
 
-  $effect(() => {
-    void library.change;
+  function load(isCurrent: () => boolean) {
     if (photo === undefined) return;
-    const asked = photo;
-    let current = true;
-    unwrap(commands.getPhoto(asked)).then(
+    unwrap(commands.getPhoto(photo)).then(
       (data) => {
-        if (current) [detail, failure] = [data, null];
+        if (isCurrent()) [detail, failure] = [data, null];
       },
       (error) => {
-        if (current) [detail, failure] = [null, error];
+        if (isCurrent()) [detail, failure] = [null, error];
       },
     );
-    return () => (current = false);
-  });
+  }
+  followLibrary(load, () => photo);
 
   // The neighbours are fetched early, so that moving on shows them at once.
   $effect(() => {

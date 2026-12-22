@@ -1,6 +1,6 @@
 <script lang="ts">
   import { commands, type ApplyEstimate, type Tag } from "$lib/api";
-  import { attempt, library } from "$lib/app/library.svelte";
+  import { attempt, followLibrary, library } from "$lib/app/library.svelte";
   import { navigation } from "$lib/app/navigation.svelte";
   import { emptyQuery } from "$lib/app/query";
   import { search } from "$lib/app/search.svelte";
@@ -31,13 +31,14 @@
   const tried = $derived(trial.has(tag.id));
 
   let left = $state.raw<ApplyEstimate | null>(null);
-  $effect(() => {
-    void library.change;
-    if (!partly) return;
-    void commands.estimateApply(tag.id, { type: "everything" }).then((answer) => {
-      left = answer.status === "ok" ? answer.data : null;
-    });
-  });
+  followLibrary(
+    async (isCurrent) => {
+      if (!partly) return;
+      const answer = await commands.estimateApply(tag.id, { type: "everything" });
+      if (isCurrent()) left = answer.status === "ok" ? answer.data : null;
+    },
+    () => [partly, tag.id],
+  );
   const applies = $derived(
     library.jobs?.jobs.some((job) => job.kind === "tags" && job.status !== "queued") ?? false,
   );

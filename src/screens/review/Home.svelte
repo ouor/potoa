@@ -12,7 +12,7 @@
     type ValueId,
   } from "$lib/api";
   import { errorWords } from "$lib/app/errors";
-  import { library } from "$lib/app/library.svelte";
+  import { followLibrary, library } from "$lib/app/library.svelte";
   import { reviewQuestion } from "$lib/app/review-words";
   import { count, findValue, photoCount } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
@@ -35,12 +35,14 @@
   let page = $state<HTMLElement | null>(null);
   let focused = false;
 
-  async function load() {
+  async function load(isCurrent = () => true) {
     try {
-      groups = await unwrap(commands.listReviewGroups());
+      const all = await unwrap(commands.listReviewGroups());
+      if (!isCurrent()) return;
+      groups = all;
       failure = null;
     } catch (error) {
-      failure = error;
+      if (isCurrent()) failure = error;
     }
     if (focused || !groups?.length) return;
     // The first question has the focus, so that Enter starts it.
@@ -49,10 +51,7 @@
     const rows = [...(page?.querySelectorAll<HTMLElement>("[data-question]") ?? [])];
     (rows.find((row) => row.dataset.question === `${from}`) ?? rows[0])?.focus();
   }
-  $effect(() => {
-    void library.change;
-    void load();
-  });
+  followLibrary(load);
 
   const inList = (name: ReviewList) => groups?.filter((group) => group.list === name) ?? [];
   const sum = (some: ReviewGroup[]) => some.reduce((total, group) => total + group.photos, 0);
@@ -139,7 +138,7 @@
           title="확인할 사진을 불러오지 못했어요"
           text={errorWords(failure).help}
         >
-          {#snippet actions()}<Button onclick={load}>다시 시도</Button>{/snippet}
+          {#snippet actions()}<Button onclick={() => load()}>다시 시도</Button>{/snippet}
         </EmptyState>
       {:else if groups}
         {#if tags.length === 0}

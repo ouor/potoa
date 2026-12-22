@@ -9,6 +9,7 @@ import {
   type Tag,
   type TagId,
 } from "$lib/api";
+import { untrack } from "svelte";
 import { sayError } from "./toasts.svelte";
 
 /** What most screens need to know about the library, kept up to date by events. */
@@ -75,6 +76,25 @@ class Library {
 }
 
 export const library = new Library();
+
+/**
+ * Call while a component is made: runs `load` now and after every change of the library,
+ * and when what `also` reads changes. What `load` itself reads never runs it again: it
+ * often reads what it is about to set, which would go on for ever.
+ * `isCurrent` tells whether an answer is still wanted, or a newer one is on its way.
+ */
+export function followLibrary(
+  load: (isCurrent: () => boolean, own: boolean) => unknown,
+  also?: () => unknown,
+) {
+  $effect(() => {
+    const { own } = library.change;
+    also?.();
+    let current = true;
+    untrack(() => void load(() => current, own));
+    return () => (current = false);
+  });
+}
 
 /** Runs a command for a button: errors become a toast and `undefined`. */
 export async function attempt<T>(outcome: Promise<Outcome<T>>): Promise<T | undefined> {

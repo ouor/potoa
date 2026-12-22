@@ -12,7 +12,7 @@
   import { jobWords } from "$lib/app/job-words";
   import JobProblem from "$lib/app/JobProblem.svelte";
   import { isTyping } from "$lib/app/keys";
-  import { attempt, library } from "$lib/app/library.svelte";
+  import { attempt, followLibrary, library } from "$lib/app/library.svelte";
   import { navigation } from "$lib/app/navigation.svelte";
   import { setup } from "$lib/app/setup.svelte";
   import { say } from "$lib/app/toasts.svelte";
@@ -38,16 +38,14 @@
 
   let faces = $state<FaceStage | null>(null);
   let problems = $state.raw<ProblemFile[]>([]);
-  async function load() {
+  const kinds = $derived(overview?.jobs.map(({ kind }) => kind).join() ?? "");
+  async function load(isCurrent = () => true) {
     const [files, people] = await Promise.all([commands.listProblemFiles(), commands.getPeople()]);
+    if (!isCurrent()) return;
     if (files.status === "ok") problems = files.data;
     if (people.status === "ok") faces = people.data.stage;
   }
-  const kinds = $derived(overview?.jobs.map(({ kind }) => kind).join() ?? "");
-  $effect(() => {
-    void [library.change, kinds];
-    void load();
-  });
+  followLibrary(load, () => kinds);
   const stages = $derived(overview ? stagesOf(overview, faces) : []);
 
   /** Not the close button: its tooltip would take the first Escape. */

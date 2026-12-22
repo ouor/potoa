@@ -5,7 +5,7 @@
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import { commands } from "$lib/api";
   import { startFullRun } from "$lib/app/full-run";
-  import { attempt, library } from "$lib/app/library.svelte";
+  import { attempt, followLibrary, library } from "$lib/app/library.svelte";
   import { navigation } from "$lib/app/navigation.svelte";
   import { trial } from "$lib/app/trial.svelte";
   import TrialProgress from "$lib/app/TrialProgress.svelte";
@@ -51,18 +51,19 @@
   const seconds = $derived(overview?.seconds ?? null);
 
   let extra = $state<number | null>(null);
-  $effect(() => {
-    const tags = applying.map((tag) => tag.id);
-    void library.change;
-    void Promise.all(tags.map((id) => commands.estimateApply(id, { type: "everything" }))).then(
-      (answers) => {
-        const times = answers.map((a) => (a.status === "ok" ? (a.data.seconds ?? null) : null));
-        extra = times.some((time) => time === null)
-          ? null
-          : times.reduce<number>((sum, time) => sum + (time ?? 0), 0);
-      },
-    );
-  });
+  followLibrary(
+    async (isCurrent) => {
+      const answers = await Promise.all(
+        applying.map(({ id }) => commands.estimateApply(id, { type: "everything" })),
+      );
+      if (!isCurrent()) return;
+      const times = answers.map((a) => (a.status === "ok" ? (a.data.seconds ?? null) : null));
+      extra = times.some((time) => time === null)
+        ? null
+        : times.reduce<number>((sum, time) => sum + (time ?? 0), 0);
+    },
+    () => applying.map(({ id }) => id).join(),
+  );
 
   let dialog = $state(false);
   let starting = $state(false);

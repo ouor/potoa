@@ -23,7 +23,7 @@
   import { errorWords } from "$lib/app/errors";
   import { isTyping, letter } from "$lib/app/keys";
   import EditQuestions from "$lib/app/EditQuestions.svelte";
-  import { attempt, library } from "$lib/app/library.svelte";
+  import { attempt, followLibrary, library } from "$lib/app/library.svelte";
   import { navigation } from "$lib/app/navigation.svelte";
   import { conditionsText } from "$lib/app/query";
   import { search } from "$lib/app/search.svelte";
@@ -64,10 +64,7 @@
   const results = $derived(search.active && search.shown === search.query);
   const summary = $derived(library.summary);
 
-  $effect(() => {
-    const { own } = library.change;
-    void search.reload(own);
-  });
+  followLibrary((_, own) => search.reload(own));
 
   // A new search is a new list: what was chosen in the old one would be out of sight.
   $effect(() => {

@@ -10,7 +10,7 @@
     type ValueId,
   } from "$lib/api";
   import X from "@lucide/svelte/icons/x";
-  import { attempt, library } from "$lib/app/library.svelte";
+  import { attempt, followLibrary, library } from "$lib/app/library.svelte";
   import { count, durationText, findValue, josa, photoCount, valueName } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import EmptyState from "$lib/ui/EmptyState.svelte";
@@ -21,7 +21,7 @@
   import Tabs from "$lib/ui/Tabs.svelte";
   import ValuePicker from "$lib/ui/ValuePicker.svelte";
   import Images from "@lucide/svelte/icons/images";
-  import { tick, untrack } from "svelte";
+  import { tick } from "svelte";
   import CriteriaEditor from "./CriteriaEditor.svelte";
   import { choicesOf, MANY, unknownOf } from "./status";
   import { tagsView } from "./view.svelte";
@@ -39,9 +39,10 @@
   let now = $state.raw<TrialResult | null>(null);
   let shown = $state.raw<TrialPhoto[]>([]);
   let failed = $state(false);
-  async function load() {
+  async function load(isCurrent = () => true) {
     const { id } = tag;
     const answer = await commands.getTrialResult(id);
+    if (!isCurrent()) return;
     failed = answer.status === "error";
     if (answer.status === "error") return;
     now = answer.data;
@@ -49,10 +50,7 @@
     if (photos.length !== shown.length || photos.some(({ photo }, i) => photo !== shown[i]?.photo))
       shown = photos;
   }
-  $effect(() => {
-    void library.change;
-    untrack(() => void load());
-  });
+  followLibrary(load, () => tag.id);
 
   // Tabs
 
@@ -314,7 +312,7 @@
     {/snippet}
     {#if failed}
       <EmptyState icon={Images} title="시험 결과를 불러오지 못했어요">
-        {#snippet actions()}<Button onclick={load}>다시 시도</Button>{/snippet}
+        {#snippet actions()}<Button onclick={() => load()}>다시 시도</Button>{/snippet}
       </EmptyState>
     {:else if onlyChanged}
       {@render grid()}

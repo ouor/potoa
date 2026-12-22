@@ -2,7 +2,7 @@
   import { commands, type PairAnswer, type PairQuestion, type PairSide } from "$lib/api";
   import { change } from "$lib/app/changes";
   import { isTyping } from "$lib/app/keys";
-  import { library } from "$lib/app/library.svelte";
+  import { followLibrary } from "$lib/app/library.svelte";
   import { navigation } from "$lib/app/navigation.svelte";
   import { count, photoCount, rangeText, SOURCE_NAMES } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
@@ -21,13 +21,9 @@
   let working = $state(false);
   let wide = $state(0);
 
-  $effect(() => {
-    void library.change;
-    let current = true;
-    void commands.nextPairQuestion().then((next) => {
-      if (current && next.status === "ok") question = next.data;
-    });
-    return () => (current = false);
+  followLibrary(async (isCurrent) => {
+    const next = await commands.nextPairQuestion();
+    if (isCurrent() && next.status === "ok") question = next.data;
   });
 
   const ANSWERS: { value: PairAnswer; label: string; toast: string }[] = [

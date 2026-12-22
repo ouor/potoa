@@ -15,7 +15,7 @@
   import { change, undo } from "$lib/app/changes";
   import { errorWords } from "$lib/app/errors";
   import { isTyping } from "$lib/app/keys";
-  import { attempt, library } from "$lib/app/library.svelte";
+  import { attempt, followLibrary, library } from "$lib/app/library.svelte";
   import { navigation } from "$lib/app/navigation.svelte";
   import { emptyQuery } from "$lib/app/query";
   import { search } from "$lib/app/search.svelte";
@@ -45,27 +45,26 @@
   let merged = $state(false);
   let removes = $state(false);
 
-  $effect(() => {
-    void library.change;
-    let current = true;
+  function load(isCurrent: () => boolean) {
     unwrap(commands.getGroup(group)).then(
       (data) => {
+        if (!isCurrent()) return;
         // Everything was moved away: there is nothing left to show.
-        if (current && data.faces.length === 0 && group.type === "cluster") return onleave();
-        if (current) [detail, failure] = [data, null];
+        if (data.faces.length === 0 && group.type === "cluster") onleave();
+        else [detail, failure] = [data, null];
       },
       (error) => {
-        if (!current) return;
+        if (!isCurrent()) return;
         // A group without a name disappears when it is merged or its last face moves.
         if (detail) onleave();
         else failure = error;
       },
     );
     void commands.getLastChange().then((last) => {
-      if (current) merged = last.status === "ok" && last.data?.kind === "merge";
+      if (isCurrent()) merged = last.status === "ok" && last.data?.kind === "merge";
     });
-    return () => (current = false);
-  });
+  }
+  followLibrary(load, () => group);
 
   const name = $derived(detail?.name ?? null);
   const faces = $derived(detail?.faces ?? []);

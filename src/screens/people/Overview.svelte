@@ -11,7 +11,7 @@
   } from "$lib/api";
   import { errorWords } from "$lib/app/errors";
   import { isTyping } from "$lib/app/keys";
-  import { attempt, library } from "$lib/app/library.svelte";
+  import { attempt, followLibrary, library } from "$lib/app/library.svelte";
   import { navigation } from "$lib/app/navigation.svelte";
   import { count, photoCount } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
@@ -35,22 +35,21 @@
   let showsHidden = $state(false);
   let page = $state<HTMLElement | null>(null);
 
-  async function load() {
+  async function load(isCurrent = () => true) {
     try {
       const first = overview === null;
-      overview = await unwrap(commands.getPeople());
+      const people = await unwrap(commands.getPeople());
+      if (!isCurrent()) return;
+      overview = people;
       failure = null;
       if (!first || !from) return;
       await tick();
       page?.querySelector<HTMLElement>(`[data-group="${groupKey(from)}"]`)?.focus();
     } catch (error) {
-      failure = error;
+      if (isCurrent()) failure = error;
     }
   }
-  $effect(() => {
-    void library.change;
-    void load();
-  });
+  followLibrary(load);
 
   const people = $derived(overview?.people ?? []);
   const unnamed = $derived(overview?.unnamed ?? []);
@@ -169,7 +168,7 @@
     {#if failure}
       <div class="empty">
         <EmptyState icon={Users} title="인물을 불러오지 못했어요" text={errorWords(failure).help}>
-          {#snippet actions()}<Button onclick={load}>다시 시도</Button>{/snippet}
+          {#snippet actions()}<Button onclick={() => load()}>다시 시도</Button>{/snippet}
         </EmptyState>
       </div>
     {:else if overview && nothing}
