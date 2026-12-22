@@ -614,9 +614,9 @@ impl Shared {
 
     /// Unless the user cancelled it during its last step.
     fn finish(&self, job: JobId, kind: JobKind) -> AppResult<()> {
-        // The app does not start such work by itself just because it was opened.
-        let found_nothing = self.is_hidden(job);
-        if kind == JobKind::Import && !found_nothing && self.context.looks_for_faces_after_import()? {
+        // The app does not start such work by itself just because it was opened (PRD IMP-8).
+        let was_asked_for = self.lock().entry(job).is_some_and(|entry| !entry.quiet);
+        if kind == JobKind::Import && was_asked_for && self.context.looks_for_faces_after_import()? {
             // Before the import is gone, so that the app never looks idle in between.
             self.follow_with_faces(job)?;
         }

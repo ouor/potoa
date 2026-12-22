@@ -264,8 +264,11 @@ fn the_start_finds_changes_and_says_nothing_without_any() {
 
     fs::rename(app.photos().join("b.jpg"), app.photos().join("moved.jpg")).unwrap();
     app.file("new.jpg", "hash=new");
+    let searches = "SELECT count(*) FROM job WHERE kind = 'faces'";
+    let before = app.count(searches);
     assert_eq!(app.look_for_changes(), 2);
-    assert!(app.told.take(), "reading is shown");
+    assert_eq!(app.count(searches), before, "no AI before the user asks");
+    app.told.take();
     assert_eq!(app.all().photos.len(), 3);
 
     let elsewhere = app.folder.path().join("unplugged");

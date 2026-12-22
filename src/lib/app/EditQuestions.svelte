@@ -7,7 +7,7 @@
     type PhotoDetail,
     type PhotoId,
   } from "$lib/api";
-  import { count, dateText } from "$lib/text";
+  import { count, dateText, pathInFolder } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import Dialog from "$lib/ui/Dialog.svelte";
   import Kbd from "$lib/ui/Kbd.svelte";
@@ -44,11 +44,17 @@
     });
     return () => (current = false);
   });
-  function facts(photo: PhotoId): string {
+  /** The file whose content changed. The photo that was in it before may have none now. */
+  const changed = $derived(details.find(({ id }) => id === question?.newPhoto)?.files[0]);
+  function facts(photo: PhotoId): string[] {
     const detail = details.find(({ id }) => id === photo);
-    if (!detail) return "";
-    const { date, width, height } = detail;
-    return `${date ? dateText(date.value) : "날짜 모름"}, ${count(width)}×${count(height)}`;
+    if (!detail) return [];
+    const { date, width, height, files } = detail;
+    const file = files[0] ?? changed;
+    return [
+      file ? pathInFolder(file.path, library.folders ?? []) : "",
+      `${date ? dateText(date.value) : "날짜 모름"}, ${count(width)}×${count(height)}`,
+    ];
   }
 
   const ANSWERS: { value: PairAnswer; label: string }[] = [
@@ -96,7 +102,7 @@
       {#each [{ photo: question.oldPhoto, label: "전에 있던 사진" }, { photo: question.newPhoto, label: "지금 있는 사진" }] as side (side.label)}
         <figure>
           {#if missing.includes(side.photo)}
-            <p class="missing">그림이 남아 있지 않아요. 날짜와 크기로 비교해 보세요</p>
+            <p class="missing">이전 그림이 없어요</p>
           {:else}
             <img
               src={pictureUrl("tile", side.photo)}
@@ -106,7 +112,9 @@
           {/if}
           <figcaption>
             {side.label}
-            <span class="meta">{facts(side.photo)}</span>
+            {#each facts(side.photo) as fact, i (i)}
+              <span class="meta ellipsis" title={fact}>{fact}</span>
+            {/each}
           </figcaption>
         </figure>
       {/each}

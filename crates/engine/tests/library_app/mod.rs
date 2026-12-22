@@ -187,16 +187,17 @@ impl App {
     }
 
     /// As at the start of the app. Returns how many files were read.
+    pub fn count(&self, sql: &str) -> u32 {
+        self.store
+            .read(|db| Ok(db.query_row(sql, [], |row| row.get(0))?))
+            .unwrap()
+    }
+
     pub fn look_for_changes(&self) -> usize {
         self.engine.look_for_changes().unwrap();
         let open = "SELECT count(*) FROM job WHERE ended_at IS NULL";
         let start = Instant::now();
-        while self
-            .store
-            .read(|db| Ok(db.query_row(open, [], |row| row.get::<_, u32>(0))?))
-            .unwrap()
-            > 0
-        {
+        while self.count(open) > 0 {
             assert!(start.elapsed() < Duration::from_secs(60));
             thread::sleep(Duration::from_millis(5));
         }

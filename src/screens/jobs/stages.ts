@@ -15,7 +15,7 @@ export function stagesOf({ jobs, idle, photos }: JobsOverview, faces: FaceStage 
     if (!job) return null;
     if (job.status === "yielding" || job.status === "queued")
       return { name, is: "later", note: waits };
-    if (job.status === "running" && isGrouping(job)) return { name, is: "now", note: "묶는 중" };
+    if (job.status === "running" && isGrouping(job)) return { name, is: "now", note: "모으는 중" };
     const part =
       typeof job.total === "number" && job.total > 0
         ? `${Math.floor((job.done / job.total) * 100)}%`

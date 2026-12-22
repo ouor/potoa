@@ -99,7 +99,7 @@
       case "faces": {
         const first = "최근 사진부터 분석해요. 끝난 사진은 바로 찾을 수 있어요";
         if (position?.type === "grouping")
-          return "사진은 모두 봤어요. 찾은 얼굴을 서로 비교해 같은 사람끼리 묶고 있어요";
+          return "사진은 모두 봤어요. 다 모으면 인물에서 볼 수 있어요";
         if (kind === "faces") return "얼굴을 모두 찾은 뒤에 같은 사람끼리 한꺼번에 묶어요";
         if (!position) return first;
         if (position.type === "undated") return `${first}. 지금은 날짜 모르는 사진을 보고 있어요`;

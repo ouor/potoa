@@ -123,7 +123,7 @@ export function jobWords(overview: JobsOverview, folders: Folders): JobWords {
       };
     case "running": {
       const words: JobWords = {
-        title: isGrouping(job) ? "같은 사람끼리 묶는 중" : DOING[job.kind],
+        title: isGrouping(job) ? "비슷한 얼굴을 모으고 있어요" : DOING[job.kind],
         progress: isGrouping(job) ? undefined : progress,
         bar: counted && !isGrouping(job),
         look: "running",

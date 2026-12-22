@@ -10,8 +10,9 @@ test("a photo without a picture can still be compared", async () => {
   vi.spyOn(commands, "listEditQuestions").mockResolvedValue({ status: "ok", data: pairs });
   render(InApp, { of: EditQuestions as Component, open: true, onclose: () => {} });
   expect(await screen.findAllByText(/\d×[\d,]+$/)).toHaveLength(2);
+  expect(screen.getAllByText(/\.(jpe?g|heic)$/i)).toHaveLength(2);
   const [old] = document.querySelectorAll("figure img");
   await fireEvent.error(old!);
-  expect(screen.getByText(/그림이 남아 있지 않아요/)).toBeTruthy();
+  expect(screen.getByText("이전 그림이 없어요")).toBeTruthy();
   expect(document.querySelectorAll("figure img")).toHaveLength(1);
 });

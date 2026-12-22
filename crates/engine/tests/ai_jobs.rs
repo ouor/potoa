@@ -18,6 +18,7 @@ use potoa_core::{
 use potoa_engine::{
     ChangeKind,
     jobs::{IdleState, JobKind, JobStatus, ResumeMode, SkippedPhotos},
+    pictures::Picture,
     tags::{Applied, ApplyTarget, DraftOutcome, GuessAnswer, UnfinishedTag},
 };
 use potoa_store::{
@@ -87,6 +88,14 @@ fn a_full_run_starts_with_the_newest_and_ends_with_undated_photos() {
     app.wait_until_idle();
     let order: Vec<_> = app.decoder.decoded();
     assert_eq!(order, ["12.jpg", "10.jpg", "8.jpg", "11.jpg", "7.jpg", "9.jpg"]);
+
+    // No search for faces and no window: the analysis alone leaves a picture of each photo.
+    assert_eq!(app.count("SELECT count(*) FROM face_scan"), 0);
+    app.decoder.forget();
+    for photo in 1..=12 {
+        app.engine().get_picture(Picture::Tile(PhotoId(photo))).unwrap();
+    }
+    assert!(app.decoder.decoded().is_empty());
 }
 
 #[test]

@@ -39,9 +39,9 @@ test("a running job says how far and how long", () => {
 
 test("grouping faces has no numbers", () => {
   const grouping = at({ kind: "faces", done: 14812, position: { type: "grouping" } });
-  expect(words(grouping)).toMatchObject({ title: "같은 사람끼리 묶는 중", bar: false });
+  expect(words(grouping)).toMatchObject({ title: "비슷한 얼굴을 모으고 있어요", bar: false });
   expect(words(grouping).progress).toBeUndefined();
-  expect(announcement(grouping, folders)).toBe("같은 사람끼리 묶는 중");
+  expect(announcement(grouping, folders)).toBe("비슷한 얼굴을 모으고 있어요");
 });
 
 test("a pause by the user and one by a problem differ", () => {
