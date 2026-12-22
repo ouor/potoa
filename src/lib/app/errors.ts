@@ -1,4 +1,4 @@
-import { CommandError, type ErrorCode } from "$lib/api";
+import { CommandError, type DiskShortage, type ErrorCode } from "$lib/api";
 
 type Words = { title: string; help?: string };
 
@@ -48,6 +48,16 @@ export const ERROR_WORDS: Record<ErrorCode, Words> = {
   cancelled: { title: "취소했어요" },
 };
 
+/** Names the drive and the space it lacks, as far as they are known. */
+export function diskFullWords(shortage: DiskShortage | null | undefined): Words {
+  const { drive, missing } = shortage ?? {};
+  const lack = missing ? `${(Math.ceil(missing / 1e8) / 10).toFixed(1)}GB 모자라서` : "부족해서";
+  const place = drive ? `${drive.replace(":", "")} 드라이브를` : "저장 공간을";
+  return { title: `저장 공간이 ${lack} 멈췄어요`, help: `${place} 비운 뒤 다시 시도하세요` };
+}
+
 export function errorWords(error: unknown): Words {
-  return ERROR_WORDS[error instanceof CommandError ? error.error.code : "internal"];
+  if (!(error instanceof CommandError)) return ERROR_WORDS.internal;
+  const { code, shortage } = error.error;
+  return code === "diskFull" ? diskFullWords(shortage) : ERROR_WORDS[code];
 }

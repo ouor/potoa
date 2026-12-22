@@ -1,5 +1,6 @@
 <script lang="ts">
   import { commands, type Job } from "$lib/api";
+  import { diskFullWords } from "$lib/app/errors";
   import { hintsFor, reasonText } from "$lib/app/save-words";
   import { attempt, library } from "$lib/app/library.svelte";
   import { saves } from "$lib/app/saves.svelte";
@@ -9,6 +10,7 @@
   import ProgressBar from "$lib/ui/ProgressBar.svelte";
 
   let { job }: { job: Job } = $props();
+  const full = $derived(job.problem === "diskFull" ? diskFullWords(job.shortage) : null);
 
   const restores = $derived(job.kind === "restore");
   const stopped = $derived(job.status === "paused" || job.status === "interrupted");
@@ -45,8 +47,8 @@
   {#if job.problem}
     <Notice
       tone="danger"
-      title={reasonText(job.problem)}
-      text={hintsFor([{ path: "", code: job.problem }])[0]}
+      title={full?.title ?? reasonText(job.problem)}
+      text={full?.help ?? hintsFor([{ path: "", code: job.problem }])[0]}
     />
   {/if}
   <ProgressBar value={job.done} max={total} label={title} />

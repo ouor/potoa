@@ -3,16 +3,18 @@
   import { photoCount } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import Notice from "$lib/ui/Notice.svelte";
-  import { ERROR_WORDS } from "./errors";
+  import { diskFullWords, ERROR_WORDS } from "./errors";
   import { attempt, library } from "./library.svelte";
   import { setup } from "./setup.svelte";
 
   /** Why the app paused a job by itself, and what can be done (DESIGN chapter 7). */
   let { job, problem }: { job: Job; problem: ErrorCode } = $props();
 
-  const words = $derived(ERROR_WORDS[problem]);
+  const words = $derived(
+    problem === "diskFull" ? diskFullWords(job.shortage) : ERROR_WORDS[problem],
+  );
   const text = $derived(
-    job.done > 0 && problem !== "gpuUnavailable" && problem !== "modelMissing"
+    job.done > 0 && !["diskFull", "gpuUnavailable", "modelMissing"].includes(problem)
       ? `끝난 ${photoCount(job.done)}은 저장돼 있고 원본 사진은 그대로예요`
       : words.help,
   );

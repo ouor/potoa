@@ -67,7 +67,7 @@ export let job: Job | null = jobScene.kind
       total: totals[jobScene.kind],
       secondsLeft: jobScene.unmeasured || jobScene.counting ? null : 10_200,
       problem: jobScene.problem ?? null,
-      shortage: jobScene.problem === "diskFull" ? { drive: "C:", missing: null } : null,
+      shortage: jobScene.problem === "diskFull" ? { drive: "C:", missing: 1.2e9 } : null,
       position: { type: "undated" },
     }
   : null;
