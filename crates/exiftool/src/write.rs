@@ -102,9 +102,16 @@ fn text(arguments: &mut Vec<String>, tag: &str, wanted: &Option<String>) {
 /// app. Both come from a complete dump with binary values.
 pub fn first_loss(source: &Tags, copy: &Tags) -> Option<String> {
     let mut left = values_by_name(copy);
-    values_by_name(source)
+    let has_exif = left.keys().any(|name| name.starts_with("IFD0:"));
+    let source = values_by_name(source);
+    let fillers = exif_fillers(&source);
+    let is_filler = |name: &str, values: &[&Value]| {
+        let filler = fillers.iter().find(|(filler, _)| *filler == name);
+        filler.is_some_and(|(_, usual)| values.iter().all(|value| value.as_str() == Some(usual)))
+    };
+    source
         .into_iter()
-        .filter(|(name, _)| !may_change(name))
+        .filter(|(name, values)| !may_change(name) && (has_exif || !is_filler(name, values)))
         .find(|(name, values)| {
             let found = left.entry(name.clone()).or_default();
             // Every value has to be found once more, in any order.
@@ -114,6 +121,24 @@ pub fn first_loss(source: &Tags, copy: &Tags) -> Option<String> {
             })
         })
         .map(|(name, _)| name)
+}
+
+/// ExifTool adds these when XPKeywords is the first EXIF field of a file, and removes them
+/// with it. Other values are the photo's own.
+fn exif_fillers(source: &BTreeMap<String, Vec<&Value>>) -> [(&'static str, String); 4] {
+    let jfif = |name: &str| source.get(name)?.first()?.as_str();
+    let resolution = |name| jfif(name).unwrap_or("72").to_owned();
+    // JFIF counts the units from 0, EXIF from 1.
+    let unit = jfif("JFIF:ResolutionUnit").and_then(|unit| unit.parse::<u8>().ok());
+    [
+        ("IFD0:XResolution", resolution("JFIF:XResolution")),
+        ("IFD0:YResolution", resolution("JFIF:YResolution")),
+        (
+            "IFD0:ResolutionUnit",
+            (unit.unwrap_or(1).saturating_add(1)).to_string(),
+        ),
+        ("IFD0:YCbCrPositioning", "1".to_owned()),
+    ]
 }
 
 /// "IFD0:Copy1:Make" and "IFD0:Make" are two values of one name. Which one is called the
@@ -138,13 +163,15 @@ fn is_copy_number(part: &str) -> bool {
 /// Fields of the app, and values that describe the file's layout instead of the photo.
 fn may_change(name: &str) -> bool {
     const FIELDS: [&str; 5] = [SUBJECT, DESCRIPTION, KEYWORDS, CAPTION, XP_KEYWORDS];
-    const LAYOUT: [&str; 10] = [
+    const LAYOUT: [&str; 11] = [
         CHARACTER_SET,
         "IPTC:ApplicationRecordVersion",
         "XMP-x:XMPToolkit",
         "XMP-xmpNote:HasExtendedXMP",
         "File:CurrentIPTCDigest",
         "Photoshop:IPTCDigest",
+        // Gone when XPKeywords was the only EXIF field.
+        "File:ExifByteOrder",
         "File:FileType",
         "RIFF:WebP_Flags",
         "QuickTime:MediaDataSize",

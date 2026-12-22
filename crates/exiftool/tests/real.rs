@@ -205,6 +205,7 @@ fn writing_changes_only_our_fields_and_can_be_taken_back() {
             .write_copy(&file, &saved, &fields)
             .and_then(|()| tool.verify_copy(&file, &saved, &fields))
             .and_then(|()| tool.write_copy(&saved, &restored, &photo.fields))
+            .and_then(|()| tool.verify_copy(&saved, &restored, &photo.fields))
             .and_then(|()| tool.verify_copy(&file, &restored, &photo.fields));
         assert_eq!(fs::read(&file).unwrap(), original, "the source was touched");
         if let Err(error) = result {
