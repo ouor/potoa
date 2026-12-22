@@ -2,10 +2,13 @@
   import Check from "@lucide/svelte/icons/check";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Clock from "@lucide/svelte/icons/clock";
+  import FolderOutput from "@lucide/svelte/icons/folder-output";
   import Pause from "@lucide/svelte/icons/pause";
   import Play from "@lucide/svelte/icons/play";
   import X from "@lucide/svelte/icons/x";
   import { CommandError, commands, type FaceStage, type Job, type ProblemFile } from "$lib/api";
+  import { copies } from "$lib/app/copies.svelte";
+  import { copyResult } from "$lib/app/copy-words";
   import DisconnectedFolders from "$lib/app/DisconnectedFolders.svelte";
   import EditQuestions from "$lib/app/EditQuestions.svelte";
   import { ERROR_WORDS } from "$lib/app/errors";
@@ -18,7 +21,7 @@
   import { navigation } from "$lib/app/navigation.svelte";
   import { setup } from "$lib/app/setup.svelte";
   import { say } from "$lib/app/toasts.svelte";
-  import { count, dateText, leftText, photoCount } from "$lib/text";
+  import { count, dateText, leftText, momentText, photoCount } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import FileList from "$lib/ui/FileList.svelte";
   import IconButton from "$lib/ui/IconButton.svelte";
@@ -113,6 +116,7 @@
   const originals = $derived(problems.filter(({ code }) => code === "originalLeft"));
   const others = $derived(problems.filter(({ code }) => code !== "originalLeft"));
   let editing = $state(false);
+  const lastCopy = $derived(copies.runs.find((run) => !run.isOpen));
 </script>
 
 {#snippet files()}
@@ -155,7 +159,7 @@
 
   <section class="current">
     {#if job && words}
-      {#if job.problem && !writes}
+      {#if job.problem && !writes && job.kind !== "copy"}
         <JobProblem {job} problem={job.problem} />
       {/if}
       <div class="line">
@@ -171,6 +175,10 @@
         <span class="end">
           {#if writes}
             <Button onclick={() => navigation.open("save")}>저장 화면 보기</Button>
+          {:else if job.kind === "copy"}
+            <Button onclick={() => copies.showJob(job.id)}>
+              {job.problem ? "해결 방법 보기" : "자세히 보기"}
+            </Button>
           {:else if words.action === "pause"}
             <Button icon={Pause} disabled={working} onclick={() => pause(job.id)}>일시정지</Button>
           {:else if words.action === "resume"}
@@ -232,6 +240,21 @@
         <Notice title="편집한 것 같은 사진 {photoCount(editQuestions)}이 있어요">
           {#snippet actions()}
             <Button size="s" onclick={() => (editing = true)}>확인하기</Button>
+          {/snippet}
+        </Notice>
+      {/if}
+      {#if lastCopy}
+        <Notice
+          icon={FolderOutput}
+          title="{copyResult(lastCopy).title}{lastCopy.failed.length > 0
+            ? `. ${photoCount(lastCopy.failed.length)}은 복사하지 못했어요`
+            : ''}"
+          text="{momentText(lastCopy.startedAt)}, {lastCopy.folder.split('\\').at(-1)} 폴더"
+        >
+          {#snippet actions()}
+            <Button size="s" onclick={() => (copies.shown = { run: lastCopy.id })}>
+              결과 보기
+            </Button>
           {/snippet}
         </Notice>
       {/if}

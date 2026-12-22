@@ -4,6 +4,7 @@
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import FilePen from "@lucide/svelte/icons/file-pen";
   import Folder from "@lucide/svelte/icons/folder";
+  import FolderOutput from "@lucide/svelte/icons/folder-output";
   import ImageOff from "@lucide/svelte/icons/image-off";
   import Lock from "@lucide/svelte/icons/lock";
   import SquareCheck from "@lucide/svelte/icons/square-check";
@@ -20,6 +21,7 @@
   } from "$lib/api";
   import { Answers } from "$lib/app/answers.svelte";
   import { change } from "$lib/app/changes";
+  import { copies } from "$lib/app/copies.svelte";
   import { errorWords } from "$lib/app/errors";
   import { addFolder } from "$lib/app/folders";
   import { isTyping, letter } from "$lib/app/keys";
@@ -214,6 +216,9 @@
     selected = next;
   }
   const chosen = $derived([...selected]);
+  /** `null`: all that the search shows. */
+  const copy = (photos: PhotoId[] | null) =>
+    (copies.shown = { target: { query: search.shown, photos } });
 
   /** The photo to go on with after `photos` moved to another section. */
   let nextPhoto: PhotoId | undefined;
@@ -256,7 +261,8 @@
   }
 
   function keydown(event: KeyboardEvent) {
-    if (navigation.viewer || dating || isTyping(event) || event.defaultPrevented) return;
+    if (navigation.viewer || dating || copies.shown || isTyping(event) || event.defaultPrevented)
+      return;
     if (event.key === "Escape" && selecting) stopSelecting();
     else if (letter(event) === "D" && selected.size > 0) setDates(chosen);
     else if (letter(event) === "Y" || letter(event) === "N") {
@@ -428,6 +434,9 @@
         {/if}
         <span class="end">
           {#if tools && !selecting}
+            <Button size="s" icon={FolderOutput} onclick={() => copy(null)}>
+              {photoCount(result.photos.length)} 폴더로 복사
+            </Button>
             <Button size="s" icon={SquareCheck} onclick={() => (selecting = true)}>
               여러 장 선택
             </Button>
@@ -616,6 +625,7 @@
               <Button icon={Calendar} title="D" onclick={() => setDates(chosen)}>
                 날짜 정하기
               </Button>
+              <Button icon={FolderOutput} onclick={() => copy(chosen)}>폴더로 복사</Button>
               <Button
                 icon={FilePen}
                 onclick={() => {

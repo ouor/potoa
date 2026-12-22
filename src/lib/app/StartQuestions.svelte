@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { commands, onAppEvent, type Backup, type InterruptedChoice } from "$lib/api";
+  import { commands, onAppEvent, type Backup, type InterruptedChoice, type JobId } from "$lib/api";
   import { count, leftText, momentText, photoCount } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import Dialog from "$lib/ui/Dialog.svelte";
@@ -44,6 +44,7 @@
   );
   const job = $derived(library.jobs?.jobs[0]);
   const writes = $derived(job?.kind === "save" || job?.kind === "restore");
+  const copying = $derived(job?.kind === "copy");
   const progress = $derived.by(() => {
     if (!job) return "";
     const unit = writes ? "개" : "장";
@@ -78,23 +79,33 @@
 
   // Unfinished analyses
 
-  let later = $state(false);
+  /** Answered already. */
+  let answered = $state.raw<JobId[]>([]);
   const interrupted = $derived(
     library.jobs?.jobs.filter(
-      ({ kind, status }) => status === "interrupted" && kind !== "save" && kind !== "restore",
+      ({ id, kind, status }) =>
+        status === "interrupted" && kind !== "save" && kind !== "restore" && !answered.includes(id),
     ) ?? [],
   );
   const first = $derived(interrupted[0]);
+  /** A copy is a question of its own; the rest go on together. */
+  const together = $derived(
+    interrupted.filter(({ kind }) => (kind === "copy") === (first?.kind === "copy")),
+  );
   const TITLES = {
     import: "사진을 이어서 읽을까요?",
     trial: "이어서 시험할까요?",
     tags: "이어서 분석할까요?",
     faces: "이어서 얼굴을 찾을까요?",
+    copy: "폴더로 복사하던 사진을 이어서 복사할까요?",
   };
 
+  const later = () => (answered = [...answered, ...together.map(({ id }) => id)]);
+
   async function goOn() {
-    later = true;
-    for (const { id } of interrupted) await attempt(commands.resumeJob(id, "normal"));
+    const jobs = together;
+    later();
+    for (const { id } of jobs) await attempt(commands.resumeJob(id, "normal"));
     await library.loadJobs();
   }
 
@@ -103,7 +114,7 @@
     if (settings.error) return "settings";
     if (closing) return "closing";
     if (unfinished) return "save";
-    if (first && !later && !setup.open) return "job";
+    if (first && !setup.open) return "job";
     return null;
   });
 
@@ -183,13 +194,19 @@
   open={shown === "closing"}
   onclose={() => working || (closing = false)}
   focus={() => stayOpen}
-  title={writes ? "아직 사진 파일을 바꾸고 있어요" : "아직 분석하고 있어요"}
+  title={writes
+    ? "아직 사진 파일을 바꾸고 있어요"
+    : copying
+      ? "아직 사진을 복사하고 있어요"
+      : "아직 분석하고 있어요"}
 >
   <p>
     {progress}.
     {writes
       ? "하던 파일만 마치고 종료해요. 모든 사진은 온전하고, 다음에 이어서 할 수 있어요"
-      : "종료해도 다음에 이어서 할 수 있어요"}
+      : copying
+        ? "종료해도 끝난 복사본은 남고, 다음에 이어서 할 수 있어요"
+        : "종료해도 다음에 이어서 할 수 있어요"}
   </p>
   {#snippet actions()}
     <Button busy={working && "마무리하는 중"} onclick={() => run(() => attempt(commands.quit()))}>
@@ -252,7 +269,7 @@
 
 <Dialog
   open={shown === "job"}
-  onclose={() => (later = true)}
+  onclose={later}
   title={first ? TITLES[first.kind as keyof typeof TITLES] : ""}
 >
   {#if first}
@@ -265,7 +282,7 @@
     </p>
   {/if}
   {#snippet actions()}
-    <Button onclick={() => (later = true)}>나중에</Button>
+    <Button onclick={later}>나중에</Button>
     <Button variant="primary" onclick={goOn}>이어서 하기</Button>
   {/snippet}
 </Dialog>

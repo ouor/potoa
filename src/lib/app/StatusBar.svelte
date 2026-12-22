@@ -7,6 +7,7 @@
   import { commands } from "$lib/api";
   import Button from "$lib/ui/Button.svelte";
   import ProgressBar from "$lib/ui/ProgressBar.svelte";
+  import { copies } from "./copies.svelte";
   import { announcement, jobWords } from "./job-words";
   import { attempt, library } from "./library.svelte";
   import { navigation } from "./navigation.svelte";
@@ -20,7 +21,9 @@
     if (!job) return;
     if (words?.action === "pause") await attempt(commands.pauseJob(job.id));
     if (words?.action === "resume") await attempt(commands.resumeJob(job.id, "normal"));
-    if (words?.action === "help") navigation.open(writes ? "save" : "jobs");
+    if (words?.action !== "help") return;
+    if (job.kind === "copy") await copies.showJob(job.id);
+    else navigation.open(writes ? "save" : "jobs");
   }
 </script>
 

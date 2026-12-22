@@ -19,6 +19,8 @@
     /** 0: only the button that opens the dialog. */
     first?: number;
     reason?: (file: File) => string;
+    /** What the user can do about them. */
+    hints?: (files: File[]) => string[];
     /** More buttons for each file, after the one that shows it in Explorer. */
     actions?: Snippet<[File]>;
   };
@@ -27,6 +29,7 @@
     title,
     first = 4,
     reason = ({ code }) => reasonText(code),
+    hints = hintsFor,
     actions,
   }: Props = $props();
 
@@ -104,10 +107,10 @@
   wide
   actions={close}
 >
-  {const hints = $derived(hintsFor(files))}
-  {#if hints.length > 0}
+  {const help = $derived(hints(files))}
+  {#if help.length > 0}
     <ul class="sub">
-      {#each hints as hint (hint)}<li>{hint}</li>{/each}
+      {#each help as hint (hint)}<li>{hint}</li>{/each}
     </ul>
   {/if}
   <!-- Reached with the keyboard, to scroll it. -->

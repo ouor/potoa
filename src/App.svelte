@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { copies } from "$lib/app/copies.svelte";
+  import CopyDialog from "$lib/app/copy/Dialog.svelte";
   import { undo } from "$lib/app/changes";
   import { isTyping } from "$lib/app/keys";
   import { library } from "$lib/app/library.svelte";
@@ -41,6 +43,7 @@
 
   $effect(() => setup.tellWhenRead());
   $effect(() => saves.follow());
+  $effect(() => copies.follow());
 
   let frame = $state<HTMLDivElement | null>(null);
 
@@ -105,6 +108,7 @@
       {/if}
       <div class="status" data-area><StatusBar /></div>
     </div>
+    <CopyDialog />
   </Tooltip.Provider>
 
   <StartQuestions />

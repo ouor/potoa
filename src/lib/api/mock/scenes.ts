@@ -97,6 +97,14 @@ export const JOB_SCENES = {
   save: { label: "저장", kind: "save", status: "running" },
   restore: { label: "저장 되돌리기", kind: "restore", status: "running" },
   copy: { label: "폴더로 복사", kind: "copy", status: "running" },
+  copyDisk: { label: "복사 중 공간 부족", kind: "copy", status: "paused", problem: "diskFull" },
+  copyGone: {
+    label: "복사할 폴더 끊김",
+    kind: "copy",
+    status: "paused",
+    problem: "folderDisconnected",
+  },
+  copyInterrupted: { label: "복사 중 꺼졌음", kind: "copy", status: "interrupted" },
   savePaused: { label: "저장 멈춤", kind: "save", status: "paused" },
   saveDisk: { label: "저장 중 공간 부족", kind: "save", status: "paused", problem: "diskFull" },
   saveInterrupted: { label: "저장 중 꺼졌음", kind: "save", status: "interrupted" },
@@ -142,6 +150,14 @@ export const SAVE_SCENES = {
   unsafe: { label: "다시 해도 안 되는 파일" },
 };
 
+/** The place a copy would go to first. Another one is always fine. */
+export const COPY_SCENES = {
+  usual: { label: "복사할 수 있음" },
+  readonly: { label: "쓸 수 없는 폴더" },
+  library: { label: "등록한 폴더 안" },
+  full: { label: "복사할 공간 부족" },
+};
+
 const address = new URLSearchParams(globalThis.location?.search ?? "");
 
 function chosen<T extends object>(from: T, name: string, fallback: keyof T): keyof T {
@@ -160,6 +176,7 @@ export const modelScene = chosen(
   setupName === "folder" || setupName === "models" ? "missing" : "ready",
 );
 export const saveScene = chosen(SAVE_SCENES, "save", "usual");
+export const copyScene = chosen(COPY_SCENES, "copy", "usual");
 export const themeName = address.get("theme");
 /** Milliseconds every answer takes. */
 export const delay = Number(address.get("delay") ?? 30);
@@ -189,6 +206,7 @@ export function showScenePanel() {
     choice("setup", SETUP_SCENES, setupName),
     choice("models", MODEL_SCENES, modelScene),
     choice("save", SAVE_SCENES, saveScene),
+    choice("copy", COPY_SCENES, copyScene),
     choice(
       "theme",
       { system: { label: "Windows" }, light: { label: "밝게" }, dark: { label: "어둡게" } },

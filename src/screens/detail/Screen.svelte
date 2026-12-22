@@ -4,6 +4,7 @@
   import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import FileX from "@lucide/svelte/icons/file-x";
+  import FolderOutput from "@lucide/svelte/icons/folder-output";
   import MapPin from "@lucide/svelte/icons/map-pin";
   import {
     commands,
@@ -20,6 +21,7 @@
     type ValueId,
   } from "$lib/api";
   import { change } from "$lib/app/changes";
+  import { copies } from "$lib/app/copies.svelte";
   import { errorWords } from "$lib/app/errors";
   import { isTyping, letter } from "$lib/app/keys";
   import { attempt, followLibrary, library } from "$lib/app/library.svelte";
@@ -135,13 +137,20 @@
   const states = $derived(new Set(detail?.files.map((file) => file.saved)));
   const keywords = $derived([...new Set(detail?.files.flatMap((file) => file.originalKeywords))]);
 
+  function copy() {
+    if (!shown) return;
+    // Named after the search that led here.
+    const query = navigation.screen === "photos" ? search.shown : emptyQuery;
+    copies.shown = { target: { query, photos: [shown.id] } };
+  }
+
   function showFile() {
     const file = shown?.files.find((candidate) => candidate.available);
     if (file) void attempt(commands.showInExplorer(file.id));
   }
 
   function keydown(event: KeyboardEvent) {
-    if (dating || isTyping(event) || event.defaultPrevented) return;
+    if (dating || copies.shown || isTyping(event) || event.defaultPrevented) return;
     const inControl = (event.target as HTMLElement).closest("[role=combobox]");
     if (event.key === "ArrowLeft") go(-1);
     else if (event.key === "ArrowRight") go(1);
@@ -316,6 +325,7 @@
           {#if states.size === 1}<span class="meta">
               {SAVED[[...states][0] ?? "notSaved"]}
             </span>{/if}
+          <Button size="s" icon={FolderOutput} onclick={copy}>폴더로 복사</Button>
         </div>
         {#each detail.files as file (file.id)}
           <div class="file">

@@ -2,12 +2,12 @@
 import type { CopyRun, CopyTarget, ErrorCode, PhotoId } from "../bindings";
 import { fail, find, job, ok, photos, startJob, whenJobEnds, type Answers } from "./core";
 import { search, type Photo } from "./library";
+import { copyScene } from "./scenes";
 
 const DESKTOP = "C:\\Users\\me\\Desktop";
-const FREE = 212e9;
 const sizeOf = (photo: Photo) => 2_400_000 + (photo.id % 17) * 300_000;
 
-let place = DESKTOP;
+let place = copyScene === "library" ? "D:\\가족사진\\2019" : DESKTOP;
 let nextId = 1;
 let shown: { id: number; photos: Photo[]; folder: string } | null = null;
 let runs: CopyRun[] = [];
@@ -71,6 +71,7 @@ export const copyAnswers: Answers = {
     const bytes = all.reduce((sum, photo) => sum + sizeOf(photo), 0);
     const fresh = freeName(name ?? "바다 2019년");
     shown = { id: nextId++, photos: all, folder: `${place}\\${fresh}` };
+    const free = copyScene === "full" && place === DESKTOP ? 1.2e6 : 212e9;
     const inside = photos.some(({ folder }) => place.startsWith(`D:\\${folder.split("\\")[0]}`));
     return ok({
       id: shown.id,
@@ -79,12 +80,13 @@ export const copyAnswers: Answers = {
       bytes,
       place,
       name: fresh,
-      freeBytes: FREE,
-      problem: inside ? "folderInLibrary" : bytes > FREE ? "diskFull" : null,
+      freeBytes: free,
+      problem: inside ? "folderInLibrary" : bytes > free ? "diskFull" : null,
     });
   },
   startCopy: (id) => {
     if (shown?.id !== id) return fail("stale");
+    if (copyScene === "readonly" && place === DESKTOP) return fail("folderReadOnly");
     const run: CopyRun = {
       id,
       job: null,
@@ -98,7 +100,7 @@ export const copyAnswers: Answers = {
     };
     runs = [run, ...runs];
     shown = null;
-    return begin(run, ["fileMissing", "folderDisconnected", "fileCloudOnly"]);
+    return begin(run, ["fileMissing", "fileReadOnly", "fileCloudOnly"]);
   },
   retryCopy: (id) => {
     const run = runs.find((candidate) => candidate.id === id);

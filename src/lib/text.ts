@@ -136,3 +136,9 @@ export function roughCount(value: number): string {
 /** As on the pages the files come from: 1,099,636,928 is "1.10". */
 export const gigabytes = (bytes: number, digits = 1) => (bytes / 1e9).toFixed(digits);
 export const bytesText = (bytes: number, digits = 2) => `${gigabytes(bytes, digits)}GB`;
+/** For sizes from one photo to a whole drive: "0.4MB", "48MB", "1.2GB", "212GB". */
+export function sizeText(bytes: number): string {
+  const [value, unit] = bytes < 999.5e6 ? [bytes / 1e6, "MB"] : [bytes / 1e9, "GB"];
+  if (value >= 9.95) return `${count(Math.round(value))}${unit}`;
+  return `${Math.max(0.1, value).toFixed(1)}${unit}`;
+}
