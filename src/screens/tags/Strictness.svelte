@@ -50,7 +50,7 @@
   }
 
   const EXPLAINED: Record<Strictness, string> = {
-    strict: "아주 확실할 때만 자동으로 달아요. 직접 볼 사진이 늘어요",
+    strict: "아주 확실할 때만 자동으로 달아요. 확인할 태그가 늘어요",
     normal: "꽤 확실하면 자동으로 달아요",
     loose: "조금 덜 확실해도 자동으로 달아요. 틀린 태그가 늘 수 있어요",
   };

@@ -1,12 +1,15 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { tick } from "svelte";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { commands } from "$lib/api";
 import { undo } from "$lib/app/changes";
 import { library } from "$lib/app/library.svelte";
 import { navigation } from "$lib/app/navigation.svelte";
+import { say } from "$lib/app/toasts.svelte";
 import Screen from "./Screen.svelte";
 import { tagsView } from "./view.svelte";
+
+vi.mock("$lib/app/toasts.svelte", { spy: true });
 
 afterEach(cleanup);
 
@@ -58,4 +61,27 @@ test("taking back a switched tag leaves nothing for Ctrl+Z to switch again", asy
   await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe(before));
   const last = await commands.getLastChange();
   expect(last.status === "ok" && last.data).toBeNull();
+});
+
+test("a tag that is switched on tells how many tags there are to check", async () => {
+  library.changed(true);
+  navigation.open("tags");
+  tagsView.openList();
+  render(Screen);
+  const off = await waitFor(() => {
+    const tag = library.tags.find((each) => !each.enabled && !each.draft);
+    if (!tag) throw new Error("no tag");
+    return tag;
+  });
+  library.tags = library.tags.map((tag) =>
+    tag.id === off.id ? { ...tag, counts: { ...tag.counts, toReview: 12 } } : tag,
+  );
+  await tick();
+  await fireEvent.click(screen.getByRole("switch", { name: new RegExp(off.name) }));
+  await waitFor(() =>
+    expect(say).toHaveBeenCalledWith(
+      expect.stringMatching(/켰어요\. 확인할 태그 12개가 검토함에 들어갔어요$/),
+      expect.anything(),
+    ),
+  );
 });

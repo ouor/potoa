@@ -54,8 +54,7 @@
   async function toggle(tag: Tag, on: boolean) {
     const name = josa(tag.name, "을/를");
     const waiting = tag.counts.toReview;
-    const more =
-      on && waiting > 0 ? `. 직접 볼 사진 ${photoCount(waiting)}이 검토함에 들어갔어요` : "";
+    const more = on && waiting > 0 ? `. 확인할 태그 ${count(waiting)}개가 검토함에 들어갔어요` : "";
     await change(commands.setTagEnabled(tag.id, on), () =>
       on ? `${name} 켰어요${more}` : `${name} 껐어요. 결과는 그대로 남아 있어요`,
     );
@@ -98,7 +97,7 @@
     if (job) {
       // The trial of a tag that is being made has its own line.
       if (drafts.some((tag) => tag.id === maker.id)) return null;
-      const title = `${photoCount(trial.size)}으로 시험하고 있어요`;
+      const title = `${photoCount(job.total ?? trial.size)}으로 시험하고 있어요`;
       return { title, text: "", button: "진행 보기", tag: null };
     }
     if (!overview?.finished) return null;
