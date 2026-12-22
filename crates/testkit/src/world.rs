@@ -175,6 +175,12 @@ impl AssetStore for FakeWorld {
         None
     }
 
+    fn folder(&self) -> &Path {
+        Path::new("")
+    }
+    fn received(&self, _: AssetId) -> u64 {
+        0
+    }
     fn download(&self, _: AssetId, _: &dyn Fn(u64), _: &AtomicBool) -> AppResult<()> {
         unused()
     }

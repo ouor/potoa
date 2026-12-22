@@ -12,8 +12,16 @@ workspace = true
 
 [dependencies]
 potoa-core.workspace = true
+fast_image_resize.workspace = true
+image.workspace = true
+moxcms.workspace = true
+zune-core.workspace = true
+zune-jpeg.workspace = true
 heif-oxide = { workspace = true, optional = true }
 heic-decoder = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [features]
 default = ["heic"]

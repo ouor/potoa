@@ -11,6 +11,7 @@ pub mod library;
 mod migrate;
 pub mod people;
 pub mod photos;
+pub mod pictures;
 pub mod review;
 pub mod search;
 pub mod settings;

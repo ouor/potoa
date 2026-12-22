@@ -1,4 +1,7 @@
-use std::{path::PathBuf, sync::atomic::AtomicBool};
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
+};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -41,8 +44,12 @@ pub trait AssetStore: Send + Sync {
     fn list(&self) -> Vec<AssetInfo>;
     /// The verified file, or `None` when it is not installed.
     fn path(&self, id: AssetId) -> Option<PathBuf>;
+    /// Where downloads go. It may not exist yet.
+    fn folder(&self) -> &Path;
+    /// Bytes of an unfinished download, which the next one continues.
+    fn received(&self, id: AssetId) -> u64;
     /// The only code in the app that uses the internet. Continues a partial file and
-    /// installs it only when its hash is right.
+    /// installs it only when its hash is right. `progress` gets all bytes so far, often.
     fn download(&self, id: AssetId, progress: &dyn Fn(u64), cancelled: &AtomicBool) -> AppResult<()>;
     /// Copies a file the user already has, after checking its hash.
     fn import(&self, id: AssetId, file: PathBuf) -> AppResult<()>;

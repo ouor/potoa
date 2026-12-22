@@ -18,6 +18,8 @@ pub mod save;
 pub mod search;
 pub mod system;
 pub mod tags;
+#[cfg(test)]
+mod testing;
 pub mod trial;
 
 use std::{path::PathBuf, sync::Arc};
@@ -53,8 +55,8 @@ pub(crate) struct Context {
     pub store: Arc<Store>,
     pub ports: Ports,
     pub events: Arc<dyn EventSink>,
+    pub downloads: models::Downloads,
     /// Small pictures. May be deleted at any time.
-    #[allow(dead_code)] // Until the pictures exist.
     pub cache: PathBuf,
     pub models: Models,
 }
@@ -76,6 +78,7 @@ impl Engine {
             store,
             ports,
             events,
+            downloads: models::Downloads::default(),
             cache,
             models,
         });

@@ -49,6 +49,12 @@ rusqlite_migration = "2.9.0"
 heif-oxide = "=0.3.0"
 heic-decoder = "=0.1.1"
 
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+zune-jpeg = "0.5.17"
+zune-core = "0.5.1"
+fast_image_resize = "6.2.0"
+moxcms = "0.8.1"
+
 ureq = { version = "3.6.0", default-features = false }
 sha2 = "0.11.3"
 base64 = "0.23.1"

@@ -3,11 +3,15 @@
 //! `assets.json` is the single list of versions, addresses and hashes. The app and
 //! `tools/dev-assets.ps1` both read it.
 
+mod download;
+
 use std::{
+    ffi::OsString,
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
 };
 
+use download::Expected;
 use potoa_core::{
     AppError, AppResult,
     ports::{AssetId, AssetInfo, AssetStore},
@@ -28,6 +32,9 @@ struct Entry {
     path: PathBuf,
     /// Downloaded by the app when the user agrees. Otherwise part of the installer.
     downloaded: bool,
+    url: Option<String>,
+    /// Of the file at `url`, which is the installed file for everything the app downloads.
+    sha256: Option<String>,
 }
 
 pub struct Assets {
@@ -66,22 +73,72 @@ impl AssetStore for Assets {
     /// Downloads get their final name only after the hash check, so being there means
     /// being verified.
     fn path(&self, id: AssetId) -> Option<PathBuf> {
-        let entry = self.entries.iter().find(|entry| entry.id == id)?;
+        Some(self.target(self.entry(id)?)).filter(|path| path.is_file())
+    }
+
+    fn folder(&self) -> &Path {
+        &self.downloaded
+    }
+
+    fn received(&self, id: AssetId) -> u64 {
+        self.entry(id).map_or(0, |entry| {
+            download::size(&with_ending(&self.target(entry), ".part"))
+        })
+    }
+
+    fn download(&self, id: AssetId, progress: &dyn Fn(u64), cancelled: &AtomicBool) -> AppResult<()> {
+        let (entry, url, expected) = self.downloadable(id)?;
+        let target = self.target(entry);
+        if target.is_file() {
+            return Ok(());
+        }
+        let part = with_ending(&target, ".part");
+        let agent = download::agent(true);
+        download::download(&agent, url, &expected, &part, &target, progress, cancelled)
+    }
+
+    fn import(&self, id: AssetId, file: PathBuf) -> AppResult<()> {
+        let (entry, _, expected) = self.downloadable(id)?;
+        let target = self.target(entry);
+        download::import(&file, &expected, &with_ending(&target, ".import"), &target)?;
+        // Gigabytes nobody needs any more. It stays while a download is still writing it.
+        let _ = std::fs::remove_file(with_ending(&target, ".part"));
+        Ok(())
+    }
+}
+
+impl Assets {
+    fn entry(&self, id: AssetId) -> Option<&Entry> {
+        self.entries.iter().find(|entry| entry.id == id)
+    }
+
+    fn target(&self, entry: &Entry) -> PathBuf {
         let folder = if entry.downloaded {
             &self.downloaded
         } else {
             &self.bundled
         };
-        Some(folder.join(&entry.path)).filter(|path| path.is_file())
+        folder.join(&entry.path)
     }
 
-    fn download(&self, _: AssetId, _: &dyn Fn(u64), _: &AtomicBool) -> AppResult<()> {
-        Err(AppError::not_implemented("assets.download"))
+    fn downloadable(&self, id: AssetId) -> AppResult<(&Entry, &str, Expected<'_>)> {
+        let entry = self.entry(id).filter(|entry| entry.downloaded);
+        entry
+            .and_then(|entry| {
+                let expected = Expected {
+                    bytes: entry.bytes,
+                    sha256: entry.sha256.as_deref()?,
+                };
+                Some((entry, entry.url.as_deref()?, expected))
+            })
+            .ok_or_else(|| AppError::invalid("models", "not a download"))
     }
+}
 
-    fn import(&self, _: AssetId, _: PathBuf) -> AppResult<()> {
-        Err(AppError::not_implemented("assets.import"))
-    }
+fn with_ending(path: &Path, ending: &str) -> PathBuf {
+    let mut name = OsString::from(path);
+    name.push(ending);
+    name.into()
 }
 
 #[cfg(test)]
@@ -106,5 +163,10 @@ mod tests {
         ];
         assert_eq!(ids, all);
         assert!(all.iter().all(|id| assets.path(*id).is_none()));
+        let downloaded = |info: &AssetInfo| info.downloaded;
+        for info in assets.list().into_iter().filter(downloaded) {
+            assert!(assets.downloadable(info.id).is_ok(), "{:?}", info.id);
+        }
+        assert!(assets.downloadable(AssetId::ExifTool).is_err());
     }
 }
