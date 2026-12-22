@@ -4,7 +4,7 @@
   import FileX from "@lucide/svelte/icons/file-x";
   import X from "@lucide/svelte/icons/x";
   import { pictureUrl, type PhotoId } from "$lib/api";
-  import type { Snippet } from "svelte";
+  import { onDestroy, type Snippet } from "svelte";
   import type { HTMLButtonAttributes } from "svelte/elements";
 
   type Props = HTMLButtonAttributes & {
@@ -38,15 +38,21 @@
   }: Props = $props();
 
   /**
-   * Rust sends a picture away when many others were asked for after it. If this tile is
-   * still there, it asks once more.
+   * Rust sends a picture away when many others were asked for after it. A tile that is
+   * still there a moment later asks again.
    */
-  let again = $state<PhotoId | null>(null);
-  let failed = $state<PhotoId | null>(null);
-  function retry() {
-    if (again === photo) failed = photo;
-    else again = photo;
+  const TRIES = 3;
+  const PAUSE_MS = 400;
+  let failures = $state<{ photo: PhotoId; times: number } | null>(null);
+  const failed = $derived(failures?.photo === photo ? failures.times : 0);
+  let pause: ReturnType<typeof setTimeout> | undefined;
+  function fail() {
+    const now = { photo, times: failed + 1 };
+    clearTimeout(pause);
+    pause = setTimeout(() => (failures = now), now.times < TRIES ? PAUSE_MS : 0);
   }
+  onDestroy(() => clearTimeout(pause));
+
   let tile = $state<HTMLDivElement | null>(null);
   /** The buttons are made only for the photo that needs them, and stay while a menu is open. */
   let near = $state(false);
@@ -65,15 +71,15 @@
   role="presentation"
 >
   <button type="button" {...rest}>
-    {#if failed === photo}
+    {#if failed === TRIES}
       <span class="missing"><FileX size={24} strokeWidth={1.75} /></span>
     {:else}
       <img
-        src="{pictureUrl('tile', photo)}{again === photo ? '?again' : ''}"
+        src="{pictureUrl('tile', photo)}{failed ? `?again=${failed}` : ''}"
         alt=""
         decoding="async"
         draggable="false"
-        onerror={retry}
+        onerror={fail}
       />
     {/if}
     {#if wrong}
