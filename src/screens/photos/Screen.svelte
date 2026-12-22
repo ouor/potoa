@@ -216,9 +216,8 @@
     selected = next;
   }
   const chosen = $derived([...selected]);
-  /** `null`: all that the search shows. */
-  const copy = (photos: PhotoId[] | null) =>
-    (copies.shown = { target: { query: search.shown, photos } });
+  /** Always the photos on screen: a search made again could show others. */
+  const copy = (photos: PhotoId[]) => (copies.shown = { target: { query: search.shown, photos } });
 
   /** The photo to go on with after `photos` moved to another section. */
   let nextPhoto: PhotoId | undefined;
@@ -434,7 +433,7 @@
         {/if}
         <span class="end">
           {#if tools && !selecting}
-            <Button size="s" icon={FolderOutput} onclick={() => copy(null)}>
+            <Button size="s" icon={FolderOutput} onclick={() => copy(result.photos)}>
               {photoCount(result.photos.length)} 폴더로 복사
             </Button>
             <Button size="s" icon={SquareCheck} onclick={() => (selecting = true)}>

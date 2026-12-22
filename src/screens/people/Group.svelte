@@ -19,7 +19,7 @@
   import { navigation } from "$lib/app/navigation.svelte";
   import { emptyQuery } from "$lib/app/query";
   import { search } from "$lib/app/search.svelte";
-  import { say } from "$lib/app/toasts.svelte";
+  import { say, sayError } from "$lib/app/toasts.svelte";
   import { calledText, count, dateText, josa, photoCount } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import ConfirmDialog from "$lib/ui/ConfirmDialog.svelte";
@@ -32,7 +32,7 @@
   import TextField from "$lib/ui/TextField.svelte";
   import { DropdownMenu } from "bits-ui";
   import { onMount } from "svelte";
-  import { groupOf, nameError } from "./groups";
+  import { nameError, sayGone, SeenFace } from "./groups";
   import MergeDialog, { type MergeSide } from "./MergeDialog.svelte";
 
   type Props = { group: Group; onleave: () => void; onopen: (group: Group) => void };
@@ -42,6 +42,8 @@
   let moved = $state.raw<Group | null>(null);
   const group = $derived(moved ?? opened);
 
+  /** What is typed as the name is for this face, the first one shown. */
+  let seen: SeenFace | null = null;
   let detail = $state.raw<GroupDetail | null>(null);
   let failure = $state.raw<unknown>(null);
   let selected = $state.raw<ReadonlySet<FaceId>>(new Set());
@@ -53,16 +55,22 @@
     unwrap(commands.getGroup(group)).then(
       (data) => {
         if (!isCurrent()) return;
+        const isUnnamed = group.type === "cluster";
         // Everything was moved away: there is nothing left to show.
-        if (data.faces.length === 0 && group.type === "cluster") onleave();
-        else [detail, failure] = [data, null];
+        if (data.faces.length === 0 && isUnnamed) return onleave();
+        const stays = data.faces.some(({ face }) => face === seen?.face);
+        // The group goes on with other people's faces. This screen is about the one seen.
+        if (isUnnamed && seen && !stays && !own) return void follow(seen, isCurrent);
+        const [first] = data.faces;
+        if (!stays) seen = first ? new SeenFace(first.face, first.photo) : null;
+        [detail, failure] = [data, null];
       },
       (error) => {
         if (!isCurrent()) return;
         // A group without a name disappears when it is merged or its last face moves.
         if (!detail) failure = error;
-        else if (own) onleave();
-        else void follow(isCurrent);
+        else if (own || !seen) onleave();
+        else void follow(seen, isCurrent);
       },
     );
     void commands.getLastChange().then((last) => {
@@ -71,13 +79,18 @@
   }
   followLibrary(load, () => group);
 
-  /** Goes on with the same face, so that a name half typed is not lost. */
-  async function follow(isCurrent: () => boolean) {
-    const [first] = faces;
-    const next = first ? await groupOf(first.face, first.photo) : null;
-    if (!isCurrent()) return;
-    if (next === null || next === group.id) onleave();
-    else moved = { type: "cluster", id: next };
+  /** Goes on with the same face, so that a name half typed is not lost or given to another. */
+  async function follow(face: SeenFace, isCurrent: () => boolean) {
+    try {
+      const next = await face.group(group.id);
+      if (!isCurrent()) return;
+      if (next === null) {
+        if (showsField && text.trim() !== "") sayGone();
+        onleave();
+      } else if (next !== group.id) moved = { type: "cluster", id: next };
+    } catch (error) {
+      if (isCurrent()) sayError(error);
+    }
   }
 
   const name = $derived(detail?.name ?? null);

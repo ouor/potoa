@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, render } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, beforeEach, expect, test, vi, type MockInstance } from "vitest";
 import { commands } from "$lib/api";
+import { copies } from "$lib/app/copies.svelte";
 import { library } from "$lib/app/library.svelte";
 import { emptyQuery } from "$lib/app/query";
 import { search } from "$lib/app/search.svelte";
@@ -101,4 +102,17 @@ test("a search asks once", async () => {
   await search.open({ ...search.query, unsure: "include" });
   await settle();
   expect(searchPhotos).toHaveBeenCalledTimes(1);
+});
+
+test("the button copies the photos on screen, not those found since", async () => {
+  await search.open({ ...search.query, unsure: "include" });
+  const shown = search.result?.photos ?? [];
+  const [last] = shown.slice(-1);
+  const newer = { ...search.result, photos: [...shown, 999_999] } as typeof search.result;
+  search.waiting = newer;
+  await settle();
+  await fireEvent.click(await screen.findByRole("button", { name: /폴더로 복사$/ }));
+  expect(copies.target).toEqual({ query: search.shown, photos: shown });
+  expect(last).toBeDefined();
+  copies.shown = null;
 });

@@ -1,72 +1,82 @@
 <script lang="ts">
   import {
+    CommandError,
     commands,
     type ClusterCard,
     type ClusterId,
     type PersonCard,
     type PersonId,
-    type PhotoId,
   } from "$lib/api";
   import { offerBack } from "$lib/app/changes";
-  import { attempt, library } from "$lib/app/library.svelte";
-  import { say } from "$lib/app/toasts.svelte";
+  import { library } from "$lib/app/library.svelte";
+  import { sayError } from "$lib/app/toasts.svelte";
   import { calledText, josa, photoCount } from "$lib/text";
   import LinkButton from "$lib/ui/LinkButton.svelte";
   import TextField from "$lib/ui/TextField.svelte";
-  import { groupOf, nameError } from "./groups";
+  import { nameError, sayGone, SeenFace } from "./groups";
 
-  /** The name of one group: Enter saves it and goes on to the next. */
+  /**
+   * The name of one group: Enter saves it and goes on to the next. What is typed belongs to
+   * the face first seen here, whatever its group becomes. It is never passed to another.
+   */
   type Props = {
     cluster: ClusterCard;
     people: PersonCard[];
     /** After saving, with the element to find the next field from. */
-    onnamed: (field: HTMLElement | null, person: PersonId) => void;
+    onnamed: (field: HTMLElement | null) => void;
     /** The name belongs to somebody: ask whether they and this group are the same. */
     ontaken: (person: PersonId, group: ClusterId, field: HTMLElement | null) => void;
-    /** Keeps the card as it is while a name is typed, until the returned function is called. */
-    hold: (cluster: ClusterId) => () => void;
+    /** The face is somebody by now, so what was typed is gone. */
+    ongone: () => void;
+    /**
+     * Keeps the card as it is while the field belongs to its face, until the returned
+     * function is called. `forget` empties the field when the group is dealt with elsewhere.
+     */
+    hold: (cluster: ClusterId, forget: () => void) => () => void;
   };
-  let { cluster, people, onnamed, ontaken, hold }: Props = $props();
+  let { cluster, people, onnamed, ontaken, ongone, hold }: Props = $props();
 
   let text = $state("");
   let error = $state<string | null>(null);
   let field = $state<HTMLInputElement | null>(null);
   let focused = $state(false);
   let working = false;
-  /** The card is about to go. */
-  let named = $state(false);
 
-  const busy = $derived(!named && (focused || text !== ""));
+  /** The face this field belongs to, from the focus until it is left empty or done. */
+  let seen = $state.raw<SeenFace | null>(null);
   const id = $derived(cluster.id);
-  $effect(() => (busy ? hold(id) : undefined));
+  $effect(() => (seen ? hold(id, forget) : undefined));
 
-  /** The photo of the face on screen, asked for before anything can change. */
-  let origin: { face: number; photo: Promise<PhotoId | null> } | null = null;
-  function findPhoto(): Promise<PhotoId | null> {
-    const face = cluster.cover;
-    if (origin?.face !== face) {
-      const photo = commands.getGroup({ type: "cluster", id: cluster.id }).then((answer) => {
-        if (answer.status === "error") return null;
-        return answer.data.faces.find((each) => each.face === face)?.photo ?? null;
-      });
-      origin = { face, photo };
-    }
-    return origin.photo;
+  function bind() {
+    if (seen) return;
+    seen = new SeenFace(cluster.cover);
+    // Asked again when it is needed, and only then worth a word.
+    seen.findPhoto(cluster.id).catch(() => {});
+  }
+  function forget() {
+    seen = null;
+    text = "";
+    error = null;
   }
 
-  /** The name is for the face on screen, in whatever group it is by now. */
-  async function findGroup(): Promise<ClusterId | null> {
-    const photo = await findPhoto();
-    const group = photo === null ? null : await groupOf(cluster.cover, photo);
-    if (group !== null) return group;
-    named = true;
-    say("그사이 바뀐 얼굴이에요. 목록에서 다시 확인해 주세요");
-    library.changed(false);
+  /** The group of the face now. `null`: there is none, or it could not be read. */
+  async function findGroup(face: SeenFace): Promise<ClusterId | null> {
+    try {
+      const group = await face.group(cluster.id);
+      if (group !== null) return group;
+      forget();
+      sayGone();
+      library.changed(false);
+      ongone();
+    } catch (error) {
+      sayError(error);
+    }
     return null;
   }
 
   async function merge(person: PersonId) {
-    const group = await findGroup();
+    if (!seen) return;
+    const group = await findGroup(seen);
     if (group !== null) ontaken(person, group, field);
   }
 
@@ -78,27 +88,30 @@
   );
 
   async function save() {
-    if (working || typed === "") return;
+    if (working || !seen || typed === "") return;
     error = nameError(typed);
     if (error) return;
     working = true;
-    const name = typed;
-    const group = await findGroup();
-    const outcome =
-      group === null
-        ? undefined
-        : await attempt(
-            commands.nameGroup(
-              { group: { type: "cluster", id: group }, faces: [cluster.cover] },
-              name,
-            ),
-          );
+    await give(seen, typed);
     working = false;
-    if (!outcome || group === null) return;
-    if (outcome.type === "taken") return ontaken(outcome.by, group, field);
-    named = true;
-    onnamed(field, outcome.person);
-    offerBack(outcome.change, `${calledText(name)} 이름을 붙였어요`);
+  }
+
+  async function give(face: SeenFace, name: string) {
+    const group = await findGroup(face);
+    if (group === null) return;
+    const answer = await commands.nameGroup(
+      { group: { type: "cluster", id: group }, faces: [face.face] },
+      name,
+    );
+    if (answer.status === "error") {
+      // The groups changed on the way: the name stays only if the face still needs one.
+      if (answer.error.code === "stale" && (await findGroup(face)) === null) return;
+      return sayError(new CommandError(answer.error));
+    }
+    if (answer.data.type === "taken") return ontaken(answer.data.by, group, field);
+    forget();
+    onnamed(field);
+    offerBack(answer.data.change, `${calledText(name)} 이름을 붙였어요`);
   }
 </script>
 
@@ -113,10 +126,16 @@
     data-name-field
     onfocus={() => {
       focused = true;
-      void findPhoto();
+      bind();
     }}
-    onblur={() => (focused = false)}
-    oninput={() => (error = null)}
+    onblur={() => {
+      focused = false;
+      if (text === "") forget();
+    }}
+    oninput={() => {
+      error = null;
+      bind();
+    }}
     onkeydown={(event) => {
       if (event.key !== "Enter" || event.isComposing) return;
       event.preventDefault();

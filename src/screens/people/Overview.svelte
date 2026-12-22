@@ -39,11 +39,12 @@
   let showsHidden = $state(false);
   let hiddenLimit = $state(MORE);
   let page = $state<HTMLElement | null>(null);
+  let heading = $state<HTMLElement | null>(null);
 
-  /** Cards with a name being typed. */
-  const held = new Set<ClusterId>();
-  function hold(cluster: ClusterId) {
-    held.add(cluster);
+  /** Cards with a name being typed. Only the field itself lets go of its card. */
+  const held = new Map<ClusterId, () => void>();
+  function hold(cluster: ClusterId, forget: () => void) {
+    held.set(cluster, forget);
     return () => void held.delete(cluster);
   }
 
@@ -52,7 +53,9 @@
       const first = overview === null;
       const people = await unwrap(commands.getPeople());
       if (!isCurrent()) return;
-      overview = overview ? { ...people, ...settle(overview, people, held) } : people;
+      overview = overview
+        ? { ...people, ...settle(overview, people, new Set(held.keys())) }
+        : people;
       failure = null;
       if (!first || !from) return;
       await tick();
@@ -83,11 +86,8 @@
   let selecting = $state(false);
   let selected = $state.raw<ReadonlySet<string>>(new Set());
   let merging = $state.raw<MergeSide[] | null>(null);
-  /** The field with a taken name, to go back to. */
-  let asking = $state.raw<HTMLElement | null>(null);
-
-  /** The card of that field. */
-  let taken: ClusterId | null = null;
+  /** The field with a taken name, to go back to, and its card. */
+  let asking = $state.raw<{ field: HTMLElement | null; card: ClusterId } | null>(null);
 
   let starting = $state(false);
   async function start() {
@@ -122,14 +122,14 @@
   }
 
   function askTaken(
-    { photos, cover }: ClusterCard,
+    { id, photos, cover }: ClusterCard,
     now: ClusterId,
     person: PersonId,
     field: HTMLElement | null,
   ) {
     const owner = sides.get(`person:${person}`);
     if (!owner) return;
-    asking = field;
+    asking = { field, card: id };
     merging = [owner, { group: { type: "cluster", id: now }, name: null, photos, cover }];
   }
 
@@ -179,10 +179,8 @@
           {cluster}
           {people}
           onnamed={(field) => void goOn(field)}
-          ontaken={(person, now, field) => {
-            taken = cluster.id;
-            askTaken(cluster, now, person, field);
-          }}
+          ontaken={(person, now, field) => askTaken(cluster, now, person, field)}
+          ongone={() => heading?.focus()}
           {hold}
         />
       </li>
@@ -250,7 +248,7 @@
       {#if unnamed.length > 0 || hidden.length > 0}
         <section>
           <div class="title">
-            <h2>누구인가요?</h2>
+            <h2 bind:this={heading} tabindex="-1">누구인가요?</h2>
             <span class="sub">이름 없는 사람 {count(unnamed.length)}명</span>
           </div>
           {@render clusters(unnamed.slice(0, limit))}
@@ -328,16 +326,15 @@
   cancel={asking ? "다른 이름 쓰기" : "취소"}
   oncancel={() => {
     merging = null;
-    const field = asking;
+    const field = asking?.field;
     asking = null;
     setTimeout(() => field?.focus());
   }}
   onmerged={() => {
-    void goOn(asking);
-    // Their names are given now, whatever is still in the fields.
-    if (taken !== null) held.delete(taken);
-    for (const { group } of merging ?? []) if (group.type === "cluster") held.delete(group.id);
-    taken = null;
+    void goOn(asking?.field ?? null);
+    // Whose they are is said now, whatever is still in their fields.
+    if (asking) held.get(asking.card)?.();
+    for (const { group } of merging ?? []) if (group.type === "cluster") held.get(group.id)?.();
     merging = null;
     asking = null;
     stop();
