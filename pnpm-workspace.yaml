@@ -1,0 +1,5 @@
+packages:
+  - .
+# Install scripts run only for packages listed as true.
+allowBuilds:
+  esbuild: false

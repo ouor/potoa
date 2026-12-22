@@ -1,0 +1,13 @@
+/dist
+/docs
+/external
+/target
+/test
+/.local
+/crates
+/src-tauri/gen
+/tools/model-bench
+/src/lib/api/bindings.ts
+/src/tokens.css
+/pnpm-lock.yaml
+/README.md

@@ -1,0 +1,124 @@
+/* 디자인 토큰. 값의 뜻과 쓰임은 DESIGN.md 3장.
+   테마: <html data-theme="light|dark">. 속성이 없으면 Windows 설정을 따른다.
+   어두운 값은 두 곳(미디어 쿼리, 속성 선택자)에 있으니 함께 고친다. */
+:root {
+  color-scheme: light;
+
+  /* 바탕: 사진 색을 흐리지 않는 거의 무채색 */
+  --bg: #ffffff;
+  --surface-1: #f6f6f4;      /* 사이드바, 상태 표시줄, 사진 받침 */
+  --surface-2: #eeeeeb;      /* 입력칸, 호버 */
+  --surface-3: #e2e2de;      /* 눌림, 진행 막대 바탕 */
+  --raised: #ffffff;         /* 메뉴, 대화상자 */
+  --line: #e3e3df;           /* 장식 구분선 */
+  --line-strong: #85877f;    /* 조작 요소 테두리. 바탕과 3:1 이상 */
+
+  --text: #1b1c1a;
+  --text-2: #51534d;
+  --text-3: #60625b;         /* 보조 정보. surface-2 위에서도 4.5:1 이상 */
+
+  /* 강조: 주 버튼, 선택, 포커스에만 */
+  --accent: #1d6b50;
+  --accent-hover: #175841;
+  --accent-soft: #e4f0ea;
+  --on-accent: #ffffff;
+
+  /* 원본을 바꾸는 버튼 두 개 전용(사진에 태그 저장, 저장 되돌리기) */
+  --write: #1b1c1a;
+  --write-hover: #3a3c38;
+  --on-write: #ffffff;
+
+  /* 의미색: 항상 아이콘이나 글자와 함께 */
+  --unsure: #875000;
+  --unsure-soft: #faf0dd;
+  --danger: #b3261e;
+  --danger-hover: #931d17;
+  --danger-soft: #fbeae8;
+  --on-danger: #ffffff;
+
+  --scrim: rgb(20 21 19 / .48);
+  --photo-dim: rgb(255 255 255 / .62);  /* 틀림 표시한 사진 위 */
+
+  --shadow-1: 0 1px 2px rgb(0 0 0 / .08);
+  --shadow-2: 0 2px 6px rgb(0 0 0 / .06), 0 12px 32px rgb(0 0 0 / .14);
+
+  /* 글자 */
+  --font: "Pretendard Variable", Pretendard, "Noto Sans KR", "Malgun Gothic", sans-serif;
+  --fs-12: .75rem;   --lh-12: 1rem;
+  --fs-13: .8125rem; --lh-13: 1.25rem;
+  --fs-14: .875rem;  --lh-14: 1.375rem;
+  --fs-16: 1rem;     --lh-16: 1.5rem;
+  --fs-20: 1.25rem;  --lh-20: 1.75rem;
+  --fs-26: 1.625rem; --lh-26: 2.25rem;
+  --fw-normal: 400;
+  --fw-medium: 500;
+  --fw-strong: 600;
+
+  /* 간격 */
+  --sp-1: 4px;  --sp-2: 8px;  --sp-3: 12px; --sp-4: 16px;
+  --sp-5: 20px; --sp-6: 24px; --sp-8: 32px; --sp-10: 40px; --sp-12: 48px;
+
+  /* 둥글기 */
+  --r-photo: 4px;
+  --r-s: 6px;    /* 칩, 작은 버튼, 배지 */
+  --r-m: 8px;    /* 버튼, 입력칸, 줄 */
+  --r-l: 12px;   /* 묶음 상자, 메뉴 */
+  --r-xl: 16px;  /* 대화상자 */
+
+  /* 크기 */
+  --h-s: 32px;
+  --h-m: 36px;
+  --h-l: 44px;
+  --sidebar: 200px;
+  --sidebar-rail: 76px;
+  --statusbar: 40px;
+  --page-x: 24px;
+  --photo-gap: 4px;
+  --icon: 18px;
+  --icon-stroke: 1.75;
+
+  /* 움직임 */
+  --ease: cubic-bezier(.22, 1, .36, 1);
+  --t-fast: 120ms;   /* 호버, 눌림, 선택 */
+  --t-base: 180ms;   /* 메뉴, 토스트 */
+  --t-slow: 280ms;   /* 대화상자, 검토 화면 넘김 */
+
+  /* 층 */
+  --z-sticky: 10;
+  --z-menu: 30;
+  --z-dialog: 40;
+  --z-toast: 50;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #161716; --surface-1: #1e1f1e; --surface-2: #292a28; --surface-3: #383a37;
+    --raised: #242523; --line: #30322f; --line-strong: #7f827b;
+    --text: #ecedea; --text-2: #b9bbb5; --text-3: #a6a8a1;
+    --accent: #7cc9a8; --accent-hover: #95d6ba; --accent-soft: #20372d; --on-accent: #0d241a;
+    --write: #ecedea; --write-hover: #ffffff; --on-write: #1b1c1a;
+    --unsure: #e7b768; --unsure-soft: #382d18;
+    --danger: #f39a91; --danger-hover: #f7b3ac; --danger-soft: #40231f; --on-danger: #33100c;
+    --scrim: rgb(0 0 0 / .64); --photo-dim: rgb(22 23 22 / .66);
+    --shadow-1: 0 1px 2px rgb(0 0 0 / .4);
+    --shadow-2: 0 0 0 1px #3a3c39, 0 16px 40px rgb(0 0 0 / .5);
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #161716; --surface-1: #1e1f1e; --surface-2: #292a28; --surface-3: #383a37;
+  --raised: #242523; --line: #30322f; --line-strong: #7f827b;
+  --text: #ecedea; --text-2: #b9bbb5; --text-3: #a6a8a1;
+  --accent: #7cc9a8; --accent-hover: #95d6ba; --accent-soft: #20372d; --on-accent: #0d241a;
+  --write: #ecedea; --write-hover: #ffffff; --on-write: #1b1c1a;
+  --unsure: #e7b768; --unsure-soft: #382d18;
+  --danger: #f39a91; --danger-hover: #f7b3ac; --danger-soft: #40231f; --on-danger: #33100c;
+  --scrim: rgb(0 0 0 / .64); --photo-dim: rgb(22 23 22 / .66);
+  --shadow-1: 0 1px 2px rgb(0 0 0 / .4);
+  --shadow-2: 0 0 0 1px #3a3c39, 0 16px 40px rgb(0 0 0 / .5);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --t-fast: 0ms; --t-base: 0ms; --t-slow: 0ms; }
+}
