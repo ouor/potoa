@@ -25,6 +25,7 @@ image.workspace = true
 potoa-assets.workspace = true
 potoa-exiftool.workspace = true
 potoa-faces.workspace = true
+potoa-geo.workspace = true
 potoa-llama.workspace = true
 potoa-media.workspace = true
 potoa-platform.workspace = true

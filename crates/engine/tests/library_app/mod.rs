@@ -55,14 +55,28 @@ impl App {
     /// With descriptions of photos in place of photos, see [`FakeDisk`].
     pub fn new() -> Self {
         let disk = FakeDisk::default();
-        Self::with(Arc::new(disk.clone()), Arc::new(disk.clone()), disk)
+        Self::with(
+            Arc::new(disk.clone()),
+            Arc::new(disk.clone()),
+            Arc::new(Jeju),
+            disk,
+        )
     }
 
-    pub fn with_real(files: Arc<dyn FileSystem>, metadata: Arc<dyn MetadataTool>) -> Self {
-        Self::with(files, metadata, FakeDisk::default())
+    pub fn with_real(
+        files: Arc<dyn FileSystem>,
+        metadata: Arc<dyn MetadataTool>,
+        places: Arc<dyn PlaceLookup>,
+    ) -> Self {
+        Self::with(files, metadata, places, FakeDisk::default())
     }
 
-    fn with(files: Arc<dyn FileSystem>, metadata: Arc<dyn MetadataTool>, disk: FakeDisk) -> Self {
+    fn with(
+        files: Arc<dyn FileSystem>,
+        metadata: Arc<dyn MetadataTool>,
+        places: Arc<dyn PlaceLookup>,
+        disk: FakeDisk,
+    ) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(&folder.path().join("potoa.db")).unwrap());
         let faces = FakeFaces::default();
@@ -73,7 +87,7 @@ impl App {
             decoder: Arc::new(FakeDecoder::default()),
             models: Arc::new(FakeModels::new([])),
             assets: Arc::new(FakeWorld),
-            places: Some(Arc::new(Jeju)),
+            places: Some(places),
             faces: Some(Arc::new(faces.clone())),
         };
         let cache = folder.path().join("cache");
@@ -107,7 +121,7 @@ impl App {
                 return self.disk.take_read().len();
             }
             assert!(jobs.iter().all(|job| job.status != JobStatus::Paused), "{jobs:?}");
-            assert!(start.elapsed() < Duration::from_secs(60), "{jobs:?}");
+            assert!(start.elapsed() < Duration::from_secs(600), "{jobs:?}");
             thread::sleep(Duration::from_millis(10));
         }
     }

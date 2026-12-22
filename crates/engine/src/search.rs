@@ -482,8 +482,22 @@ pub(crate) fn is_place_named(place: &str, name: &str) -> bool {
         .is_some_and(|fit| fit <= Fit::Start)
 }
 
-/// Also in short: "제주" and "제주도" for "제주특별자치도", "경북" for "경상북도".
+/// Names that people still use for provinces that changed.
+const OLD_PROVINCES: [(&str, &str); 3] = [
+    ("전북특별자치도", "전라북도"),
+    ("전남광주통합특별시", "전라남도"),
+    ("전남광주통합특별시", "광주광역시"),
+];
+
+/// By its name of today or an old one.
 fn place_fit(name: &str, text: &str) -> Option<Fit> {
+    let old = OLD_PROVINCES.iter().filter(|(today, _)| *today == name);
+    let names = old.map(|(_, old)| *old).chain([name]);
+    names.filter_map(|name| place_name_fit(name, text)).min()
+}
+
+/// Also in short: "제주" and "제주도" for "제주특별자치도", "경북" for "경상북도".
+fn place_name_fit(name: &str, text: &str) -> Option<Fit> {
     let simple = simplify(name);
     let stem = text
         .strip_suffix(['도', '시'])
@@ -597,6 +611,10 @@ mod tests {
             ("서울특별시", "서울시"),
             ("경상북도", "경북"),
             ("서귀포시", "서귀포"),
+            ("전북특별자치도", "전북"),
+            ("전남광주통합특별시", "전남"),
+            ("전남광주통합특별시", "광주"),
+            ("광주시", "광주"),
         ] {
             assert_eq!(place_fit(name, text), Some(Fit::Start), "{text}");
         }
