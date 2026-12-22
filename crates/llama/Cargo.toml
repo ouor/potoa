@@ -21,4 +21,5 @@ serde_json = { workspace = true, features = ["preserve_order"] }
 ureq = { workspace = true, features = ["json"] }
 
 [dev-dependencies]
+image.workspace = true
 potoa-assets.workspace = true

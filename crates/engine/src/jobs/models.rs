@@ -18,9 +18,6 @@ use potoa_core::{
 const GPU_LIMIT: Duration = Duration::from_secs(60);
 const CPU_LIMIT: Duration = Duration::from_secs(600);
 
-/// Long side of the photo in pixels. It changes answers, so it is stored with them.
-pub(crate) const IMAGE_SIDE: u32 = 1024;
-
 pub(crate) struct Models {
     host: Arc<dyn ModelHost>,
     /// Used by the AI lane only, so nobody waits for this lock during a request.

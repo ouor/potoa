@@ -14,6 +14,7 @@ use std::{
 use potoa_assets::Assets;
 use potoa_core::{
     ErrorCode, builtin,
+    criteria::{MAX_CRITERION_CHARS, MAX_QUESTION_CHARS},
     ports::{Device, ModelHost, Question, RawAnswer},
     tag::TagKind,
 };
@@ -127,4 +128,36 @@ fn drafts_have_the_asked_form() {
     assert_eq!((bicycle.kind, bicycle.values.len()), (TagKind::YesNo, 2));
     let weather = model.draft("날씨별로 나눠줘. 맑음, 흐림, 비, 눈", LIMIT).unwrap();
     assert_eq!((weather.kind, weather.values.len()), (TagKind::Choice, 4));
+}
+
+/// A square photo takes the most tokens.
+#[test]
+#[ignore = "needs .local"]
+fn the_longest_question_fits_and_a_longer_one_is_named() {
+    let mut model = host().start_decision(Device::Gpu).unwrap();
+    let mut photo = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_fn(1024, 1024, |x, y| image::Rgb([x as u8, y as u8, (x ^ y) as u8]))
+        .write_to(&mut photo, image::ImageFormat::Jpeg)
+        .unwrap();
+    let mut ask = |chars: usize| {
+        // Ordinary Korean, about 0.9 tokens for each character.
+        let text: String = "하늘과 바다가 함께 보이는 넓은 풍경 사진, "
+            .chars()
+            .cycle()
+            .take(chars)
+            .collect();
+        let options = (0..9).map(|n| (n.to_string(), text.clone())).collect();
+        let question = Question {
+            key: "tag".into(),
+            kind: TagKind::Choice,
+            instructions: text.clone(),
+            options,
+        };
+        model.ask(photo.get_ref(), &[question], LIMIT)
+    };
+    assert!(ask(MAX_QUESTION_CHARS / 10).is_ok());
+    assert_eq!(
+        ask(MAX_CRITERION_CHARS).unwrap_err().code,
+        ErrorCode::QuestionTooLong
+    );
 }

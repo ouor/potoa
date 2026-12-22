@@ -105,6 +105,8 @@ impl ModelHost for FakeModels {
             model: "fake".into(),
             runtime: "fake".into(),
             prompt_version: 1,
+            image_side: 1024,
+            alone_per_together: 0.86,
         }
     }
 

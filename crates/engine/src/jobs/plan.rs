@@ -16,12 +16,6 @@ use potoa_store::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::models::IMAGE_SIDE;
-
-/// The time of one question compared with all nine: reading the photo takes most of it.
-/// 160 and 186 ms in SPIKE.md.
-const ALONE_PER_TOGETHER: f64 = 0.86;
-
 /// What a trial or tag job was started for. Stored with the job.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Scope {
@@ -63,13 +57,15 @@ impl QuestionSet {
             model,
             runtime,
             prompt_version,
+            image_side,
+            ..
         } = identity.clone();
         Self {
             setup: Setup {
                 purpose: "tags",
                 model,
                 runtime,
-                image_side: IMAGE_SIDE,
+                image_side,
                 prompt_version,
                 question_set,
             },
@@ -216,7 +212,7 @@ impl Plan {
     ) -> StoreResult<Vec<Option<f64>>> {
         let together = QuestionSet::new(identity, builtin::QUESTION_SET);
         let alone = match together.setup_id(db)? {
-            Some(setup) => rows::speed(db, setup)?.map(|ms| ms * ALONE_PER_TOGETHER),
+            Some(setup) => rows::speed(db, setup)?.map(|ms| ms * identity.alone_per_together),
             None => None,
         };
         let speeds = self.speeds(db)?.into_iter().zip(&self.sets);
@@ -226,10 +222,15 @@ impl Plan {
     }
 
     /// `None` when something that is still to do was never measured.
-    pub fn seconds(&self, photo_ms: &[Option<f64>]) -> Option<u32> {
+    /// `look_ms` is the part of each speed for reading the photo, which happens only once
+    /// for all sets.
+    pub fn seconds(&self, photo_ms: &[Option<f64>], look_ms: f64) -> Option<u32> {
         let mut ms = 0.0;
-        for set in self.queue.iter().flat_map(|todo| &todo.sets) {
-            ms += photo_ms[*set]?;
+        for todo in &self.queue {
+            for set in &todo.sets {
+                ms += photo_ms[*set]?;
+            }
+            ms -= look_ms * todo.sets.len().saturating_sub(1) as f64;
         }
         Some((ms / 1000.0).ceil() as u32)
     }

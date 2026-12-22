@@ -53,4 +53,6 @@ pub trait AssetStore: Send + Sync {
     fn download(&self, id: AssetId, progress: &dyn Fn(u64), cancelled: &AtomicBool) -> AppResult<()>;
     /// Copies a file the user already has, after checking its hash.
     fn import(&self, id: AssetId, file: PathBuf) -> AppResult<()>;
+    /// Compares a downloaded file with its hash, which takes seconds. A wrong one is deleted.
+    fn remove_if_damaged(&self, id: AssetId) -> AppResult<bool>;
 }

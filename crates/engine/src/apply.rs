@@ -117,7 +117,7 @@ impl Engine {
             .read(|db| plan.expected_speeds(db, &identity))?;
         Ok(ApplyEstimate {
             photos: plan.queue.len() as u32,
-            seconds: plan.seconds(&speeds),
+            seconds: plan.seconds(&speeds, 0.0),
         })
     }
 }

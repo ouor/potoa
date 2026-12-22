@@ -18,7 +18,7 @@ use potoa_store::{
 
 use super::{
     JobKind, Progress, Step, Work,
-    models::{IMAGE_SIDE, Reply},
+    models::Reply,
     photo::{Look, Skipped, Suspects, look, position},
     plan::{Plan, QuestionSet, Scope, range},
     speed::Speed,
@@ -35,6 +35,8 @@ pub(crate) struct Tagging {
     plan: Plan,
     /// One for each set of the plan.
     speeds: Vec<Speed>,
+    /// The part of them for reading the photo.
+    look_speed: Speed,
     /// The photo at the head of the queue, ready for the model.
     picture: Option<Picture>,
     suspects: Suspects<Failure>,
@@ -74,6 +76,7 @@ impl Tagging {
             scope,
             plan,
             speeds,
+            look_speed: Speed::new(None),
             picture: None,
             suspects: Suspects::new(),
             skipped: Skipped::new(insisted),
@@ -130,14 +133,14 @@ impl Tagging {
         if self.picture.as_ref().is_none_or(|picture| picture.photo != photo) {
             self.picture = None;
             let start = Instant::now();
-            match look(&self.context, photo, IMAGE_SIDE)? {
+            let side = self.context.ports.models.decision_identity().image_side;
+            match look(&self.context, photo, side)? {
                 Look::Photo(image) => {
                     self.skipped.in_reach();
-                    self.picture = Some(Picture {
-                        photo,
-                        jpeg: self.context.ports.decoder.encode_jpeg(&image, JPEG_QUALITY)?,
-                        took: start.elapsed(),
-                    });
+                    let jpeg = self.context.ports.decoder.encode_jpeg(&image, JPEG_QUALITY)?;
+                    let took = start.elapsed();
+                    self.look_speed.add(took);
+                    self.picture = Some(Picture { photo, jpeg, took });
                 }
                 Look::NotNow(code) => {
                     self.last_problem = Some(code);
@@ -288,7 +291,7 @@ impl Work for Tagging {
             left: Some(self.plan.queue.len() as u32),
             // The trial is what measures the speed.
             seconds_left: (self.kind != JobKind::Trial)
-                .then(|| self.plan.seconds(&speeds))
+                .then(|| self.plan.seconds(&speeds, self.look_speed.any().unwrap_or(0.0)))
                 .flatten(),
             position: self.plan.queue.front().map(|todo| position(&todo.photo)),
             skipped: self.skipped.count(),

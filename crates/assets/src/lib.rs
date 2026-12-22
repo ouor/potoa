@@ -70,10 +70,13 @@ impl AssetStore for Assets {
         self.entries.iter().map(info).collect()
     }
 
-    /// Downloads get their final name only after the hash check, so being there means
-    /// being verified.
+    /// Downloads get their final name only after the hash check. The size also tells an
+    /// older version of the file.
     fn path(&self, id: AssetId) -> Option<PathBuf> {
-        Some(self.target(self.entry(id)?)).filter(|path| path.is_file())
+        let entry = self.entry(id)?;
+        let found =
+            |path: &PathBuf| path.is_file() && (!entry.downloaded || download::size(path) == entry.bytes);
+        Some(self.target(entry)).filter(found)
     }
 
     fn folder(&self) -> &Path {
@@ -89,7 +92,7 @@ impl AssetStore for Assets {
     fn download(&self, id: AssetId, progress: &dyn Fn(u64), cancelled: &AtomicBool) -> AppResult<()> {
         let (entry, url, expected) = self.downloadable(id)?;
         let target = self.target(entry);
-        if target.is_file() {
+        if self.path(id).is_some() {
             return Ok(());
         }
         let part = with_ending(&target, ".part");
@@ -104,6 +107,11 @@ impl AssetStore for Assets {
         // Gigabytes nobody needs any more. It stays while a download is still writing it.
         let _ = std::fs::remove_file(with_ending(&target, ".part"));
         Ok(())
+    }
+
+    fn remove_if_damaged(&self, id: AssetId) -> AppResult<bool> {
+        let (entry, _, expected) = self.downloadable(id)?;
+        download::remove_if_damaged(&self.target(entry), &expected)
     }
 }
 

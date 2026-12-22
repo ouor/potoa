@@ -9,7 +9,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 use potoa_assets::Assets;
@@ -70,9 +70,16 @@ fn photos_become_groups_of_people() {
     store
         .write(|db| {
             for (index, path) in photos.iter().enumerate() {
+                let found = path.metadata().unwrap();
+                let modified = found.modified().unwrap().duration_since(UNIX_EPOCH);
                 db.execute(
-                    "UPDATE photo_file SET path = ?2 WHERE id = ?1",
-                    (index as u32 + 1, path.to_str()),
+                    "UPDATE photo_file SET path = ?2, size = ?3, modified_ns = ?4 WHERE id = ?1",
+                    (
+                        index as u32 + 1,
+                        path.to_str(),
+                        found.len() as i64,
+                        modified.unwrap().as_nanos() as i64,
+                    ),
                 )?;
             }
             Ok(())

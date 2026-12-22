@@ -22,6 +22,8 @@ use ureq::Agent;
 
 const START_LIMIT: Duration = Duration::from_secs(180);
 
+use crate::model::LOW_MEMORY_LAYERS;
+
 /// `--list-devices` takes well under a second, unless the driver hangs.
 const LIST_LIMIT: Duration = Duration::from_secs(10);
 
@@ -29,22 +31,32 @@ type Process = Arc<Mutex<BoundChild>>;
 
 /// The process that is running or starting, to be ended from another thread.
 #[derive(Default)]
-pub struct Running(Mutex<Weak<Mutex<BoundChild>>>);
+pub struct Running {
+    process: Mutex<Weak<Mutex<BoundChild>>>,
+    /// Whether [`Self::end`] was called since the last start.
+    ended: AtomicBool,
+}
 
 impl Running {
     fn spawn(&self, command: &Command, pipes: Pipes) -> AppResult<Process> {
         let process = BoundChild::spawn(command, pipes).map_err(|e| failed("spawn", &e))?;
         let process = Arc::new(Mutex::new(process));
-        *lock(&self.0) = Arc::downgrade(&process);
+        *lock(&self.process) = Arc::downgrade(&process);
+        self.ended.store(false, Ordering::Relaxed);
         Ok(process)
     }
 
     pub fn end(&self) {
-        let process = lock(&self.0).upgrade();
+        self.ended.store(true, Ordering::Relaxed);
+        let process = lock(&self.process).upgrade();
         if let Some(process) = process {
             // Fails only when it is already gone.
             let _ = lock(&process).kill();
         }
+    }
+
+    pub fn was_ended(&self) -> bool {
+        self.ended.load(Ordering::Relaxed)
     }
 }
 
@@ -149,7 +161,13 @@ impl Server {
             .send_json(body)
             .map_err(|error| self.request_failure(&error))?;
         if !response.status().is_success() {
-            return Err(self.failure(format!("status {}", response.status().as_u16())));
+            let status = response.status().as_u16();
+            // Asking again would not help. The text itself stays out of the error.
+            let reason = response.body_mut().read_to_string().unwrap_or_default();
+            if status == 400 && is_too_long(&reason) {
+                return Err(AppError::new(ErrorCode::QuestionTooLong, "more than one batch"));
+            }
+            return Err(self.failure(format!("status {status}")));
         }
         response
             .body_mut()
@@ -176,12 +194,14 @@ impl Server {
     }
 }
 
+fn is_too_long(reason: &str) -> bool {
+    reason.contains("too large") || reason.contains("exceed")
+}
+
 fn device_arguments(device: Device) -> &'static [&'static str] {
     match device {
         Device::Gpu => &["-ngl", "99", "--fit", "off"],
-        // Measured: 560 MB less, and each photo takes about 1.7 times as long. The server's
-        // own `--fit` changes nothing for the decision model.
-        Device::GpuLowMemory => &["-ngl", "8", "--fit", "off"],
+        Device::GpuLowMemory => &["-ngl", LOW_MEMORY_LAYERS, "--fit", "off"],
         Device::Cpu => &["--device", "none", "-ngl", "0", "--no-mmproj-offload"],
     }
 }

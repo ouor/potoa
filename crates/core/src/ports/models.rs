@@ -77,13 +77,17 @@ pub struct Feedback {
 }
 
 /// Which model answers. A change makes old answers outdated.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ModelIdentity {
     /// Names and pinned versions, which stand for exact files.
     pub model: String,
     pub runtime: String,
     /// Raised when the shape of requests changes.
     pub prompt_version: u32,
+    /// Long side of the photo in pixels.
+    pub image_side: u32,
+    /// Time for one question alone against all built-in ones together. Changes no answers.
+    pub alone_per_together: f64,
 }
 
 /// Starts models. The engine's AI lane owns the only session, so there is never more

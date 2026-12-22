@@ -11,10 +11,11 @@ use potoa_core::{
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::server::{Running, Server};
+use crate::{
+    model::BATCH,
+    server::{Running, Server},
+};
 
-/// The photo and one question have to fit in one batch.
-const BATCH: &str = "2048";
 /// The shaders are built during the first request, which can take 20 seconds and more.
 const WARM_UP_LIMIT: Duration = Duration::from_secs(600);
 /// 1024 x 768, plain grey.

@@ -291,6 +291,10 @@ mod tests {
         fn folder(&self) -> &Path {
             &self.folder
         }
+        fn remove_if_damaged(&self, _: AssetId) -> AppResult<bool> {
+            Ok(false)
+        }
+
         fn received(&self, _: AssetId) -> u64 {
             0
         }

@@ -3,6 +3,7 @@
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
+    os::windows::fs::OpenOptionsExt,
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
@@ -42,6 +43,10 @@ pub fn agent(https_only: bool) -> Agent {
         .build()
         .into()
 }
+
+// As in the Windows API. Without FILE_SHARE_DELETE.
+const FILE_SHARE_READ: u32 = 1;
+const FILE_SHARE_WRITE: u32 = 2;
 
 /// Downloads into `part`, continuing what is there, then renames it to `target`.
 pub fn download(
@@ -104,6 +109,8 @@ fn receive(
         }
         status => return Err(failed(&format!("status {}", status.as_u16()))),
     };
+    // Nobody may delete it meanwhile, as an import of the same model would.
+    file.share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
     let mut file = file.open(part).map_err(|e| AppError::io(&e))?;
     let mut body = response.body_mut().as_reader();
     let mut chunk = vec![0; CHUNK];
@@ -149,6 +156,14 @@ fn install(part: &Path, target: &Path, expected: &Expected<'_>, cancelled: &Atom
         fs::rename(part, target)
     };
     finish().map_err(|e| AppError::io(&e))
+}
+
+pub fn remove_if_damaged(path: &Path, expected: &Expected<'_>) -> AppResult<bool> {
+    let is_right = sha256(path, &AtomicBool::new(false))? == expected.sha256;
+    if !is_right {
+        fs::remove_file(path).map_err(|e| AppError::io(&e))?;
+    }
+    Ok(!is_right)
 }
 
 fn sha256(path: &Path, cancelled: &AtomicBool) -> AppResult<String> {
