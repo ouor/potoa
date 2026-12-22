@@ -73,6 +73,9 @@ pub struct TrialPhoto {
     pub photo: PhotoId,
     pub state: TagState,
     pub value: Option<ValueId>,
+    /// The AI says something else than with the previous question, whatever the user
+    /// decided. The photos that `comparison.changed` counts.
+    pub changed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -232,7 +235,12 @@ impl Engine {
             let tag = tags::get(db, tag)?;
             let photos = trial::states(db, tag.id)?
                 .into_iter()
-                .map(|(photo, state, value)| TrialPhoto { photo, state, value })
+                .map(|(photo, state, value)| TrialPhoto {
+                    photo,
+                    state,
+                    value,
+                    changed: false,
+                })
                 .collect();
             let trials = Judged::previous(db, &tag)?.zip(Judged::current(db, &tag)?);
             Ok(TrialResult {

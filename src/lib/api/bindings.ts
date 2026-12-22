@@ -44,10 +44,12 @@ export const commands = {
 	applyTag: (tag: TagId, target: ApplyTarget, options?: InvokeOptions) => typedError<JobId, AppError>(__TAURI_INVOKE("apply_tag", { tag, target }, options)),
 	confirmTag: (tag: TagId, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("confirm_tag", { tag }, options)),
 	draftTag: (request: string, insist: boolean, options?: InvokeOptions) => typedError<DraftOutcome, AppError>(__TAURI_INVOKE("draft_tag", { request, insist }, options)),
+	getUnfinishedTag: (options?: InvokeOptions) => typedError<UnfinishedTag | null, AppError>(__TAURI_INVOKE("get_unfinished_tag", undefined, options)),
+	keepUnfinishedTag: (tag: UnfinishedTag | null, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("keep_unfinished_tag", { tag }, options)),
 	createTag: (definition: TagDefinition, options?: InvokeOptions) => typedError<Tag, AppError>(__TAURI_INVOKE("create_tag", { definition }, options)),
 	listTagQuestions: (tag: TagId, options?: InvokeOptions) => typedError<TagQuestion[], AppError>(__TAURI_INVOKE("list_tag_questions", { tag }, options)),
 	answerTagQuestion: (tag: TagId, question: TagQuestion, answer: GuessAnswer, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("answer_tag_question", { tag, question, answer }, options)),
-	suggestRevision: (tag: TagId, options?: InvokeOptions) => typedError<TagDefinition, AppError>(__TAURI_INVOKE("suggest_revision", { tag }, options)),
+	suggestRevision: (tag: TagId, options?: InvokeOptions) => typedError<TagDefinition | null, AppError>(__TAURI_INVOKE("suggest_revision", { tag }, options)),
 	deleteTag: (tag: TagId, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("delete_tag", { tag }, options)),
 	getTrial: (options?: InvokeOptions) => typedError<TrialOverview, AppError>(__TAURI_INVOKE("get_trial", undefined, options)),
 	getTrialResult: (tag: TagId, options?: InvokeOptions) => typedError<TrialResult, AppError>(__TAURI_INVOKE("get_trial_result", { tag }, options)),
@@ -144,6 +146,8 @@ export type AppError = {
 	detail: string,
 	/**  The input field at fault, for `InvalidInput`. */
 	field?: string | null,
+	/**  For `DiskFull`, when it is known. */
+	shortage?: DiskShortage | null,
 };
 
 /**  The one event of the app, see [`Event`]. */
@@ -244,6 +248,14 @@ export type DateSource = "human" | "capture" | "fileName" | "post";
 export type DateSpan = {
 	from: PhotoDate,
 	to: string,
+};
+
+/**  How much room is missing, and where. */
+export type DiskShortage = {
+	/**  "C:". `None` for a network folder. */
+	drive?: string | null,
+	/**  Bytes. `None` when only the attempt to write showed that the disk is full. */
+	missing?: number | null,
 };
 
 /**  One condition of the query that a photo fits only perhaps. */
@@ -355,6 +367,8 @@ export type Job = {
 	secondsLeft?: number | null,
 	/**  Why the app paused by itself. */
 	problem?: ErrorCode | null,
+	/**  For `DiskFull`. Not known any more after the app was started again. */
+	shortage?: DiskShortage | null,
 	position?: Position | null,
 };
 
@@ -413,7 +427,9 @@ export type ModelState = { type: "missing" } | { type: "downloading"; received: 
 /**  Partly there. Downloading again continues. */
 { type: "stopped"; received: number; 
 /**  `DownloadFailed`, `DiskFull`, `ChecksumMismatch`, or `None` when cancelled. */
-problem?: ErrorCode | null } | { type: "ready" };
+problem?: ErrorCode | null; 
+/**  For `DiskFull`: what is missing now for all downloads that stopped because of it. */
+shortage?: DiskShortage | null } | { type: "ready" };
 
 export type NameOutcome = { type: "named"; person: PersonId } | 
 /**  Someone has that name. Merge with `merge_groups` after asking. */
@@ -776,6 +792,11 @@ export type Tag = {
 	strictness: Strictness,
 	counts: TagCounts,
 	applied: Applied,
+	/**
+	 *  The searches the current question was applied to, newest first. For
+	 *  [`Applied::Selection`].
+	 */
+	appliedTo: SearchQuery[],
 };
 
 /**  Photos of one tag by state. Only photos that can be seen count. */
@@ -861,6 +882,11 @@ export type TrialPhoto = {
 	photo: PhotoId,
 	state: TagState,
 	value?: ValueId | null,
+	/**
+	 *  The AI says something else than with the previous question, whatever the user
+	 *  decided. The photos that `comparison.changed` counts.
+	 */
+	changed: boolean,
 };
 
 export type TrialResult = {
@@ -878,6 +904,13 @@ export type TrialTag = {
 	expectedReviews: number,
 	/**  More than 20% unsure: suggest a better question. */
 	warn: boolean,
+};
+
+/**  A tag that was not created yet, so that nothing is lost when the user leaves (PRD S5). */
+export type UnfinishedTag = {
+	request: string,
+	/**  As far as it was written. Not checked. */
+	definition?: TagDefinition | null,
 };
 
 export type UnsureMode = "hide" | "include" | "only";

@@ -25,7 +25,7 @@ export const ok = async <T>(data: T) => {
 };
 export const fail = async (code: ErrorCode, field: string | null = null) => {
   await wait();
-  const error: AppError = { code, detail: "mock", field };
+  const error: AppError = { code, detail: "mock", field, shortage: null };
   return { status: "error" as const, error };
 };
 
@@ -67,6 +67,7 @@ export let job: Job | null = jobScene.kind
       total: totals[jobScene.kind],
       secondsLeft: jobScene.unmeasured || jobScene.counting ? null : 10_200,
       problem: jobScene.problem ?? null,
+      shortage: jobScene.problem === "diskFull" ? { drive: "C:", missing: null } : null,
       position: { type: "undated" },
     }
   : null;
@@ -120,6 +121,7 @@ export function startJob(kind: JobKind, total: number, then?: After) {
     total: kind === "import" ? null : total,
     secondsLeft: null,
     problem: null,
+    shortage: null,
     position: { type: "undated" },
   };
   after = then ?? null;

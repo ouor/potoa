@@ -310,6 +310,7 @@ impl State {
             total: entry.total,
             seconds_left: entry.progress.seconds_left,
             problem: entry.problem,
+            shortage: None,
             position: entry.progress.position,
         }
     }

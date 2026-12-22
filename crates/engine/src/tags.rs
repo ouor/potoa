@@ -11,7 +11,7 @@ use potoa_core::{
     tag::{Strictness, TagKind, TagScope, ValueRole},
 };
 use potoa_store::{
-    StoreResult, Transaction,
+    StoreResult, Transaction, settings,
     tags::{self, TagRow},
 };
 use serde::{Deserialize, Serialize};
@@ -42,6 +42,9 @@ pub struct Tag {
     pub strictness: Strictness,
     pub counts: TagCounts,
     pub applied: Applied,
+    /// The searches the current question was applied to, newest first. For
+    /// [`Applied::Selection`].
+    pub applied_to: Vec<SearchQuery>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -110,6 +113,15 @@ pub enum DraftOutcome {
     },
 }
 
+/// A tag that was not created yet, so that nothing is lost when the user leaves (PRD S5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UnfinishedTag {
+    pub request: String,
+    /// As far as it was written. Not checked.
+    pub definition: Option<TagDefinition>,
+}
+
 /// A photo near the pass score, to ask the user about (PRD TAG-5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -125,6 +137,8 @@ pub enum GuessAnswer {
     Wrong,
     Unknown,
 }
+
+const UNFINISHED_TAG: &str = "unfinishedTag";
 
 impl Engine {
     pub fn list_tags(&self) -> AppResult<Vec<Tag>> {
@@ -180,11 +194,24 @@ impl Engine {
         })
     }
 
+    pub fn get_unfinished_tag(&self) -> AppResult<Option<UnfinishedTag>> {
+        Ok(self
+            .read(|db| settings::get::<Option<UnfinishedTag>>(db, UNFINISHED_TAG))?
+            .flatten())
+    }
+
+    /// Replaces the one before. `None` forgets it, and so does [`Self::create_tag`].
+    pub fn keep_unfinished_tag(&self, tag: Option<UnfinishedTag>) -> AppResult<()> {
+        let store = &self.context.store;
+        Ok(store.write(|db| settings::set(db, UNFINISHED_TAG, &tag))?)
+    }
+
     /// As a draft. The trial and `apply_tag` or `confirm_tag` come next.
     pub fn create_tag(&self, definition: TagDefinition) -> AppResult<Tag> {
         self.change(|db| {
             let definition = criteria::validate(definition, &tags::taken_words(db, None)?)?;
             let tag = tags::create(db, &definition)?;
+            settings::set(db, UNFINISHED_TAG, &None::<UnfinishedTag>)?;
             describe(db, tags::get(db, tag)?)
         })
     }
@@ -238,6 +265,7 @@ fn describe(db: &Transaction<'_>, row: TagRow) -> StoreResult<Tag> {
         strictness: row.strictness,
         counts: tags::counts(db, row.id)?,
         applied,
+        applied_to: Vec::new(),
     })
 }
 

@@ -26,7 +26,10 @@ use potoa_engine::{
     save::{InterruptedChoice, SavePreview, SaveRun, SaveTarget},
     search::{QueryLabels, Relaxation, SearchResult, Suggestions},
     system::{License, Settings},
-    tags::{ApplyEstimate, ApplyTarget, DraftOutcome, GuessAnswer, StrictnessPreview, Tag, TagQuestion},
+    tags::{
+        ApplyEstimate, ApplyTarget, DraftOutcome, GuessAnswer, StrictnessPreview, Tag, TagQuestion,
+        UnfinishedTag,
+    },
     trial::{TrialOverview, TrialResult},
 };
 use potoa_store::backup::{self, Backup};
@@ -115,10 +118,12 @@ commands! {
     apply_tag(tag: TagId, target: ApplyTarget) -> JobId;
     confirm_tag(tag: TagId) -> ();
     draft_tag(request: String, insist: bool) -> DraftOutcome;
+    get_unfinished_tag() -> Option<UnfinishedTag>;
+    keep_unfinished_tag(tag: Option<UnfinishedTag>) -> ();
     create_tag(definition: TagDefinition) -> Tag;
     list_tag_questions(tag: TagId) -> Vec<TagQuestion>;
     answer_tag_question(tag: TagId, question: TagQuestion, answer: GuessAnswer) -> ();
-    suggest_revision(tag: TagId) -> TagDefinition;
+    suggest_revision(tag: TagId) -> Option<TagDefinition>;
     delete_tag(tag: TagId) -> ();
 
     // trial

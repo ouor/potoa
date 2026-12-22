@@ -4,6 +4,7 @@ use std::io;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use specta_typescript::Number;
 
 pub type AppResult<T> = Result<T, AppError>;
 
@@ -54,6 +55,17 @@ impl ErrorCode {
     }
 }
 
+/// How much room is missing, and where.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DiskShortage {
+    /// "C:". `None` for a network folder.
+    pub drive: Option<String>,
+    /// Bytes. `None` when only the attempt to write showed that the disk is full.
+    #[specta(type = Option<Number>)]
+    pub missing: Option<u64>,
+}
+
 /// `detail` is for developers and goes to the log: never put paths, file names, tag
 /// values, people, accounts or places in it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, thiserror::Error)]
@@ -64,6 +76,8 @@ pub struct AppError {
     pub detail: String,
     /// The input field at fault, for `InvalidInput`.
     pub field: Option<String>,
+    /// For `DiskFull`, when it is known.
+    pub shortage: Option<DiskShortage>,
 }
 
 impl AppError {
@@ -72,6 +86,7 @@ impl AppError {
             code,
             detail: detail.into(),
             field: None,
+            shortage: None,
         }
     }
 
@@ -88,6 +103,13 @@ impl AppError {
         };
         // The number only: messages of the system can contain the path.
         Self::new(code, format!("os error {:?}", error.raw_os_error()))
+    }
+
+    pub fn disk_full(shortage: DiskShortage, detail: impl Into<String>) -> Self {
+        Self {
+            shortage: Some(shortage),
+            ..Self::new(ErrorCode::DiskFull, detail)
+        }
     }
 
     pub fn not_implemented(what: &'static str) -> Self {

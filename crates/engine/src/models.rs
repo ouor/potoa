@@ -13,7 +13,7 @@ use std::{
 };
 
 use potoa_core::{
-    AppError, AppResult, ErrorCode,
+    AppError, AppResult, DiskShortage, ErrorCode,
     ports::{AssetId, AssetInfo},
 };
 use serde::{Deserialize, Serialize};
@@ -43,6 +43,8 @@ pub enum ModelState {
         received: u64,
         /// `DownloadFailed`, `DiskFull`, `ChecksumMismatch`, or `None` when cancelled.
         problem: Option<ErrorCode>,
+        /// For `DiskFull`: what is missing now for all downloads that stopped because of it.
+        shortage: Option<DiskShortage>,
     },
     Ready,
 }
@@ -90,7 +92,11 @@ impl Engine {
                 _ if assets.path(id).is_some() => ModelState::Ready,
                 Some((current, received)) if current == id => ModelState::Downloading { received },
                 _ if downloads.queue.contains(&id) => ModelState::Downloading { received },
-                _ if received > 0 || problem.is_some() => ModelState::Stopped { received, problem },
+                _ if received > 0 || problem.is_some() => ModelState::Stopped {
+                    received,
+                    problem,
+                    shortage: None,
+                },
                 _ => ModelState::Missing,
             }
         };
@@ -363,6 +369,7 @@ mod tests {
         let failed = ModelState::Stopped {
             received: 0,
             problem: Some(ErrorCode::DownloadFailed),
+            shortage: None,
         };
         assert_eq!(test.states(), [failed.clone(), failed]);
 

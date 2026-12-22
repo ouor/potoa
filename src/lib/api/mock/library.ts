@@ -140,6 +140,7 @@ function tag(
     strictness: "normal",
     counts: noCounts(),
     applied: key ? "everything" : "later",
+    appliedTo: [],
   };
 }
 

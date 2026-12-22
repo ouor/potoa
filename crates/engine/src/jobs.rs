@@ -11,7 +11,7 @@ mod tagging;
 use std::sync::Arc;
 
 use potoa_core::{
-    AppError, AppResult, ErrorCode,
+    AppError, AppResult, DiskShortage, ErrorCode,
     ids::{JobId, PhotoId},
 };
 use potoa_store::jobs as rows;
@@ -120,6 +120,8 @@ pub struct Job {
     pub seconds_left: Option<u32>,
     /// Why the app paused by itself.
     pub problem: Option<ErrorCode>,
+    /// For `DiskFull`. Not known any more after the app was started again.
+    pub shortage: Option<DiskShortage>,
     pub position: Option<Position>,
 }
 

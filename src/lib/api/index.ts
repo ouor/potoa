@@ -24,7 +24,7 @@ export type Outcome<T> = { status: "ok"; data: T } | { status: "error"; error: A
 /** Tauri itself refuses arguments it cannot read, such as "2023-13", with plain text. */
 function toAppError(error: AppError | string): AppError {
   if (typeof error !== "string") return error;
-  return { code: "invalidInput", detail: error, field: null };
+  return { code: "invalidInput", detail: error, field: null, shortage: null };
 }
 
 /** The data of a command, or a {@link CommandError}. For `{#await}` and loaders. */

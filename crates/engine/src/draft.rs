@@ -107,8 +107,9 @@ impl Engine {
         Ok(())
     }
 
-    /// A proposal only. `update_tag` applies it.
-    pub fn suggest_revision(&self, tag: TagId) -> AppResult<TagDefinition> {
+    /// A proposal only. `update_tag` applies it. `None` when the model has nothing better:
+    /// trying the same words again would only cost time.
+    pub fn suggest_revision(&self, tag: TagId) -> AppResult<Option<TagDefinition>> {
         let (tag, feedback) = self.context.store.read(|db| {
             let tag = tags::get(db, tag)?;
             let feedback = feedback(db, &tag)?;
@@ -119,11 +120,12 @@ impl Engine {
         }
         let definition = definition(&tag);
         let context = self.context.clone();
-        self.jobs.on_ai_lane(move || {
+        let revised = self.jobs.on_ai_lane(move || {
             context
                 .models
                 .draft(|session, limit| session.revise(&definition, &feedback, limit))
-        })
+        })?;
+        Ok(Some(revised))
     }
 }
 

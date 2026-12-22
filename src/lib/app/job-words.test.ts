@@ -10,6 +10,7 @@ const job: Job = {
   total: 14812,
   secondsLeft: 10200,
   problem: null,
+  shortage: null,
   position: null,
 };
 const at = (change: Partial<Job>): JobsOverview => ({
