@@ -126,7 +126,7 @@
     <div class="place">
       <span class="label">복사할 곳</span>
       <div class="chosen">
-        <span class="ellipsis" title={preview?.place}>{preview?.place ?? ""}</span>
+        <span class="path">{preview?.place ?? ""}</span>
         <Button size="s" icon={FolderOpen} onclick={choosePlace}>다른 곳 고르기</Button>
       </div>
     </div>
@@ -165,6 +165,7 @@
 <style>
   form {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--sp-4);
   }
 
@@ -175,6 +176,7 @@
 
   .place {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--sp-1);
   }
 
@@ -189,6 +191,12 @@
     justify-content: space-between;
     gap: var(--sp-3);
     min-height: 32px;
+  }
+
+  /* All of it, in as many lines as it takes: the button beside it stays. */
+  .path {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   .chosen :global(.button) {
