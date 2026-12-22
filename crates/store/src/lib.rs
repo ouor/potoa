@@ -71,6 +71,8 @@ pub struct Store {
     path: PathBuf,
     writer: Mutex<Connection>,
     readers: Mutex<Vec<Connection>>,
+    /// Held while a copy is made: one from before a deletion must not appear after it.
+    copying: Mutex<()>,
 }
 
 impl Store {
@@ -89,6 +91,7 @@ impl Store {
             path: path.to_owned(),
             writer: Mutex::new(writer),
             readers: Mutex::default(),
+            copying: Mutex::default(),
         };
         store.write(tags::add_builtin)?;
         Ok(store)
@@ -105,7 +108,11 @@ impl Store {
 
     /// The log keeps old pages until it is written over.
     fn empty_log(&self) -> StoreResult<()> {
-        lock(&self.writer).query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+        let is_busy: bool =
+            lock(&self.writer).query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+        if is_busy {
+            return Err(AppError::new(ErrorCode::Internal, "the log is being read").into());
+        }
         Ok(())
     }
 

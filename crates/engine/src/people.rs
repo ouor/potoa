@@ -10,7 +10,7 @@ use potoa_core::{
 use potoa_store::{
     StoreResult, Transaction, backup, faces,
     people::{self, Naming, ShownFace},
-    undo::{self, PairVerdict},
+    undo::PairVerdict,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -121,13 +121,10 @@ pub struct DateSpan {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum NameOutcome {
-    Named {
-        person: PersonId,
-    },
+    /// `change.count` is 0 when the person had this name already.
+    Named { person: PersonId, change: Change },
     /// Someone has that name. Merge with `merge_groups` after asking.
-    Taken {
-        by: PersonId,
-    },
+    Taken { by: PersonId },
 }
 
 /// Unnamed groups in fewer photos are not shown at first (PRD PPL-6).
@@ -196,10 +193,7 @@ impl Engine {
     pub fn name_group(&self, group: Group, name: String) -> AppResult<NameOutcome> {
         self.change(|db| {
             Ok(match people::name_group(db, group, &name)? {
-                Naming::Named(person) => {
-                    undo::forget(db)?;
-                    NameOutcome::Named { person }
-                }
+                Naming::Named(person, change) => NameOutcome::Named { person, change },
                 Naming::Taken(by) => NameOutcome::Taken { by },
             })
         })
@@ -209,9 +203,10 @@ impl Engine {
         self.change_for_good(|db| people::remove_name(db, person))
     }
 
-    /// A person without faces yet, for photos that show them from behind.
+    /// A person without faces yet, for photos that show them from behind. Putting them into
+    /// photos next is the same step for `undo`.
     pub fn create_person(&self, name: String) -> AppResult<PersonId> {
-        self.change_for_good(|db| people::create(db, &name))
+        self.change(|db| people::create(db, &name))
     }
 
     /// `keep` is the person whose name stays, when more than one has a name.
@@ -245,9 +240,12 @@ impl Engine {
         })
     }
 
-    /// Deletes embeddings and groups, also from the backups; pictures of faces are never
-    /// stored. `names_too` also deletes people and what the user decided about them.
-    pub fn delete_faces(&self, names_too: bool) -> AppResult<()> {
+    /// Deletes embeddings and groups, also with every older copy of the database; pictures
+    /// of faces are never stored. `names_too` also deletes people and what the user decided
+    /// about them. Returns the copies that could not be deleted, mostly because another
+    /// program has them open: the faces are gone only when there are none. Can be called
+    /// again.
+    pub fn delete_faces(&self, names_too: bool) -> AppResult<Vec<String>> {
         self.stop_faces()?;
         self.change_for_good(|db| {
             if names_too {
@@ -255,7 +253,13 @@ impl Engine {
             }
             faces::delete_all(db)
         })?;
-        backup::make_only(&self.context.store)
+        let left = backup::make_only(&self.context.store)?;
+        Ok(left.iter().map(|path| path.display().to_string()).collect())
+    }
+
+    /// Whether `delete_faces` would also delete a damaged database that was kept.
+    pub fn has_damaged_database(&self) -> AppResult<bool> {
+        backup::has_damaged(&self.context.store)
     }
 
     pub(crate) fn stop_faces(&self) -> AppResult<()> {

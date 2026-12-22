@@ -21,6 +21,8 @@ const names = PEOPLE;
 let nextId = 1000;
 /** Groups whose question was answered. */
 let asked = new Set<ClusterId>();
+/** As if the database had been damaged once. */
+let keptDamaged = true;
 let stage: FaceStage =
   scene.faces === "off"
     ? "off"
@@ -58,8 +60,16 @@ function facesOf(group: Group): FaceId[] {
   });
 }
 
+const newId = () => Math.max(0, ...names.keys()) + 1;
+
 /** Changes people and groups together, so that one undo takes back both. */
-function regroup(kind: ChangeKind, count: number, touched: Photo[], apply: () => void) {
+function regroup(
+  kind: ChangeKind,
+  count: number,
+  touched: Photo[],
+  apply: () => void,
+  about?: string,
+) {
   const before = { clusters: new Map(clusters), names: new Map(names), asked };
   let applied = false;
   return changed(
@@ -71,6 +81,7 @@ function regroup(kind: ChangeKind, count: number, touched: Photo[], apply: () =>
     },
     {
       count,
+      about,
       back: () => {
         ({ clusters, asked } = before);
         names.clear();
@@ -151,9 +162,11 @@ export const peopleAnswers: Answers = {
       photo.people = new Map(byHand);
     }
     onlyNewBackup();
+    keptDamaged = false;
     emit({ type: "libraryChanged" });
-    return ok(null);
+    return ok([]);
   },
+  hasDamagedDatabase: () => ok(keptDamaged),
   startFaces: () => {
     stage = "running";
     return startJob("faces", 40, { done: () => (stage = "done") });
@@ -173,19 +186,20 @@ export const peopleAnswers: Answers = {
         .sort((a, b) => (b.date?.value ?? "").localeCompare(a.date?.value ?? "")),
     });
   },
-  nameGroup: (group, name) => {
+  nameGroup: async (group, name) => {
     const taken = [...names].find(([id, other]) => {
       return other === name && !(group.type === "person" && group.id === id);
     });
     if (taken) return ok({ type: "taken", by: taken[0] });
-    if (group.type === "person") {
-      names.set(group.id, name);
-      return ok({ type: "named", person: group.id });
-    }
-    const id = Math.max(0, ...names.keys()) + 1;
-    names.set(id, name);
-    move(facesOf(group), id);
-    return ok({ type: "named", person: id });
+    const person = group.type === "person" ? group.id : newId();
+    const faces = group.type === "cluster" ? facesOf(group) : [];
+    const count = names.get(person) === name ? 0 : 1;
+    const apply = () => {
+      names.set(person, name);
+      if (faces.length > 0) move(faces, person);
+    };
+    const named = await regroup("name", count, [...new Set(faces.map(photoOf))], apply, name);
+    return ok({ type: "named", person, change: named.data });
   },
   removeName: (id) => {
     const faces = facesOf({ type: "person", id });
@@ -196,8 +210,8 @@ export const peopleAnswers: Answers = {
   },
   createPerson: (name) => {
     if ([...names.values()].includes(name)) return fail("invalidInput", "name");
-    const id = Math.max(0, ...names.keys()) + 1;
-    names.set(id, name);
+    const id = newId();
+    void regroup("newPerson", 1, [], () => names.set(id, name), name);
     return ok(id);
   },
   mergeGroups: (groups, keep) => {
@@ -227,7 +241,7 @@ export const peopleAnswers: Answers = {
     return regroup("split", faces.length, touched, () => {
       let person = target.type === "person" ? target.id : null;
       if (target.type === "newPerson") {
-        person = Math.max(0, ...names.keys()) + 1;
+        person = newId();
         names.set(person, target.name);
       }
       move(faces, person);

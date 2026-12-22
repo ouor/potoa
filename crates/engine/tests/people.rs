@@ -71,7 +71,7 @@ impl App {
     fn name(&self, photo: u32, name: &str) -> PersonId {
         let named = self.engine().name_group(self.group_of(photo), name.to_owned());
         match named.unwrap() {
-            NameOutcome::Named { person } => person,
+            NameOutcome::Named { person, .. } => person,
             NameOutcome::Taken { by } => panic!("taken by {by:?}"),
         }
     }
@@ -320,13 +320,14 @@ fn moved_faces_never_come_back() {
 }
 
 #[test]
-fn a_new_name_ends_the_undo_of_a_merge() {
+fn a_new_name_is_undone_and_not_the_merge_before() {
     let app = scanned(&TWO_PEOPLE);
     let engine = app.engine();
     let (first, second) = (app.name(1, "첫째"), app.name(4, "둘째"));
     let both = vec![Group::Person(first), Group::Person(second)];
     engine.merge_groups(both, Some(first)).unwrap();
     engine.create_person("둘째".into()).unwrap();
+    assert_eq!(engine.undo().unwrap().kind, ChangeKind::NewPerson);
     assert_eq!(code(engine.undo()), ErrorCode::NotFound);
     assert_eq!(app.found(first).0.len(), 6);
     engine.remove_name(first).unwrap();
@@ -334,6 +335,44 @@ fn a_new_name_ends_the_undo_of_a_merge() {
     // The merged group stays together without a name.
     app.add_photo(7, &[90.0]);
     assert_eq!(app.photos_in(app.group_of(1)), [1, 2, 3, 4, 5, 6]);
+}
+
+#[test]
+fn a_name_is_taken_off_again_also_after_another_search() {
+    let app = scanned(&TWO_PEOPLE);
+    let engine = app.engine();
+    let group = app.group_of(1);
+    let person = app.name(1, "첫째");
+    assert_eq!(engine.undo().unwrap().kind, ChangeKind::Name);
+    assert_eq!(app.group_of(1), group);
+    assert_eq!(engine.get_people().unwrap().people, []);
+    assert_eq!(app.count("SELECT count(*) FROM photo_person"), 0);
+
+    // The search makes the other groups again and leaves the step.
+    assert_eq!(app.name(1, "첫째"), person);
+    app.add_photo(7, &[1.5]);
+    assert_eq!(engine.get_last_change().unwrap().unwrap().kind, ChangeKind::Name);
+    engine.undo().unwrap();
+    assert_eq!(engine.get_people().unwrap().people, []);
+    assert_eq!(app.count("SELECT count(*) FROM photo_person"), 0);
+    app.scan();
+    assert_eq!(app.photos_in(app.group_of(1)), [1, 2, 3, 7]);
+}
+
+#[test]
+fn a_search_for_faces_leaves_the_decision_before() {
+    let app = library(&TWO_PEOPLE);
+    let engine = app.engine();
+    let date = "2020".parse().unwrap();
+    let decision = engine.set_dates(vec![PhotoId(1)], date, true).unwrap();
+    app.scan();
+    assert_eq!(engine.get_last_change().unwrap(), Some(decision));
+    assert_eq!(engine.undo().unwrap().kind, ChangeKind::Dates);
+    assert_eq!(
+        app.count("SELECT count(*) FROM photo WHERE human_date_start IS NOT NULL"),
+        0
+    );
+    assert_eq!(app.photos_in(app.group_of(1)), [1, 2, 3], "the faces stay");
 }
 
 #[test]
@@ -397,8 +436,21 @@ fn faces_can_be_deleted_with_or_without_the_names() {
             .set_person(vec![PhotoId(6)], first, Some(true))
             .unwrap();
         app.engine().back_up().unwrap();
-        assert!(app.files_with_face(1.0) >= 2);
-        app.engine().delete_faces(names_too).unwrap();
+        let database = app.folder.path().join("potoa.db");
+        let backup = fs::read_dir(app.folder.path().join("backups"))
+            .unwrap()
+            .next()
+            .unwrap();
+        let backup = backup.unwrap().path();
+        assert!(!app.engine().has_damaged_database().unwrap());
+        // As after a damage and an update.
+        for copy in ["potoa.db.damaged-1700000000000", "potoa.before-v2.db"] {
+            fs::copy(&backup, database.with_file_name(copy)).unwrap();
+        }
+        assert!(app.engine().has_damaged_database().unwrap());
+        assert!(app.files_with_face(1.0) >= 4);
+        assert_eq!(app.engine().delete_faces(names_too).unwrap(), [""; 0]);
+        assert!(!app.engine().has_damaged_database().unwrap());
         assert_eq!(app.files_with_face(1.0), 0);
         for table in ["face", "face_cluster", "face_scan", "face_question"] {
             assert_eq!(app.count(&format!("SELECT count(*) FROM {table}")), 0, "{table}");

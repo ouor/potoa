@@ -283,7 +283,8 @@ const slowly = () => new Promise((done) => setTimeout(done, 1200));
 function changedTag(kind: ChangeKind, tag: Tag, apply: () => void) {
   const before = { ...tag };
   apply();
-  return changed(kind, [], () => {}, { count: 1, back: () => Object.assign(tag, before) });
+  const back = () => Object.assign(tag, before);
+  return changed(kind, [], () => {}, { count: 1, back, about: tag.name });
 }
 
 function reword(tag: Tag, definition: TagDefinition) {

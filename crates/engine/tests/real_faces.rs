@@ -207,7 +207,7 @@ fn a_big_library_stays_usable() {
 
     let group = |index: usize| Group::Cluster(overview.unnamed[index].id);
     let start = Instant::now();
-    let NameOutcome::Named { person } = engine.name_group(group(0), "첫째".into()).unwrap() else {
+    let NameOutcome::Named { person, .. } = engine.name_group(group(0), "첫째".into()).unwrap() else {
         panic!("a free name");
     };
     time("name", start);

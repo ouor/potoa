@@ -90,7 +90,9 @@ fn settings_of_tags_are_undone_instead_of_the_decision_before() {
         decide(&app);
         let before = app.engine.list_tags().unwrap();
 
-        assert_eq!(step(&app), Change { kind, count: 1 });
+        let change = step(&app);
+        assert_eq!((change.kind, change.count), (kind, 1));
+        assert_eq!(app.engine.get_last_change().unwrap(), Some(change));
         assert_ne!(app.engine.list_tags().unwrap(), before);
         assert_eq!(app.engine.undo().unwrap().kind, kind);
         assert_eq!(app.engine.list_tags().unwrap(), before, "{kind:?}");
@@ -113,25 +115,94 @@ fn settings_that_were_like_that_are_no_step() {
     assert_eq!(app.engine.get_last_change().unwrap(), Some(decision));
 }
 
+fn names(app: &App) -> Vec<String> {
+    let people = app.engine.get_people().unwrap().people;
+    people.into_iter().map(|person| person.name).collect()
+}
+
+fn about(name: &str) -> Option<String> {
+    Some(name.to_owned())
+}
+
+#[test]
+fn names_and_new_people_are_undone() {
+    let (app, person) = app();
+    decide(&app);
+    let renamed = app
+        .engine
+        .name_group(Group::Person(person), "둘째".into())
+        .unwrap();
+    let NameOutcome::Named { change, .. } = renamed else {
+        panic!()
+    };
+    assert_eq!((change.kind, change.about), (ChangeKind::Name, about("둘째")));
+    let same = app
+        .engine
+        .name_group(Group::Person(person), "둘째".into())
+        .unwrap();
+    assert!(matches!(same, NameOutcome::Named { change, .. } if change.count == 0));
+    assert_eq!(app.engine.undo().unwrap().about, about("둘째"));
+    assert_eq!(names(&app), ["첫째"]);
+    assert!(app.engine.undo().is_err() && date_is_decided(&app), "one step");
+
+    app.engine.create_person("셋째".into()).unwrap();
+    assert_eq!(names(&app).len(), 2);
+    let undone = app.engine.undo().unwrap();
+    assert_eq!(
+        (undone.kind, undone.about),
+        (ChangeKind::NewPerson, about("셋째"))
+    );
+    assert_eq!(names(&app), ["첫째"]);
+    assert!(app.engine.undo().is_err() && date_is_decided(&app), "one step");
+}
+
+#[test]
+fn a_new_person_goes_together_with_the_photos() {
+    let (app, first) = app();
+    let third = app.engine.create_person("셋째".into()).unwrap();
+    let photos = vec![PhotoId(1), PhotoId(2)];
+    app.engine.set_person(photos.clone(), third, Some(true)).unwrap();
+    let undone = app.engine.undo().unwrap();
+    assert_eq!((undone.kind, undone.count), (ChangeKind::People, 2));
+    assert_eq!(undone.about, about("셋째"));
+    assert_eq!(names(&app), ["첫째"]);
+    assert_eq!(app.engine.get_photo(PHOTO).unwrap().people, []);
+
+    // Not when somebody else was put in, or later.
+    let third = app.engine.create_person("셋째".into()).unwrap();
+    app.engine.set_person(photos.clone(), first, Some(true)).unwrap();
+    app.engine.undo().unwrap();
+    assert_eq!(names(&app).len(), 2);
+    app.engine.set_person(photos, third, Some(true)).unwrap();
+    app.engine.undo().unwrap();
+    assert_eq!(names(&app).len(), 2);
+}
+
+#[test]
+fn a_change_says_what_it_was_about() {
+    let (app, person) = app();
+    let kind = tag(&app, "kind");
+    let value = Some(kind.values[0].id);
+    let change = app.engine.set_tag_value(vec![PHOTO], kind.id, value).unwrap();
+    assert_eq!(change.about, Some(kind.name));
+    let change = app.engine.set_person(vec![PHOTO], person, Some(true)).unwrap();
+    assert_eq!(change.about, about("첫째"));
+    assert_eq!(decide(&app).about, None);
+}
+
 #[test]
 fn a_decision_for_good_leaves_nothing_to_undo() {
     type Step = fn(&App, PersonId);
-    let steps: [(&str, Step); 6] = [
+    let steps: [(&str, Step); 4] = [
         ("create a tag", |app, _| {
             app.engine.create_tag(definition("컵", "컵인가?")).unwrap();
-        }),
-        ("name", |app, person| {
-            app.engine
-                .name_group(Group::Person(person), "둘째".into())
-                .unwrap();
         }),
         ("remove a name", |app, person| {
             app.engine.remove_name(person).unwrap()
         }),
-        ("create a person", |app, _| {
-            app.engine.create_person("셋째".into()).unwrap();
+        ("delete faces", |app, _| {
+            app.engine.delete_faces(false).unwrap();
         }),
-        ("delete faces", |app, _| app.engine.delete_faces(false).unwrap()),
         ("add and remove a folder", |app, _| {
             app.add(&app.photos());
             assert_eq!(app.engine.get_last_change().unwrap(), None);

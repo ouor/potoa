@@ -110,3 +110,80 @@ fn old_backups_go_and_none_means_nothing_to_restore() {
     assert_eq!(kept.len(), 3);
     assert_eq!((kept[1].made_at, kept[2].made_at), (4, 3));
 }
+
+/// A library with one of each copy the app makes, all with logs.
+fn with_copies(folder: &Path) -> (Store, Vec<String>) {
+    let store = Store::open(&folder.join("potoa.db")).unwrap();
+    fs::create_dir(folder.join("backups")).unwrap();
+    let ours = [
+        "potoa.before-v2.db",
+        "potoa.before-v13.db-wal",
+        "potoa.db.damaged-1700000000000",
+        "potoa.db.damaged-1700000000000-wal",
+        "potoa.db.damaged-1700000000000-shm",
+        "potoa.db.restoring",
+        "backups/potoa-1700000000000.db",
+        // The clock was wrong when this was made.
+        "backups/potoa-9900000000000.db",
+        "backups/unfinished.tmp-journal",
+    ];
+    for name in ours {
+        fs::write(folder.join(name), "faces").unwrap();
+    }
+    (store, ours.map(str::to_owned).to_vec())
+}
+
+#[test]
+fn the_only_copy_is_the_new_one_and_files_of_others_stay() {
+    let folder = tempfile::tempdir().unwrap();
+    let (store, ours) = with_copies(folder.path());
+    let others = [
+        "potoa.before-v2.db.bak",
+        "potoa.before-vacation.db",
+        "potoa.db.damaged-",
+        "potoa.db.damaged-1-copy",
+        "potoa.db.damaged-+1",
+        "my potoa.db.damaged-1",
+        "backups/potoa-01.db",
+        "backups/potoa-1 (2).db",
+        "backups/notes.txt",
+    ];
+    for name in others {
+        fs::write(folder.path().join(name), "not ours").unwrap();
+    }
+    fs::create_dir(folder.path().join("potoa.db.damaged-5")).unwrap();
+    assert!(backup::has_damaged(&store).unwrap());
+    assert!(backup::make_only(&store).unwrap().is_empty());
+    assert!(!backup::has_damaged(&store).unwrap());
+    for name in ours {
+        assert!(!folder.path().join(&name).exists(), "{name}");
+    }
+    for name in others {
+        assert!(folder.path().join(name).exists(), "{name}");
+    }
+    assert!(folder.path().join("potoa.db.damaged-5").exists());
+    let backups = backup::list(&folder.path().join("potoa.db")).unwrap();
+    assert_eq!(backups.len(), 1);
+    assert_ne!(backups[0].made_at, 9_900_000_000_000);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_copy_that_is_in_use_is_named_and_goes_the_next_time() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let folder = tempfile::tempdir().unwrap();
+    let (store, ours) = with_copies(folder.path());
+    let held = folder.path().join(&ours[2]);
+    let open = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&held)
+        .unwrap();
+    let left = backup::make_only(&store).unwrap();
+    assert!(left.iter().eq([&held]), "{left:?}");
+    assert!(!folder.path().join(&ours[0]).exists(), "the others are gone");
+    drop(open);
+    assert!(backup::make_only(&store).unwrap().is_empty());
+    assert!(!held.exists());
+}

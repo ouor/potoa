@@ -15,6 +15,9 @@
   let namesToo = $state(false);
   let working = $state(false);
   let names = $state(0);
+  let damaged = $state(false);
+  /** Copies that another program has open. */
+  let left = $state.raw<string[]>([]);
   let cancel = $state<HTMLElement | null>(null);
 
   const on = $derived(settings.current?.facesEnabled ?? true);
@@ -22,8 +25,11 @@
   async function ask() {
     namesToo = false;
     const people = await attempt(commands.getPeople());
-    if (!people) return;
+    const kept = await attempt(commands.hasDamagedDatabase());
+    if (!people || kept === undefined) return;
     names = people.people.length;
+    damaged = kept;
+    left = [];
     asks = true;
   }
 
@@ -32,9 +38,11 @@
     const done = await attempt(commands.deleteFaces(namesToo));
     working = false;
     if (done === undefined) return;
-    asks = false;
     library.changed(true);
     ondeleted();
+    left = done;
+    if (left.length > 0) return;
+    asks = false;
     say("얼굴 정보를 모두 지웠어요. 사진 파일은 그대로예요");
   }
 </script>
@@ -71,6 +79,7 @@
   <ul class="facts">
     <li>앱이 찾은 얼굴, 사람 묶음, “같은 사람인가요?”에 한 답이 사라져요</li>
     <li>얼굴 정보가 든 이전 백업도 함께 지우고, 백업은 지금 상태로 새로 하나만 남겨요</li>
+    {#if damaged}<li>손상돼서 따로 보관해 둔 앱 정보도 지워요</li>{/if}
     {#if names > 0}
       <li>
         {namesToo
@@ -84,6 +93,15 @@
     <Checkbox checked={namesToo} disabled={working} onchange={(next) => (namesToo = next)}>
       <b>붙인 이름과 직접 정한 인물도 지우기</b>
     </Checkbox>
+  {/if}
+  {#if left.length > 0}
+    <div role="alert">
+      <b>얼굴 정보가 든 파일 {count(left.length)}개를 지우지 못했어요.</b>
+      파일을 쓰고 있는 프로그램을 닫고 다시 지워 주세요
+      <ul class="facts">
+        {#each left as path (path)}<li>{path}</li>{/each}
+      </ul>
+    </div>
   {/if}
   {#snippet actions()}
     <Button bind:ref={cancel} disabled={working} onclick={() => (asks = false)}>취소</Button>

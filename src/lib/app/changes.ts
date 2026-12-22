@@ -37,6 +37,10 @@ export function undoneText({ kind, count }: Pick<Change, "kind" | "count">): str
       return "옮긴 얼굴을 되돌렸어요";
     case "pairAnswer":
       return "같은 사람인지 한 답을 되돌렸어요";
+    case "name":
+      return "이름을 전으로 되돌렸어요";
+    case "newPerson":
+      return "새로 만든 사람을 없앴어요";
     case "tagEnabled":
       return "태그 켜기·끄기를 되돌렸어요";
     case "strictness":

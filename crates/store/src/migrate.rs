@@ -3,6 +3,8 @@ use std::path::Path;
 use rusqlite::Connection;
 use rusqlite_migration::{M, Migrations};
 
+use crate::backup::BEFORE_UPDATE;
+
 /// Never edit a released migration. Add the next file and list it here.
 const STEPS: &[M<'_>] = &[
     M::up(include_str!("../migrations/0001_initial.sql")).foreign_key_check(),
@@ -27,7 +29,7 @@ pub fn run(connection: &mut Connection, path: &Path) -> Result<(), MigrateError>
         return Err(MigrateError::TooNew);
     }
     if current > 0 && current < STEPS.len() {
-        let copy = path.with_extension(format!("before-v{}.db", STEPS.len()));
+        let copy = path.with_extension(format!("{BEFORE_UPDATE}{}.db", STEPS.len()));
         connection.backup(rusqlite::MAIN_DB, copy, None::<fn(rusqlite::backup::Progress)>)?;
     }
     MIGRATIONS.to_latest(connection).map_err(MigrateError::Failed)

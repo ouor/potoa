@@ -16,9 +16,15 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use specta_typescript::Number;
 
-use crate::{Store, StoreError, now_ms, open_reader};
+use crate::{Store, StoreError, lock, now_ms, open_reader};
 
 const KEEP: usize = 3;
+/// Followed by the moment.
+const DAMAGED: &str = ".damaged-";
+const RESTORING: &str = ".restoring";
+const UNFINISHED: &str = "unfinished.tmp";
+/// Instead of the extension, followed by the version and ".db".
+pub(crate) const BEFORE_UPDATE: &str = "before-v";
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -31,17 +37,9 @@ pub struct Backup {
 
 /// Newest first.
 pub fn list(database: &Path) -> AppResult<Vec<Backup>> {
-    let entries = match fs::read_dir(folder(database)) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(file_error(&error)),
-    };
-    let mut backups: Vec<Backup> = entries
-        .filter_map(|entry| {
-            let name = entry.ok()?.file_name().into_string().ok()?;
-            let made_at = name.strip_prefix("potoa-")?.strip_suffix(".db")?.parse().ok()?;
-            Some(Backup { made_at })
-        })
+    let mut backups: Vec<Backup> = files_in(&folder(database))?
+        .iter()
+        .filter_map(|(name, _)| number_in(name, "potoa-", ".db").map(|made_at| Backup { made_at }))
         .collect();
     backups.sort_by_key(|backup| std::cmp::Reverse(backup.made_at));
     Ok(backups)
@@ -50,6 +48,7 @@ pub fn list(database: &Path) -> AppResult<Vec<Backup>> {
 /// Makes the copy of the day when the last one is older, and deletes the oldest. A
 /// damaged database never replaces a good copy.
 pub fn make_if_due(store: &Store) -> AppResult<()> {
+    let _alone = lock(&store.copying);
     let backups = list(&store.path)?;
     let now = now_ms();
     // A copy from the future means that the clock was wrong; do not wait for it.
@@ -59,26 +58,98 @@ pub fn make_if_due(store: &Store) -> AppResult<()> {
     {
         return Ok(());
     }
-    make(store, KEEP)
-}
-
-/// Replaces all copies by a new one, after something was deleted for good.
-pub fn make_only(store: &Store) -> AppResult<()> {
-    store.empty_log()?;
-    make(store, 1)
-}
-
-fn make(store: &Store, keep: usize) -> AppResult<()> {
-    fs::create_dir_all(folder(&store.path)).map_err(|e| file_error(&e))?;
-    let unfinished = folder(&store.path).join("unfinished.tmp");
-    remove(&unfinished)?;
-    copy(&store.path, &unfinished)?;
-    let finished = file(&store.path, Backup { made_at: now_ms() });
-    fs::rename(&unfinished, finished).map_err(|e| file_error(&e))?;
-    for old in list(&store.path)?.into_iter().skip(keep) {
+    make(store)?;
+    for old in list(&store.path)?.into_iter().skip(KEEP) {
         remove(&file(&store.path, old))?;
     }
     Ok(())
+}
+
+/// Replaces all copies by a new one, after something was deleted for good. Damaged
+/// databases and copies from before an update go too. Returns the files that are still
+/// there: only without any is it gone.
+pub fn make_only(store: &Store) -> AppResult<Vec<PathBuf>> {
+    let _alone = lock(&store.copying);
+    store.empty_log()?;
+    let new = make(store)?;
+    let mut old = copies(&store.path)?;
+    old.retain(|path| *path != new && remove(path).is_err());
+    Ok(old)
+}
+
+/// Whether a damaged database was set aside. Its owner may still hope to rescue it.
+pub fn has_damaged(store: &Store) -> AppResult<bool> {
+    let files = files_in(parent(&store.path))?;
+    let damaged = prefix(&store.path, DAMAGED);
+    Ok(files
+        .iter()
+        .any(|(name, _)| number_in(name, &damaged, "").is_some()))
+}
+
+fn make(store: &Store) -> AppResult<PathBuf> {
+    fs::create_dir_all(folder(&store.path)).map_err(|e| file_error(&e))?;
+    let unfinished = folder(&store.path).join(UNFINISHED);
+    remove(&unfinished)?;
+    copy(&store.path, &unfinished)?;
+    let finished = file(&store.path, Backup { made_at: now_ms() });
+    fs::rename(&unfinished, &finished).map_err(|e| file_error(&e))?;
+    Ok(finished)
+}
+
+/// Every copy the app ever makes of the database, by the exact form of its name: other
+/// files in the folder are not ours to delete.
+fn copies(database: &Path) -> AppResult<Vec<PathBuf>> {
+    let damaged = prefix(database, DAMAGED);
+    let restoring = prefix(database, RESTORING);
+    let before_update = database.with_extension(BEFORE_UPDATE);
+    let before_update = before_update.file_name().unwrap_or_default().to_string_lossy();
+    let is_beside = |name: &str| {
+        name == restoring
+            || number_in(name, &damaged, "").is_some()
+            || number_in(name, &before_update, ".db").is_some()
+    };
+    let is_backup = |name: &str| name == UNFINISHED || number_in(name, "potoa-", ".db").is_some();
+    // SQLite leaves files of its own after a crash.
+    let without_log = |name: &str| {
+        let logs = ["-wal", "-shm", "-journal"];
+        let database = logs.iter().find_map(|log| name.strip_suffix(log));
+        database.unwrap_or(name).to_owned()
+    };
+    let beside = files_in(parent(database))?;
+    let beside = beside
+        .into_iter()
+        .filter(|(name, _)| is_beside(&without_log(name)));
+    let backups = files_in(&folder(database))?;
+    let backups = backups
+        .into_iter()
+        .filter(|(name, _)| is_backup(&without_log(name)));
+    Ok(beside.chain(backups).map(|(_, path)| path).collect())
+}
+
+/// Names and paths. A folder that does not exist has none.
+fn files_in(folder: &Path) -> AppResult<Vec<(String, PathBuf)>> {
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(file_error(&error)),
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| file_error(&e))?;
+        if entry.file_type().is_ok_and(|kind| kind.is_file())
+            && let Ok(name) = entry.file_name().into_string()
+        {
+            files.push((name, entry.path()));
+        }
+    }
+    Ok(files)
+}
+
+/// The number between the two, written as the app writes it.
+fn number_in(name: &str, before: &str, after: &str) -> Option<i64> {
+    let digits = name.strip_prefix(before)?.strip_suffix(after)?;
+    let number: i64 = digits.parse().ok()?;
+    (number >= 0 && number.to_string() == digits).then_some(number)
 }
 
 fn copy(database: &Path, target: &Path) -> AppResult<()> {
@@ -141,7 +212,7 @@ pub(crate) fn finish_replacement(database: &Path) -> AppResult<()> {
     if wish == START_NEW {
         set_aside(database)?;
     } else if let Some(newest) = list(database)?.first() {
-        let ready = with_suffix(database, ".restoring");
+        let ready = with_suffix(database, RESTORING);
         fs::copy(file(database, *newest), &ready).map_err(|e| file_error(&e))?;
         set_aside(database)?;
         fs::rename(ready, database).map_err(|e| file_error(&e))?;
@@ -151,7 +222,7 @@ pub(crate) fn finish_replacement(database: &Path) -> AppResult<()> {
 
 /// The log goes too: it belongs to the damaged file and would spoil the next one.
 fn set_aside(database: &Path) -> AppResult<()> {
-    let damaged = with_suffix(database, &format!(".damaged-{}", now_ms()));
+    let damaged = with_suffix(database, &format!("{DAMAGED}{}", now_ms()));
     for suffix in ["", "-wal", "-shm"] {
         let (from, to) = (with_suffix(database, suffix), with_suffix(&damaged, suffix));
         match fs::rename(from, to) {
@@ -160,6 +231,19 @@ fn set_aside(database: &Path) -> AppResult<()> {
         }
     }
     Ok(())
+}
+
+fn parent(database: &Path) -> &Path {
+    database.parent().unwrap_or(Path::new("."))
+}
+
+/// How the names of files begin that belong to the database.
+fn prefix(database: &Path, suffix: &str) -> String {
+    let name = with_suffix(database, suffix);
+    name.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn folder(database: &Path) -> PathBuf {

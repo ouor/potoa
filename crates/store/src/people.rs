@@ -133,6 +133,13 @@ fn check_name(db: &Transaction<'_>, name: &str) -> StoreResult<(String, Option<P
 
 /// A person without faces. `name` must be free.
 pub fn create(db: &Transaction<'_>, name: &str) -> StoreResult<PersonId> {
+    let person = add(db, name)?;
+    let before = Before::PersonName { person, name: None };
+    undo::record(db, ChangeKind::NewPerson, 1, &[before])?;
+    Ok(person)
+}
+
+fn add(db: &Transaction<'_>, name: &str) -> StoreResult<PersonId> {
     let (name, owner) = check_name(db, name)?;
     if owner.is_some() {
         return Err(AppError::invalid("name", problem::TAKEN).into());
@@ -141,9 +148,9 @@ pub fn create(db: &Transaction<'_>, name: &str) -> StoreResult<PersonId> {
     Ok(PersonId(db.last_insert_rowid() as u32))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Naming {
-    Named(PersonId),
+    Named(PersonId, Change),
     /// Somebody else has this name, and nothing changed.
     Taken(PersonId),
 }
@@ -157,23 +164,31 @@ pub fn name_group(db: &Transaction<'_>, group: Group, name: &str) -> StoreResult
     {
         return Ok(Naming::Taken(owner));
     }
-    let person = match group {
+    let (person, before) = match group {
         Group::Person(person) => {
-            db.execute(
-                "UPDATE person SET name = ?2 WHERE id = ?1",
-                params![person.0, name],
-            )?;
-            person
+            let old = name_of(db, person)?;
+            if old == name {
+                return Ok(Naming::Named(person, undo::record(db, ChangeKind::Name, 0, &[])?));
+            }
+            put_name(db, person, Some(&name))?;
+            let name = Some(old);
+            (person, vec![Before::PersonName { person, name }])
         }
         Group::Cluster(cluster) => {
-            let person = create(db, &name)?;
+            let person = add(db, &name)?;
             put_person(db, cluster, Some(person))?;
             update_questions(db)?;
             rebuild_people(db, &[cluster])?;
-            person
+            let new = Before::PersonName { person, name: None };
+            let unnamed = Before::Cluster {
+                cluster,
+                person: None,
+            };
+            (person, vec![new, unnamed])
         }
     };
-    Ok(Naming::Named(person))
+    let change = undo::record(db, ChangeKind::Name, 1, &before)?;
+    Ok(Naming::Named(person, change))
 }
 
 /// Forgets the person and what the user decided about them in photos. The faces stay
@@ -210,20 +225,21 @@ pub(crate) fn put_person(
     Ok(())
 }
 
-/// Puts back a person that a change deleted, or deletes one that it made.
+/// Gives the person this name, also when a change deleted them, or deletes them.
 pub(crate) fn put_name(db: &Transaction<'_>, person: PersonId, name: Option<&str>) -> StoreResult<()> {
     let Some(name) = name else {
         db.execute("DELETE FROM person WHERE id = ?1", [person.0])?;
         return Ok(());
     };
     let is_used = db
-        .prepare("SELECT 1 FROM person WHERE id = ?1 OR name = ?2")?
+        .prepare("SELECT 1 FROM person WHERE id <> ?1 AND name = ?2")?
         .exists(params![person.0, name])?;
     if is_used {
         return Err(AppError::new(ErrorCode::Stale, "the name was given to somebody else").into());
     }
     db.execute(
-        "INSERT INTO person (id, name) VALUES (?1, ?2)",
+        "INSERT INTO person (id, name) VALUES (?1, ?2)
+         ON CONFLICT (id) DO UPDATE SET name = excluded.name",
         params![person.0, name],
     )?;
     Ok(())
@@ -433,7 +449,7 @@ pub fn move_faces(db: &Transaction<'_>, faces: &[FaceId], target: &FaceTarget) -
             Some(*id)
         }
         FaceTarget::NewPerson { name } => {
-            let person = create(db, name)?;
+            let person = add(db, name)?;
             before.push(Before::PersonName { person, name: None });
             Some(person)
         }

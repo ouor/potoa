@@ -69,7 +69,8 @@ export const commands = {
 	moveFaces: (faces: FaceId[], target: FaceTarget, options?: InvokeOptions) => typedError<Change, AppError>(__TAURI_INVOKE("move_faces", { faces, target }, options)),
 	nextPairQuestion: (options?: InvokeOptions) => typedError<PairQuestion | null, AppError>(__TAURI_INVOKE("next_pair_question", undefined, options)),
 	answerPairQuestion: (clusters: [ClusterId, ClusterId], answer: PairAnswer, options?: InvokeOptions) => typedError<Change, AppError>(__TAURI_INVOKE("answer_pair_question", { clusters, answer }, options)),
-	deleteFaces: (namesToo: boolean, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("delete_faces", { namesToo }, options)),
+	hasDamagedDatabase: (options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("has_damaged_database", undefined, options)),
+	deleteFaces: (namesToo: boolean, options?: InvokeOptions) => typedError<string[], AppError>(__TAURI_INVOKE("delete_faces", { namesToo }, options)),
 	previewSave: (target: SaveTarget, options: SaveOptions, _options?: InvokeOptions) => typedError<SavePreview, AppError>(__TAURI_INVOKE("preview_save", { target, options }, _options)),
 	startSave: (preview: SavePreviewId, options?: InvokeOptions) => typedError<JobId, AppError>(__TAURI_INVOKE("start_save", { preview }, options)),
 	retrySave: (run: SaveRunId, options?: InvokeOptions) => typedError<JobId, AppError>(__TAURI_INVOKE("retry_save", { run }, options)),
@@ -216,9 +217,18 @@ export type Change = {
 	kind: ChangeKind,
 	/**  Photos, faces, groups or tags that changed. 0: nothing did, and there is nothing to undo. */
 	count: number,
+	/**
+	 *  The tag or person it was about, by the present name. `None`: several, or groups,
+	 *  dates and answers, where a name would not tell what happened.
+	 */
+	about?: string | null,
 };
 
 export type ChangeKind = "tags" | "people" | "dates" | "review" | "merge" | "split" | "pairAnswer" | 
+/**  A group got a name, or a person another one. */
+"name" | 
+/**  Also when the new person was put into photos right after. */
+"newPerson" | 
 /**  A tag was switched on or off. */
 "tagEnabled" | "strictness" | 
 /**  Other words for a tag: its question, criteria, name, scope or values. */
@@ -448,7 +458,9 @@ problem?: ErrorCode | null;
 /**  For `DiskFull`: what is missing now for all downloads that stopped because of it. */
 shortage?: DiskShortage | null } | { type: "ready" };
 
-export type NameOutcome = { type: "named"; person: PersonId } | 
+export type NameOutcome = 
+/**  `change.count` is 0 when the person had this name already. */
+{ type: "named"; person: PersonId; change: Change } | 
 /**  Someone has that name. Merge with `merge_groups` after asking. */
 { type: "taken"; by: PersonId };
 

@@ -29,6 +29,9 @@ pub struct Change {
     pub kind: ChangeKind,
     /// Photos, faces, groups or tags that changed. 0: nothing did, and there is nothing to undo.
     pub count: u32,
+    /// The tag or person it was about, by the present name. `None`: several, or groups,
+    /// dates and answers, where a name would not tell what happened.
+    pub about: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -41,6 +44,10 @@ pub enum ChangeKind {
     Merge,
     Split,
     PairAnswer,
+    /// A group got a name, or a person another one.
+    Name,
+    /// Also when the new person was put into photos right after.
+    NewPerson,
     /// A tag was switched on or off.
     TagEnabled,
     Strictness,
@@ -57,6 +64,8 @@ impl Words for ChangeKind {
         (Self::Merge, "merge"),
         (Self::Split, "split"),
         (Self::PairAnswer, "pair_answer"),
+        (Self::Name, "name"),
+        (Self::NewPerson, "new_person"),
         (Self::TagEnabled, "tag_enabled"),
         (Self::Strictness, "strictness"),
         (Self::Question, "question"),
@@ -141,10 +150,12 @@ pub fn record(db: &Transaction<'_>, kind: ChangeKind, count: usize, items: &[Bef
     let change = Change {
         kind,
         count: count as u32,
+        about: about(db, kind, items)?,
     };
     if items.is_empty() {
         return Ok(change);
     }
+    let made = person_just_made(db, items)?;
     db.execute(
         "INSERT INTO change_batch (kind, count, at) VALUES (?1, ?2, ?3)",
         params![Db(kind), change.count, now_ms()],
@@ -153,29 +164,92 @@ pub fn record(db: &Transaction<'_>, kind: ChangeKind, count: usize, items: &[Bef
     // Only one step can be taken back, so older ones are useless.
     db.execute("DELETE FROM change_batch WHERE id < ?1", [batch])?;
     let mut insert = db.prepare("INSERT INTO change_item (batch_id, seq, before) VALUES (?1, ?2, ?3)")?;
-    for (seq, item) in items.iter().enumerate() {
+    for (seq, item) in made.iter().chain(items).enumerate() {
         insert.execute(params![batch, seq as i64, serde_json::to_string(item)?])?;
     }
     Ok(change)
 }
 
+/// Whoever picks a new name for photos makes the person first and puts them in then. For
+/// the user this is one step, so undo has to take back both.
+fn person_just_made(db: &Transaction<'_>, items: &[Before]) -> StoreResult<Option<Before>> {
+    let Some((batch, ChangeKind::NewPerson, _)) = last_batch(db)? else {
+        return Ok(None);
+    };
+    let made = items_of(db, batch)?.pop();
+    Ok(made.filter(|made| {
+        let new = subject(made);
+        items
+            .iter()
+            .any(|item| matches!(item, Before::Person { .. }) && subject(item) == new)
+    }))
+}
+
+#[derive(PartialEq)]
+enum Subject {
+    Tag(TagId),
+    Person(PersonId),
+}
+
+fn subject(item: &Before) -> Option<Subject> {
+    match item {
+        Before::Tag { tag, .. }
+        | Before::SampleCheck { tag, .. }
+        | Before::TagEnabled { tag, .. }
+        | Before::Strictness { tag, .. }
+        | Before::Question { tag, .. } => Some(Subject::Tag(*tag)),
+        Before::Person { person, .. } | Before::PersonName { person, .. } => Some(Subject::Person(*person)),
+        _ => None,
+    }
+}
+
+fn about(db: &Transaction<'_>, kind: ChangeKind, items: &[Before]) -> StoreResult<Option<String>> {
+    if is_about_groups(kind) {
+        return Ok(None);
+    }
+    let mut subjects = items.iter().filter_map(subject);
+    let Some(first) = subjects.next() else {
+        return Ok(None);
+    };
+    if subjects.any(|other| other != first) {
+        return Ok(None);
+    }
+    let (table, id) = match first {
+        Subject::Tag(tag) => ("tag", tag.0),
+        Subject::Person(person) => ("person", person.0),
+    };
+    let name = db
+        .prepare_cached(&format!("SELECT name FROM {table} WHERE id = ?1"))?
+        .query_row([id], |row| row.get(0))
+        .optional()?;
+    Ok(name)
+}
+
+fn is_about_groups(kind: ChangeKind) -> bool {
+    matches!(
+        kind,
+        ChangeKind::Merge | ChangeKind::Split | ChangeKind::PairAnswer
+    )
+}
+
 /// The step that [`undo`] would take back.
 pub fn last(db: &Transaction<'_>) -> StoreResult<Option<Change>> {
-    Ok(last_batch(db)?.map(|(_, change)| change))
+    let Some((batch, kind, count)) = last_batch(db)? else {
+        return Ok(None);
+    };
+    let about = about(db, kind, &items_of(db, batch)?)?;
+    Ok(Some(Change { kind, count, about }))
 }
 
 /// Takes the last step back and returns it with the restored items. `None`: there is no
 /// step, or it was taken back already.
 pub fn undo(db: &Transaction<'_>) -> StoreResult<Option<(Change, Vec<Before>)>> {
-    let Some((batch, change)) = last_batch(db)? else {
+    let Some((batch, kind, count)) = last_batch(db)? else {
         return Ok(None);
     };
-    let items = db
-        .prepare("SELECT before FROM change_item WHERE batch_id = ?1 ORDER BY seq DESC")?
-        .query_and_then([batch], |row| -> StoreResult<Before> {
-            Ok(serde_json::from_str(&row.get::<_, String>(0)?)?)
-        })?
-        .collect::<StoreResult<Vec<_>>>()?;
+    let items = items_of(db, batch)?;
+    // Before the names change.
+    let about = about(db, kind, &items)?;
     let mut tag_photos = Vec::new();
     for item in &items {
         match item {
@@ -236,10 +310,7 @@ pub fn undo(db: &Transaction<'_>) -> StoreResult<Option<(Change, Vec<Before>)>> 
         let photos: Vec<PhotoId> = group.iter().map(|(_, photo)| *photo).collect();
         tags::rebuild_tag(db, group[0].0, Photos::Only(&photos))?;
     }
-    if matches!(
-        change.kind,
-        ChangeKind::Merge | ChangeKind::Split | ChangeKind::PairAnswer
-    ) {
+    if is_about_groups(kind) || kind == ChangeKind::Name {
         faces::update_questions(db)?;
     }
     rebuild_people(db, &items)?;
@@ -247,7 +318,7 @@ pub fn undo(db: &Transaction<'_>) -> StoreResult<Option<(Change, Vec<Before>)>> 
         "UPDATE change_batch SET undone_at = ?2 WHERE id = ?1",
         params![batch, now_ms()],
     )?;
-    Ok(Some((change, items)))
+    Ok(Some((Change { kind, count, about }, items)))
 }
 
 /// Brings the people of all photos up to date that these items are about.
@@ -288,18 +359,22 @@ pub(crate) fn forget_groups(db: &Transaction<'_>) -> StoreResult<()> {
     Ok(())
 }
 
-fn last_batch(db: &Transaction<'_>) -> StoreResult<Option<(i64, Change)>> {
+/// In the order to put them back.
+fn items_of(db: &Transaction<'_>, batch: i64) -> StoreResult<Vec<Before>> {
+    db.prepare("SELECT before FROM change_item WHERE batch_id = ?1 ORDER BY seq DESC")?
+        .query_and_then([batch], |row| {
+            Ok(serde_json::from_str(&row.get::<_, String>(0)?)?)
+        })?
+        .collect()
+}
+
+/// Its id, kind and count.
+fn last_batch(db: &Transaction<'_>) -> StoreResult<Option<(i64, ChangeKind, u32)>> {
     let batch = db
         .query_row(
             "SELECT id, kind, count FROM change_batch WHERE undone_at IS NULL ORDER BY id DESC LIMIT 1",
             [],
-            |row| {
-                let change = Change {
-                    kind: row.get::<_, Db<ChangeKind>>(1)?.0,
-                    count: row.get(2)?,
-                };
-                Ok((row.get(0)?, change))
-            },
+            |row| Ok((row.get(0)?, row.get::<_, Db<ChangeKind>>(1)?.0, row.get(2)?)),
         )
         .optional()?;
     Ok(batch)

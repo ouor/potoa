@@ -150,7 +150,8 @@ commands! {
     move_faces(faces: Vec<FaceId>, target: FaceTarget) -> Change;
     next_pair_question() -> Option<PairQuestion>;
     answer_pair_question(clusters: [ClusterId; 2], answer: PairAnswer) -> Change;
-    delete_faces(names_too: bool) -> ();
+    has_damaged_database() -> bool;
+    delete_faces(names_too: bool) -> Vec<String>;
 
     // save
     preview_save(target: SaveTarget, options: SaveOptions) -> SavePreview;
