@@ -68,7 +68,7 @@
           </EmptyState>
         {:else}
           <div class="title">
-            <h1>{photoCount(trial.size)}으로 시험하고 있어요</h1>
+            <h1>{photoCount(trial.job?.total ?? trial.size)}으로 시험하고 있어요</h1>
             <p class="sub">끝나면 AI가 헷갈린 사진만 골라 물어볼게요</p>
           </div>
           <TrialProgress tag={maker.id} />

@@ -44,6 +44,13 @@
 
   $effect(() => bringButtons("trial"));
 
+  /** Fewer photos than the button said, for a tag that looks at ordinary photos only. */
+  const leavesOut = $derived(
+    typeof job?.total === "number" &&
+      job.total < trial.size &&
+      library.tags.find(({ id }) => id === tag)?.scope === "ordinaryPhotos",
+  );
+
   /** From the 20th photo on, at the speed of this PC (RUN-13). */
   const left = $derived(job?.secondsLeft ?? null);
   const hasMore = $derived((library.summary?.photos ?? 0) > trial.size);
@@ -74,6 +81,9 @@
       {#if left !== null && !words}<span class="sub end">{leftText(left)}</span>{/if}
     </div>
     <ProgressBar value={job.done} max={job.total ?? trial.size} label="시험" />
+    {#if leavesOut}
+      <p class="sub">{photoCount(trial.size)} 가운데 스크린샷과 문서는 빼고 시험해요</p>
+    {/if}
     {#if tag === null && hasMore}
       <p class="sub">
         {#if all === null}
