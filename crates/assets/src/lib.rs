@@ -169,4 +169,55 @@ mod tests {
         }
         assert!(assets.downloadable(AssetId::ExifTool).is_err());
     }
+
+    /// A file that is there is taken for the right one, so a path means one file for ever.
+    /// Another version gets another path (put the version in it) and a line here. Never
+    /// change or remove a line: somebody may still have the file.
+    #[test]
+    fn a_path_never_gets_another_file() {
+        let files = [
+            (
+                "bin/llama-vulkan/llama-server.exe",
+                "9e1bf188ad916d7968794ff4db9ff5e980a570c6f80bdcb327534c23945c96bd",
+            ),
+            (
+                "bin/exiftool/exiftool-13.70_64/exiftool.exe",
+                "e57d6ad01bbfe958f42fecdf9d5ff9aaa8ab6307910fc7a9fef0a34454fabd77",
+            ),
+            (
+                "bin/onnxruntime/onnxruntime.dll",
+                "6871ccbc97f3d5bdb4095a1dcec33aa78d56f6ed8de5980ef5fa1d9f2e7c679a",
+            ),
+            (
+                "faces/yunet-2026may.onnx",
+                "ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0",
+            ),
+            (
+                "faces/sface.onnx",
+                "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
+            ),
+            (
+                "geo/places.json",
+                "0dabff1506d81a0de6f17add068bdbcf40853136b048714913f50ac816b01850",
+            ),
+            (
+                "models/d1-2B-Q4_K_M.gguf",
+                "cffbc50726df43a4e398253e160e3ea1f36ae9c8707082eabe1744016f97220a",
+            ),
+            (
+                "models/mmproj-d1-2B-Q8_0.gguf",
+                "577bf3ff355e0d68c3c6e06897e4aa3554b371114e063aabc8c8839fc2f3eecc",
+            ),
+            (
+                "models/Qwen3.5-2B-Q4_K_M.gguf",
+                "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+            ),
+        ];
+        for entry in Assets::new(Path::new(""), Path::new("")).unwrap().entries {
+            let file = (entry.path.to_str().unwrap(), entry.sha256.as_deref().unwrap());
+            assert!(files.contains(&file), "a new path for {}", entry.name);
+        }
+        let paths: std::collections::HashSet<_> = files.iter().map(|(path, _)| path).collect();
+        assert_eq!(paths.len(), files.len());
+    }
 }
