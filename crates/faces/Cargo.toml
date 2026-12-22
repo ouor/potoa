@@ -13,3 +13,6 @@ workspace = true
 [dependencies]
 potoa-core.workspace = true
 ort.workspace = true
+
+[dev-dependencies]
+image.workspace = true

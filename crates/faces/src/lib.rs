@@ -1,17 +1,36 @@
 //! YuNet finds faces, SFace describes them. Both run on the CPU.
+//!
+//! The numbers around the models follow OpenCV's `FaceDetectorYN` and `FaceRecognizerSF`:
+//! the grouping scores were measured with those (SPIKE.md).
 
-use std::path::Path;
+mod align;
+mod detect;
 
-use ort::{environment::Environment, session::Session};
-use potoa_core::{
-    AppError, AppResult, ErrorCode,
-    ports::{DetectedFace, FaceAnalyzer, RgbImage},
+use std::{
+    path::Path,
+    sync::{Mutex, PoisonError},
 };
 
+use ort::{environment::Environment, session::Session, value::TensorRef};
+use potoa_core::{
+    AppError, AppResult, ErrorCode,
+    faces::{DIMENSIONS, Embedding},
+    ports::{DetectedFace, FaceAnalyzer, FaceBox, RgbImage},
+};
+
+/// Smaller faces say too little about who it is.
+const SMALLEST: f32 = 32.0;
+/// More make single photos faster, but the PC is not ours alone.
+const THREADS: usize = 4;
+
 pub struct FaceModels {
-    _detector: Session,
-    _recognizer: Session,
+    sessions: Mutex<Sessions>,
     _environment: Environment,
+}
+
+struct Sessions {
+    detector: Session,
+    recognizer: Session,
 }
 
 impl FaceModels {
@@ -25,23 +44,71 @@ impl FaceModels {
             .map_err(|_| failed("environment"))?;
         let open = |model: &Path| {
             Session::builder(&environment)
-                .and_then(|mut builder| builder.commit_from_file(model))
+                .map_err(|_| failed("session"))?
+                .with_intra_threads(THREADS)
+                .map_err(|_| failed("threads"))?
+                // Waiting threads would keep the cores busy between photos.
+                .with_intra_op_spinning(false)
+                .map_err(|_| failed("threads"))?
+                .commit_from_file(model)
                 .map_err(|_| failed("model file"))
         };
         Ok(Self {
-            _detector: open(detector)?,
-            _recognizer: open(recognizer)?,
+            sessions: Mutex::new(Sessions {
+                detector: open(detector)?,
+                recognizer: open(recognizer)?,
+            }),
             _environment: environment,
         })
     }
 }
 
 impl FaceAnalyzer for FaceModels {
-    fn analyze(&self, _: &RgbImage) -> AppResult<Vec<DetectedFace>> {
-        Err(AppError::not_implemented("faces.analyze"))
+    fn analyze(&self, photo: &RgbImage) -> AppResult<Vec<DetectedFace>> {
+        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        let (width, height) = (photo.width as f32, photo.height as f32);
+        let mut faces = detect::faces(&mut sessions.detector, photo)?;
+        faces.retain(|face| face.width.min(face.height) >= SMALLEST);
+        faces
+            .into_iter()
+            .map(|face| {
+                Ok(DetectedFace {
+                    area: FaceBox {
+                        left: face.left / width,
+                        top: face.top / height,
+                        width: face.width / width,
+                        height: face.height / height,
+                    },
+                    score: face.score,
+                    embedding: describe(&mut sessions.recognizer, &align::crop(photo, &face.points))?,
+                })
+            })
+            .collect()
     }
 }
 
-fn failed(what: &str) -> AppError {
+fn describe(recognizer: &mut Session, crop: &[f32]) -> AppResult<Embedding> {
+    let side = align::SIDE as i64;
+    let input = TensorRef::from_array_view(([1, 3, side, side], crop)).map_err(|_| failed("face input"))?;
+    let outputs = recognizer
+        .run(ort::inputs!["data" => input])
+        .map_err(|_| failed("recognizer"))?;
+    let (_, values) = outputs["fc1"]
+        .try_extract_tensor::<f32>()
+        .map_err(|_| failed("recognizer output"))?;
+    let mut vector: Box<[f32; DIMENSIONS]> = values
+        .to_vec()
+        .into_boxed_slice()
+        .try_into()
+        .map_err(|_| failed("face vector"))?;
+    let length = vector.iter().map(|value| value * value).sum::<f32>().sqrt();
+    if !length.is_normal() {
+        return Err(failed("face vector"));
+    }
+    vector.iter_mut().for_each(|value| *value /= length);
+    Ok(Embedding(vector))
+}
+
+pub(crate) fn failed(what: &str) -> AppError {
     AppError::new(ErrorCode::ModelFailed, format!("face models: {what}"))
 }
