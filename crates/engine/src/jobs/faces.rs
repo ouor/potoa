@@ -178,6 +178,7 @@ impl Work for FindFaces {
             position: self.queue.front().map(position),
             skipped: self.skipped.count(),
             files_changed: self.skipped.has_changed_files(),
+            tag: None,
         }
     }
 }

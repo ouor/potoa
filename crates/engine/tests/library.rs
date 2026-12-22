@@ -6,7 +6,7 @@ mod library_app;
 
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     thread,
     time::{Duration, Instant},
@@ -185,8 +185,18 @@ fn an_original_that_a_lost_save_left_behind_is_not_forgotten() {
     assert_eq!(problems.len(), 2);
     assert!(problems.iter().all(|file| file.code == ErrorCode::OriginalLeft));
 
-    // The user looks at them: one becomes a photo again, one goes.
+    // Only files on the list can be shown by their path.
     let path = |name: &str| app.photos().join(name);
+    app.engine.show_problem_file(problems[0].path.clone()).unwrap();
+    assert_eq!(app.disk.take_shown(), [Path::new(&problems[0].path)]);
+    let other = path("sub/sea.jpg").to_str().unwrap().to_owned();
+    let refused = app.engine.show_problem_file(other).unwrap_err();
+    assert_eq!(
+        (refused.code, app.disk.take_shown()),
+        (ErrorCode::NotFound, vec![])
+    );
+
+    // The user looks at them: one becomes a photo again, one goes.
     fs::rename(path(".potoa-7-2.both.jpg.bak"), path("old.jpg")).unwrap();
     fs::remove_file(path(".potoa-7-3.bak")).unwrap();
     app.rescan();

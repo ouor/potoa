@@ -1,6 +1,6 @@
 /** Background work and its questions. */
 import type { ProblemFile } from "../bindings";
-import { emit, endJob, ok, overview, setJob, type Answers } from "./core";
+import { emit, endJob, fail, ok, overview, setJob, type Answers } from "./core";
 import { scene } from "./scenes";
 
 let problems: ProblemFile[] = scene.noFolders
@@ -40,7 +40,8 @@ export const jobAnswers: Answers = {
     emit({ type: "libraryChanged" });
     return ok(null);
   },
-  showInExplorer: () => ok(null),
+  showProblemFile: (path) =>
+    problems.some((problem) => problem.path === path) ? ok(null) : fail("notFound"),
 
   getJobs: () => ok(overview()),
   pauseJob: () => {

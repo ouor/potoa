@@ -90,6 +90,7 @@ commands! {
     list_edit_questions() -> Vec<EditQuestion>;
     answer_edit_question(question: EditQuestion, answer: PairAnswer) -> ();
     show_in_explorer(file: FileId) -> ();
+    show_problem_file(path: String) -> ();
 
     // search
     search_photos(query: SearchQuery) -> SearchResult;

@@ -10,7 +10,7 @@
   import EditQuestions from "$lib/app/EditQuestions.svelte";
   import { ERROR_WORDS } from "$lib/app/errors";
   import { startFullRun } from "$lib/app/full-run";
-  import { jobWords, trialSize } from "$lib/app/job-words";
+  import { analyzedPhotos, jobWords, trialSize } from "$lib/app/job-words";
   import JobProblem from "$lib/app/JobProblem.svelte";
   import { isTyping } from "$lib/app/keys";
   import { attempt, followLibrary, library } from "$lib/app/library.svelte";
@@ -32,7 +32,8 @@
   /** What runs, what comes next and which files need a look (S11). */
   const overview = $derived(library.jobs);
   const job = $derived(overview?.jobs[0]);
-  const words = $derived(overview && jobWords(overview));
+  const words = $derived(overview && jobWords(overview, library.folders));
+  const analyzed = $derived(overview && analyzedPhotos(overview, library.folders));
   const writes = $derived(job?.kind === "save" || job?.kind === "restore");
   const folders = $derived(library.folders ?? []);
   const cloudOnly = $derived(folders.reduce((sum, folder) => sum + folder.cloudOnly, 0));
@@ -214,7 +215,7 @@
           </span>
         {:else}
           <b class="big finished">
-            <Check size={20} strokeWidth={2.25} />사진 분석이 끝났어요
+            <Check size={20} strokeWidth={2.25} />{analyzed ? photoCount(analyzed) : "사진"} 분석이 끝났어요
           </b>
         {/if}
       </div>

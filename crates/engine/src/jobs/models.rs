@@ -127,6 +127,8 @@ impl Models {
                     }
                     loaded.low_memory = true;
                 }
+                // Neither another try nor another photo makes it shorter.
+                Err(error) if error.code == ErrorCode::QuestionTooLong => return Err(error),
                 Err(error) => {
                     let error = self.unless_interrupted(error);
                     if error.code == ErrorCode::Cancelled {

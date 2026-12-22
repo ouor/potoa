@@ -11,6 +11,7 @@ const job: Job = {
   secondsLeft: 10200,
   problem: null,
   shortage: null,
+  problemTag: null,
   position: null,
   skipped: 0,
 };
@@ -18,33 +19,46 @@ const at = (change: Partial<Job>): JobsOverview => ({
   jobs: [{ ...job, ...change }],
   idle: "trialDone",
   photos: 15012,
+  failed: 9,
   skipped: [],
 });
+const folders = [{ connected: true }];
+const words = (overview: JobsOverview) => jobWords(overview, folders);
 
 test("a running job says how far and how long", () => {
-  expect(jobWords(at({}))).toMatchObject({
+  expect(words(at({}))).toMatchObject({
     title: "태그 분석 중",
     progress: "4,318 / 14,812장",
     left: "약 2시간 50분 남음",
     action: "pause",
   });
-  expect(jobWords(at({ secondsLeft: null })).left).toBe("남은 시간은 시험 후 계산");
-  expect(jobWords(at({ kind: "save" }))).toMatchObject({ actionLabel: "멈추기" });
-  expect(jobWords(at({ kind: "import", total: null, done: 9120 })).progress).toBe("9,120장 찾음");
+  expect(words(at({ secondsLeft: null })).left).toBe("남은 시간은 시험 후 계산");
+  expect(words(at({ kind: "save" }))).toMatchObject({ actionLabel: "멈추기" });
+  expect(words(at({ kind: "import", total: null, done: 9120 })).progress).toBe("9,120장 찾음");
 });
 
 test("a pause by the user and one by a problem differ", () => {
-  expect(jobWords(at({ status: "paused" }))).toMatchObject({
+  expect(words(at({ status: "paused" }))).toMatchObject({
     title: "일시정지됨",
     action: "resume",
   });
-  expect(jobWords(at({ status: "paused", problem: "gpuOutOfMemory" }))).toMatchObject({
+  expect(words(at({ status: "paused", problem: "gpuOutOfMemory" }))).toMatchObject({
     title: "멈춤: 그래픽 메모리 부족",
     action: "help",
   });
 });
 
 test("screen readers hear every tenth", () => {
-  expect(announcement(at({ done: 4318 }))).toBe("태그 분석 중 20%");
-  expect(announcement(at({ done: 4319 }))).toBe("태그 분석 중 20%");
+  expect(announcement(at({ done: 4318 }), folders)).toBe("태그 분석 중 20%");
+  expect(announcement(at({ done: 4319 }), folders)).toBe("태그 분석 중 20%");
+});
+
+test("the end names the photos with a result, when that is known", () => {
+  const done: JobsOverview = { ...at({}), jobs: [], idle: "allDone" };
+  expect(jobWords(done, folders).title).toBe("15,003장 분석 끝남");
+  // Photos out of reach have no result, and nobody counted them.
+  const gone = [...folders, { connected: false }];
+  expect(jobWords(done, gone).title).toBe("사진 분석 끝남");
+  expect(jobWords(done, null).title).toBe("사진 분석 끝남");
+  expect(jobWords({ ...done, photos: 9 }, folders).title).toBe("사진 분석 끝남");
 });

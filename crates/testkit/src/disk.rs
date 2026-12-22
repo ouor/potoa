@@ -16,21 +16,29 @@ use potoa_core::{
 /// `keyword`, `description`, `error=<code>` for a file that cannot be read, and `cloud` for one that is
 /// not on this PC.
 #[derive(Clone, Default)]
-pub struct FakeDisk(Arc<Mutex<Vec<PathBuf>>>);
+pub struct FakeDisk {
+    read: Arc<Mutex<Vec<PathBuf>>>,
+    shown: Arc<Mutex<Vec<PathBuf>>>,
+}
 
 impl FakeDisk {
     /// Files whose content was read, in order.
     pub fn take_read(&self) -> Vec<PathBuf> {
-        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+        std::mem::take(&mut *self.read.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Files that were shown in the Explorer.
+    pub fn take_shown(&self) -> Vec<PathBuf> {
+        std::mem::take(&mut *self.shown.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// Nothing is read until the guard is dropped.
     pub fn hold(&self) -> impl Drop {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.read.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn read_one(&self, path: &Path) -> AppResult<FileMetadata> {
-        let mut read = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
         read.push(path.to_owned());
         let text = describe(path)?;
         let get = |name: &str| values(&text, name).next();
@@ -114,8 +122,10 @@ impl FileSystem for FakeDisk {
         unused()
     }
 
-    fn show_in_explorer(&self, _: &Path) -> AppResult<()> {
-        unused()
+    fn show_in_explorer(&self, path: &Path) -> AppResult<()> {
+        let mut shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+        shown.push(path.to_owned());
+        Ok(())
     }
 }
 

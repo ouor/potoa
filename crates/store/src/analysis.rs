@@ -294,6 +294,18 @@ pub fn report_problem(
     Ok(())
 }
 
+/// Photos where the question of an enabled tag ended without an answer. Asked for with every
+/// step of a job, so it only looks into the index.
+pub fn count_failed(db: &Transaction<'_>) -> StoreResult<u32> {
+    let mut row = db.prepare_cached(
+        "SELECT count(DISTINCT s.photo_id)
+         FROM tag t CROSS JOIN photo_tag s ON s.tag_id = t.id AND s.value_id IS NULL AND s.state = 'failed'
+         JOIN photo p ON p.id = s.photo_id AND p.visible = 1
+         WHERE t.enabled = 1 AND t.status = 'active'",
+    )?;
+    Ok(row.query_row([], |row| row.get(0))?)
+}
+
 /// Lets the next run try the photo again.
 pub fn forget_failures(db: &Transaction<'_>, photo: PhotoId) -> StoreResult<()> {
     db.execute(

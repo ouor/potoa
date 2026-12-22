@@ -21,6 +21,11 @@
       : words.help,
   );
 
+  function openTag() {
+    navigation.tag = job.problemTag ?? null;
+    navigation.open("tags");
+  }
+
   async function resume(mode: ResumeMode) {
     await attempt(commands.resumeJob(job.id, mode));
     await library.loadJobs();
@@ -35,7 +40,7 @@
       <Button size="s" onclick={() => resume("withoutGpu")}>느리게 계속</Button>
     {:else}
       {#if problem === "questionTooLong"}
-        <Button size="s" onclick={() => navigation.open("tags")}>태그 고치기</Button>
+        <Button size="s" onclick={openTag}>태그 고치기</Button>
       {/if}
       <Button size="s" onclick={() => resume("normal")}>다시 시도</Button>
       {#if problem === "gpuOutOfMemory"}

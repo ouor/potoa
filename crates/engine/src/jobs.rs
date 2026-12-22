@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use potoa_core::{
     AppError, AppResult, DiskShortage, ErrorCode,
-    ids::{JobId, PhotoId},
+    ids::{JobId, PhotoId, TagId},
 };
 use potoa_store::jobs as rows;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -61,6 +61,8 @@ pub(crate) struct Progress {
     pub skipped: u32,
     /// Some of their files are other ones than those that were imported.
     pub files_changed: bool,
+    /// The tag whose question comes next, if that is asked alone.
+    pub tag: Option<TagId>,
 }
 
 /// Only reads the database: also used to show the progress of a job that is not running.
@@ -133,6 +135,8 @@ pub struct Job {
     pub problem: Option<ErrorCode>,
     /// For `DiskFull`. Not known any more after the app was started again.
     pub shortage: Option<DiskShortage>,
+    /// For `QuestionTooLong`: the tag to change. `None` when that is not known.
+    pub problem_tag: Option<TagId>,
     pub position: Option<Position>,
     /// Photos passed over so far because their files could not be read: missing, in use,
     /// only in the cloud, or on a drive that is gone.
@@ -164,6 +168,9 @@ pub struct JobsOverview {
     /// What to say when nothing runs.
     pub idle: IdleState,
     pub photos: u32,
+    /// Part of `photos`: the analysis of an enabled tag failed. Neither photos that were
+    /// passed over nor files that never became a photo.
+    pub failed: u32,
     /// From the last finished job of each kind since the app started, until the next one
     /// starts. Kinds that passed over nothing are left out.
     pub skipped: Vec<SkippedPhotos>,
@@ -256,6 +263,7 @@ impl Context {
                 jobs,
                 idle,
                 photos: state.photos,
+                failed: potoa_store::analysis::count_failed(db)?,
                 skipped,
             })
         })?)

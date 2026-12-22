@@ -47,6 +47,8 @@ pub(crate) struct QuestionSet {
     pub questions: Vec<Question>,
     /// In the order of `questions`.
     pub revisions: Vec<RevisionId>,
+    /// `None` for the built-in ones, which are asked together.
+    pub tag: Option<TagId>,
     /// Not asked about screenshots and documents.
     pub ordinary_photos: bool,
 }
@@ -71,6 +73,7 @@ impl QuestionSet {
             },
             questions: Vec::new(),
             revisions: Vec::new(),
+            tag: None,
             ordinary_photos: false,
         }
     }
@@ -105,6 +108,7 @@ impl QuestionSet {
         Self {
             questions: vec![question],
             revisions: vec![tag.revision],
+            tag: Some(tag.id),
             ordinary_photos: tag.scope == TagScope::OrdinaryPhotos,
             ..Self::new(identity, builtin::SINGLE)
         }
@@ -187,6 +191,12 @@ impl Plan {
     pub fn library(db: &Transaction<'_>, identity: &ModelIdentity) -> StoreResult<Self> {
         let sets = QuestionSet::load(db, identity, Questions::Library)?;
         Self::new(db, sets, Range::Everything)
+    }
+
+    /// What the next request asks.
+    pub fn next_set(&self) -> Option<&QuestionSet> {
+        let set = *self.queue.front()?.sets.front()?;
+        self.sets.get(set)
     }
 
     pub fn photo_ids(&self) -> Vec<PhotoId> {

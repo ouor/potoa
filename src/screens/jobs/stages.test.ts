@@ -18,6 +18,7 @@ const at = (jobs: Job[], idle: JobsOverview["idle"]) => ({
   jobs,
   idle,
   photos: 15012,
+  failed: 0,
   skipped: [],
 });
 const looks = (overview: JobsOverview, faces: Parameters<typeof stagesOf>[1] = null) =>

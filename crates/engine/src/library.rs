@@ -215,6 +215,17 @@ impl Engine {
         let path = self.read(|db| library::file_path(db, file))?;
         self.context.ports.files.show_in_explorer(Path::new(&path))
     }
+
+    /// For files of [`Self::list_problem_files`] without an id. `path` only picks one from
+    /// that list, so nothing else can be opened with it.
+    pub fn show_problem_file(&self, path: String) -> AppResult<()> {
+        let problems = self.read(library::problems)?;
+        let file = problems
+            .iter()
+            .find(|file| file.path == path)
+            .ok_or_else(|| AppError::new(ErrorCode::NotFound, "problem file"))?;
+        self.context.ports.files.show_in_explorer(Path::new(&file.path))
+    }
 }
 
 /// The same folder always gets the same text: `C:\a\` and `C:/a` become `C:\a`.

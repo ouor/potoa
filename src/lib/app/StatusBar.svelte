@@ -12,7 +12,7 @@
   import { navigation } from "./navigation.svelte";
 
   const job = $derived(library.jobs?.jobs[0]);
-  const words = $derived(library.jobs && jobWords(library.jobs));
+  const words = $derived(library.jobs && jobWords(library.jobs, library.folders));
 
   const writes = $derived(job?.kind === "save" || job?.kind === "restore");
 
@@ -64,7 +64,7 @@
     <Lock size={16} strokeWidth={1.75} />사진은 이 PC 밖으로 나가지 않아요
   </span>
   <span class="visually-hidden" role="status">
-    {library.jobs ? announcement(library.jobs) : ""}
+    {library.jobs ? announcement(library.jobs, library.folders) : ""}
   </span>
 </footer>
 

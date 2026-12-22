@@ -296,6 +296,7 @@ impl Work for Tagging {
             position: self.plan.queue.front().map(|todo| position(&todo.photo)),
             skipped: self.skipped.count(),
             files_changed: self.skipped.has_changed_files(),
+            tag: self.plan.next_set().and_then(|set| set.tag),
         }
     }
 }

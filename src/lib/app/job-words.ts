@@ -1,4 +1,4 @@
-import type { ErrorCode, Job, JobsOverview } from "$lib/api";
+import type { ErrorCode, Folder, Job, JobsOverview } from "$lib/api";
 import { count, leftText, photoCount } from "$lib/text";
 
 /** What the status bar shows for the most important job (DESIGN chapter 2). */
@@ -33,10 +33,21 @@ const PROBLEMS: Partial<Record<ErrorCode, string>> = {
   folderDisconnected: "폴더 연결 끊김",
 };
 
-export function jobWords(overview: JobsOverview): JobWords {
+type Folders = Pick<Folder, "connected">[] | null;
+
+/**
+ * Photos with a result, once nothing is left to do. `null` when that is not known: photos on
+ * a drive that is gone count neither as left to do nor as failed.
+ */
+export function analyzedPhotos({ photos, failed }: JobsOverview, folders: Folders): number | null {
+  return folders?.every(({ connected }) => connected) ? photos - failed : null;
+}
+
+export function jobWords(overview: JobsOverview, folders: Folders): JobWords {
   const job = overview.jobs[0];
   if (!job) {
     const done = { bar: false, look: "done" } as const;
+    const analyzed = analyzedPhotos(overview, folders);
     switch (overview.idle) {
       case "noFolder":
         return { title: "아직 불러온 사진이 없어요", bar: false, look: "plain" };
@@ -50,7 +61,7 @@ export function jobWords(overview: JobsOverview): JobWords {
           look: "running",
         };
       case "allDone":
-        return { ...done, title: "사진 분석 끝남" };
+        return { ...done, title: `${analyzed ? photoCount(analyzed) : "사진"} 분석 끝남` };
     }
   }
 
@@ -122,8 +133,8 @@ export function jobWords(overview: JobsOverview): JobWords {
 export const trialSize = (photos: number) => Math.min(200, photos || 200);
 
 /** For screen readers: changes with the step and at every tenth, not with every photo. */
-export function announcement(overview: JobsOverview): string {
-  const words = jobWords(overview);
+export function announcement(overview: JobsOverview, folders: Folders): string {
+  const words = jobWords(overview, folders);
   const job = overview.jobs[0];
   if (!job?.total || job.status !== "running") return words.title;
   const tenth = Math.floor((job.done / job.total) * 10) * 10;

@@ -69,6 +69,7 @@ export let job: Job | null = jobScene.kind
       secondsLeft: jobScene.unmeasured || jobScene.counting ? null : 10_200,
       problem: jobScene.problem ?? null,
       shortage: jobScene.problem === "diskFull" ? { drive: "C:", missing: 1.2e9 } : null,
+      problemTag: jobScene.problem === "questionTooLong" ? 10 : null,
       position: { type: "undated" },
       skipped: jobScene.skipped ?? 0,
     }
@@ -99,6 +100,8 @@ export const overview = (): JobsOverview => ({
   ],
   idle,
   photos: photos.length,
+  // The problem files that are photos.
+  failed: Math.min(4, photos.length),
   skipped,
 });
 
@@ -133,6 +136,7 @@ export function startJob(kind: JobKind, total: number, then?: After) {
     secondsLeft: null,
     problem: null,
     shortage: null,
+    problemTag: null,
     position: { type: "undated" },
     skipped: 0,
   };

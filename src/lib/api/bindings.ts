@@ -21,6 +21,7 @@ export const commands = {
 	listEditQuestions: (options?: InvokeOptions) => typedError<EditQuestion[], AppError>(__TAURI_INVOKE("list_edit_questions", undefined, options)),
 	answerEditQuestion: (question: EditQuestion, answer: PairAnswer, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("answer_edit_question", { question, answer }, options)),
 	showInExplorer: (file: FileId, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("show_in_explorer", { file }, options)),
+	showProblemFile: (path: string, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("show_problem_file", { path }, options)),
 	searchPhotos: (query: SearchQuery, options?: InvokeOptions) => typedError<SearchResult, AppError>(__TAURI_INVOKE("search_photos", { query }, options)),
 	suggest: (text: string, query: SearchQuery, options?: InvokeOptions) => typedError<Suggestions, AppError>(__TAURI_INVOKE("suggest", { text, query }, options)),
 	relaxQuery: (query: SearchQuery, options?: InvokeOptions) => typedError<Relaxation[], AppError>(__TAURI_INVOKE("relax_query", { query }, options)),
@@ -418,6 +419,8 @@ export type Job = {
 	problem?: ErrorCode | null,
 	/**  For `DiskFull`. Not known any more after the app was started again. */
 	shortage?: DiskShortage | null,
+	/**  For `QuestionTooLong`: the tag to change. `None` when that is not known. */
+	problemTag?: TagId | null,
 	position?: Position | null,
 	/**
 	 *  Photos passed over so far because their files could not be read: missing, in use,
@@ -447,6 +450,11 @@ export type JobsOverview = {
 	/**  What to say when nothing runs. */
 	idle: IdleState,
 	photos: number,
+	/**
+	 *  Part of `photos`: the analysis of an enabled tag failed. Neither photos that were
+	 *  passed over nor files that never became a photo.
+	 */
+	failed: number,
 	/**
 	 *  From the last finished job of each kind since the app started, until the next one
 	 *  starts. Kinds that passed over nothing are left out.

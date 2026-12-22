@@ -20,7 +20,10 @@ use potoa_engine::{
     jobs::{IdleState, JobKind, JobStatus, ResumeMode, SkippedPhotos},
     tags::{Applied, ApplyTarget, DraftOutcome, GuessAnswer, UnfinishedTag},
 };
-use potoa_store::tags;
+use potoa_store::{
+    library::{self, ProblemStage, Stamp},
+    tags,
+};
 use potoa_testkit::{FakeModels, Reply, sure_answers};
 
 use ai_app::{App, add_photos, error};
@@ -224,6 +227,72 @@ fn a_full_disk_is_named() {
     assert!(paused.shortage.unwrap().drive.is_some());
     app.engine().resume_job(job, ResumeMode::Normal).unwrap();
     app.wait_until_idle();
+}
+
+#[test]
+fn a_question_that_is_too_long_names_its_tag_also_after_a_restart() {
+    let too_long = || Err(error(ErrorCode::QuestionTooLong));
+    let mut app = App::new(3, FakeModels::new([too_long()]));
+    app.engine().start_trial(None).unwrap();
+    let together = app.wait_until_paused();
+    assert_eq!(together.problem, Some(ErrorCode::QuestionTooLong));
+    assert_eq!(together.problem_tag, None, "nine tags were asked");
+    assert_eq!(app.models.asked().len(), 1, "asking again does not help");
+    app.finish_trial();
+
+    let tag = app.create_tag(bicycle());
+    app.models
+        .reply([Ok([("tag".to_owned(), RawAnswer::Yes(0.9))].into()), too_long()]);
+    let job = app.engine().start_trial(Some(tag)).unwrap();
+    assert_eq!(app.wait_until_paused().problem_tag, Some(tag));
+    app.start();
+    assert_eq!(app.jobs()[0].problem_tag, Some(tag));
+    app.engine().resume_job(job, ResumeMode::Normal).unwrap();
+    app.wait_until_idle();
+}
+
+#[test]
+fn photos_whose_analysis_failed_are_counted_once() {
+    let mut app = App::new(5, FakeModels::default());
+    app.decoder.fail("4.jpg", ErrorCode::FileCorrupt);
+    app.decoder.fail("2.jpg", ErrorCode::FileMissing);
+    app.finish_trial();
+    // A file that never became a photo.
+    app.store
+        .write(|db| {
+            let (path, stamp) = (
+                "C:\\photos\\x.jpg",
+                Stamp {
+                    size: 1,
+                    modified_ns: 0,
+                },
+            );
+            library::put_problem(db, path, stamp, None, ProblemStage::Read, ErrorCode::FileCorrupt)
+        })
+        .unwrap();
+    let count = |app: &App| {
+        let overview = app.engine().get_jobs().unwrap();
+        (overview.photos, overview.failed)
+    };
+    assert_eq!(count(&app), (5, 1), "not the one that was passed over");
+    app.start();
+    assert_eq!(count(&app), (5, 1));
+
+    let set_enabled = |enabled| {
+        for tag in app.engine().list_tags().unwrap() {
+            app.store
+                .write(|db| tags::set_enabled(db, tag.id, enabled))
+                .unwrap();
+        }
+    };
+    set_enabled(false);
+    assert_eq!(count(&app), (5, 0));
+    set_enabled(true);
+    assert_eq!(count(&app), (5, 1));
+    app.store
+        .write(|db| Ok(db.execute("UPDATE photo SET visible = 0 WHERE id = 4", [])?))
+        .unwrap();
+    assert_eq!(count(&app), (4, 0));
 }
 
 #[test]

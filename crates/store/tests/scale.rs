@@ -9,7 +9,7 @@ use potoa_core::{
     ids::{TagId, ValueId},
     search::{DateCondition, SearchQuery, TagValueRef, UnsureMode},
 };
-use potoa_store::{Store, StoreResult, people, review, search};
+use potoa_store::{Store, StoreResult, analysis, people, review, search};
 use potoa_testkit::{Rng, library};
 use rusqlite::{Transaction, params};
 
@@ -79,6 +79,12 @@ fn typical_searches_stay_within_a_second() {
         start.elapsed()
     );
     assert!(unnamed > 0 && questions > 0 && start.elapsed() < LIMIT);
+
+    // The status bar asks for it every second while a job runs.
+    let start = Instant::now();
+    let failed = store.read(analysis::count_failed).unwrap();
+    println!("{failed} failed photos in {:?}", start.elapsed());
+    assert!(failed > 0 && start.elapsed() < LIMIT);
 
     // A new strictness rewrites the state of one tag on every photo.
     let start = Instant::now();
@@ -168,6 +174,11 @@ fn fill(db: &Transaction<'_>) -> StoreResult<()> {
             let mut value = || ((tag - 1) * VALUES + 1 + rng.next(VALUES)) as i64;
             let (guess, second) = (value(), value());
             let unsure = rng.next(8) == 0;
+            // As when the file of every fifteenth photo is broken: no tag has an answer.
+            if id % 15 == 0 {
+                tags.execute(params![id, tag as i64, "failed", None::<i64>, None::<i64>])?;
+                continue;
+            }
             let state = if unsure { "unsure" } else { "auto" };
             tags.execute(params![id, tag as i64, state, guess, unsure.then_some(second)])?;
         }

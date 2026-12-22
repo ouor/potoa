@@ -372,6 +372,10 @@ impl State {
             seconds_left: entry.progress.seconds_left,
             problem: entry.problem,
             shortage: entry.shortage.clone(),
+            problem_tag: entry
+                .progress
+                .tag
+                .filter(|_| entry.problem == Some(ErrorCode::QuestionTooLong)),
             position: entry.progress.position,
             skipped: entry.progress.skipped,
         }
@@ -734,9 +738,10 @@ fn advance(shared: &Shared, lane: Lane, opened: &mut Option<Opened>, chosen: &Ch
             opened.insert(Opened { work, _awake: awake })
         }
     };
-    let step = current.work.step()?;
+    let step = current.work.step();
+    // Also after an error: it says what the job stopped at.
     shared.set_progress(job, current.work.progress())?;
-    Ok(step)
+    step
 }
 
 #[cfg(test)]
