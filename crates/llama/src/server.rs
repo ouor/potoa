@@ -200,7 +200,10 @@ fn is_too_long(reason: &str) -> bool {
 
 fn device_arguments(device: Device) -> &'static [&'static str] {
     match device {
-        Device::Gpu => &["-ngl", "99", "--fit", "off"],
+        // More CPU threads only wait busily for the GPU. Measured for 100 photos: 29 instead
+        // of 84 seconds of CPU time, equally fast. A lower priority of the process is no
+        // way out: beside a program that uses all cores no photo got done any more.
+        Device::Gpu => &["-ngl", "99", "--fit", "off", "-t", "1"],
         Device::GpuLowMemory => &["-ngl", LOW_MEMORY_LAYERS, "--fit", "off"],
         Device::Cpu => &["--device", "none", "-ngl", "0", "--no-mmproj-offload"],
     }
