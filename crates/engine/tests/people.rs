@@ -367,6 +367,28 @@ fn faces_in_documents_do_not_count() {
 }
 
 #[test]
+fn faces_of_other_models_are_never_compared() {
+    let app = scanned(&TWO_PEOPLE);
+    app.store
+        .write(|db| {
+            Ok(db.execute(
+                "UPDATE analysis_setup SET model = 'older' WHERE purpose = 'faces'",
+                [],
+            )?)
+        })
+        .unwrap();
+    add_photos(&app.store, 7, 1);
+    app.faces.put(7, &[0.0]);
+    app.engine().start_faces().unwrap();
+    assert_eq!(app.wait_until_paused().problem, Some(ErrorCode::ModelFailed));
+    assert_eq!(app.count("SELECT count(*) FROM face"), 6);
+
+    app.engine().delete_faces(false).unwrap();
+    app.scan();
+    assert_eq!(app.count("SELECT count(*) FROM face"), 7);
+}
+
+#[test]
 fn faces_can_be_deleted_with_or_without_the_names() {
     for names_too in [false, true] {
         let app = scanned(&TWO_PEOPLE);

@@ -153,11 +153,7 @@ fn places(assets: &dyn AssetStore) -> AppResult<Arc<dyn PlaceLookup>> {
 }
 
 fn faces(assets: &dyn AssetStore) -> AppResult<Arc<dyn FaceAnalyzer>> {
-    Ok(Arc::new(FaceModels::load(
-        &installed(assets, AssetId::OnnxRuntime)?,
-        &installed(assets, AssetId::FaceDetector)?,
-        &installed(assets, AssetId::FaceRecognizer)?,
-    )?))
+    Ok(Arc::new(FaceModels::load(assets)?))
 }
 
 fn installed(assets: &dyn AssetStore, id: AssetId) -> AppResult<PathBuf> {

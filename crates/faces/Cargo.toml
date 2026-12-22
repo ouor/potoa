@@ -15,4 +15,5 @@ potoa-core.workspace = true
 ort.workspace = true
 
 [dev-dependencies]
+potoa-assets.workspace = true
 image.workspace = true

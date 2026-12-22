@@ -27,7 +27,6 @@ use crate::Context;
 /// Long side of the photo in which faces are searched.
 const IMAGE_SIDE: u32 = 1280;
 /// Names the models and the numbers around them in `potoa-faces`.
-const MODELS: &str = "yunet-2026may+sface-2021dec";
 /// Most of the time goes into decoding, and each big photo needs over 100 MB meanwhile.
 const PHOTOS_AT_ONCE: usize = 3;
 /// So many failures in a row are not the photos' fault.
@@ -46,8 +45,9 @@ pub(crate) struct FindFaces {
 impl FindFaces {
     pub fn open(context: Arc<Context>, job: JobId) -> AppResult<Self> {
         let (queue, speed) = context.store.read(|db| {
-            let setup = rows::find_setup(db, &setup())?;
-            let speed = setup.map(|setup| rows::speed(db, setup)).transpose()?;
+            let setup = context.ports.faces.as_deref().map(setup);
+            let known = setup.map(|setup| rows::find_setup(db, &setup)).transpose()?;
+            let speed = known.flatten().map(|setup| rows::speed(db, setup)).transpose()?;
             Ok((faces::not_scanned(db)?, speed.flatten()))
         })?;
         Ok(Self {
@@ -110,8 +110,9 @@ impl FindFaces {
             }
         };
         let speed = self.speed.measured();
+        let setup = setup(&*self.models()?);
         Ok(self.context.store.write(|db| {
-            let setup = rows::add_setup(db, &setup())?;
+            let setup = rows::add_setup(db, &setup)?;
             if !faces::store_scan(db, self.job, photo, setup, &faces)? {
                 return Ok(());
             }
@@ -137,7 +138,16 @@ impl FindFaces {
 
 impl Work for FindFaces {
     fn prepare(&mut self) -> AppResult<()> {
-        self.models().map(|_| ())
+        let model = self.models()?.models();
+        if self
+            .context
+            .store
+            .read(|db| faces::scanned_with_others(db, &model))?
+        {
+            // A release with other models has to offer a new start (`delete_faces`).
+            return Err(AppError::new(ErrorCode::ModelFailed, "faces of other models"));
+        }
+        Ok(())
     }
 
     fn step(&mut self) -> AppResult<Step> {
@@ -191,10 +201,10 @@ fn find(context: &Context, models: &dyn FaceAnalyzer, photo: PhotoId) -> AppResu
     })
 }
 
-fn setup() -> Setup {
+fn setup(models: &dyn FaceAnalyzer) -> Setup {
     Setup {
         purpose: "faces",
-        model: MODELS.to_owned(),
+        model: models.models(),
         runtime: "onnxruntime-cpu".to_owned(),
         image_side: IMAGE_SIDE,
         prompt_version: 0,

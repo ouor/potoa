@@ -7,7 +7,7 @@ mod align;
 mod detect;
 
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
 };
 
@@ -15,7 +15,7 @@ use ort::{environment::Environment, session::Session, value::TensorRef};
 use potoa_core::{
     AppError, AppResult, ErrorCode,
     faces::DIMENSIONS,
-    ports::{DetectedFace, FaceAnalyzer, FaceBox, RgbImage},
+    ports::{AssetId, AssetStore, DetectedFace, FaceAnalyzer, FaceBox, RgbImage},
 };
 
 /// Smaller faces say too little about who it is.
@@ -24,6 +24,7 @@ const SMALLEST: f32 = 32.0;
 const THREADS: usize = 4;
 
 pub struct FaceModels {
+    names: String,
     sessions: Mutex<Sessions>,
     _environment: Environment,
 }
@@ -34,10 +35,13 @@ struct Sessions {
 }
 
 impl FaceModels {
-    /// `runtime` is the full path of our `onnxruntime.dll`: a bare name could load
-    /// another program's copy.
-    pub fn load(runtime: &Path, detector: &Path, recognizer: &Path) -> AppResult<Self> {
-        let environment = ort::init_from(runtime)
+    pub fn load(assets: &dyn AssetStore) -> AppResult<Self> {
+        let path = |id: AssetId| -> AppResult<PathBuf> {
+            let missing = || AppError::new(ErrorCode::ModelMissing, format!("{id:?}"));
+            assets.path(id).ok_or_else(missing)
+        };
+        // With the full path, because a bare name could load another program's copy.
+        let environment = ort::init_from(path(AssetId::OnnxRuntime)?)
             .map_err(|_| AppError::new(ErrorCode::ModelMissing, "onnxruntime.dll did not load"))?
             .with_telemetry(false)
             .build()
@@ -54,16 +58,34 @@ impl FaceModels {
                 .map_err(|_| failed("model file"))
         };
         Ok(Self {
+            names: names(assets),
             sessions: Mutex::new(Sessions {
-                detector: open(detector)?,
-                recognizer: open(recognizer)?,
+                detector: open(&path(AssetId::FaceDetector)?)?,
+                recognizer: open(&path(AssetId::FaceRecognizer)?)?,
             }),
             _environment: environment,
         })
     }
 }
 
+/// "yunet-2026may+sface-2021dec"
+fn names(assets: &dyn AssetStore) -> String {
+    let list = assets.list();
+    let models = [AssetId::FaceDetector, AssetId::FaceRecognizer];
+    let infos = models
+        .iter()
+        .filter_map(|id| list.iter().find(|info| info.id == *id));
+    let names: Vec<_> = infos
+        .map(|info| format!("{}-{}", info.name.to_lowercase(), info.version))
+        .collect();
+    names.join("+")
+}
+
 impl FaceAnalyzer for FaceModels {
+    fn models(&self) -> String {
+        self.names.clone()
+    }
+
     fn analyze(&self, photo: &RgbImage) -> AppResult<Vec<DetectedFace>> {
         let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
         let (width, height) = (photo.width as f32, photo.height as f32);

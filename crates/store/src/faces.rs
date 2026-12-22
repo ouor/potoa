@@ -24,7 +24,7 @@ use crate::{
 };
 
 /// Photos in which nobody has looked for faces, in the order of [`analysis::photos`].
-/// Another model would need a new start: its vectors do not compare with the old ones.
+/// Those of other models count as scanned too: see [`scanned_with_others`].
 pub fn not_scanned(db: &Transaction<'_>) -> StoreResult<Vec<QueuedPhoto>> {
     let mut photos = analysis::photos(db, Range::Everything)?;
     let mut scanned = db.prepare_cached("SELECT 1 FROM face_scan WHERE photo_id = ?1")?;
@@ -35,6 +35,13 @@ pub fn not_scanned(db: &Transaction<'_>) -> StoreResult<Vec<QueuedPhoto>> {
         }
     }
     Ok(left)
+}
+
+/// Whether there are faces of other models. Their vectors do not compare with new ones, so
+/// they have to be deleted first.
+pub fn scanned_with_others(db: &Transaction<'_>, model: &str) -> StoreResult<bool> {
+    let sql = "SELECT 1 FROM face_scan s JOIN analysis_setup a ON a.id = s.setup_id WHERE a.model <> ?1";
+    Ok(db.prepare_cached(sql)?.exists([model])?)
 }
 
 pub fn has_scans(db: &Transaction<'_>) -> StoreResult<bool> {

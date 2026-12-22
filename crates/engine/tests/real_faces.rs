@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use potoa_assets::Assets;
 use potoa_core::{
     faces::DIMENSIONS,
     ids::PhotoId,
@@ -77,11 +78,7 @@ fn photos_become_groups_of_people() {
             Ok(())
         })
         .unwrap();
-    let models = FaceModels::load(
-        &local().join("bin/onnxruntime/onnxruntime.dll"),
-        &local().join("faces/yunet-2026may.onnx"),
-        &local().join("faces/sface.onnx"),
-    );
+    let models = FaceModels::load(&Assets::new(&local(), &local()).unwrap());
     let world = Arc::new(FakeWorld);
     let ports = Ports {
         files: Arc::new(WindowsFiles),

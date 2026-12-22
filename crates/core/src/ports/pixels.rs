@@ -45,5 +45,8 @@ pub struct DetectedFace {
 }
 
 pub trait FaceAnalyzer: Send + Sync {
+    /// Names and pinned versions, which stand for exact files. Vectors of different
+    /// models do not compare.
+    fn models(&self) -> String;
     fn analyze(&self, photo: &RgbImage) -> AppResult<Vec<DetectedFace>>;
 }

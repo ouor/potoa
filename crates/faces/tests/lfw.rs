@@ -10,6 +10,7 @@ use std::{
     time::Instant,
 };
 
+use potoa_assets::Assets;
 use potoa_core::{
     faces::{Embedding, GroupingScores, group},
     ids::FaceId,
@@ -52,13 +53,7 @@ fn from_centre(face: &DetectedFace) -> f32 {
 }
 
 fn models() -> FaceModels {
-    let faces = assets().join("faces");
-    FaceModels::load(
-        &assets().join("bin/onnxruntime/onnxruntime.dll"),
-        &faces.join("yunet-2026may.onnx"),
-        &faces.join("sface.onnx"),
-    )
-    .unwrap()
+    FaceModels::load(&Assets::new(&assets(), &assets()).unwrap()).unwrap()
 }
 
 #[test]
@@ -150,4 +145,11 @@ fn children_are_not_mixed_up() {
     let biggest = groups.iter().map(Vec::len).max().unwrap();
     eprintln!("{faces} faces in {} groups, up to {biggest} in one", groups.len());
     assert!(faces > 800 && faces - groups.len() < faces / 10 && biggest < 8);
+}
+
+/// Stored with every scan: another name for the same files would stop all face jobs.
+#[test]
+#[ignore = "needs .local"]
+fn the_models_keep_their_name() {
+    assert_eq!(models().models(), "yunet-2026may+sface-2021dec");
 }

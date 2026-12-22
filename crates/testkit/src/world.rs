@@ -87,6 +87,10 @@ impl FakeFaces {
 }
 
 impl FaceAnalyzer for FakeFaces {
+    fn models(&self) -> String {
+        "fake".into()
+    }
+
     fn analyze(&self, photo: &RgbImage) -> AppResult<Vec<DetectedFace>> {
         let number = photo
             .pixels
