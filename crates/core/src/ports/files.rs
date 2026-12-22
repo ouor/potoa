@@ -25,6 +25,8 @@ pub trait FileSystem: Send + Sync {
     fn move_new(&self, from: &Path, to: &Path) -> AppResult<()>;
     /// Forces file contents to the disk before a replace.
     fn flush(&self, path: &Path) -> AppResult<()>;
+    /// SHA-256 of the whole file as lower-case hex.
+    fn sha256(&self, path: &Path) -> AppResult<String>;
     fn free_space(&self, folder: &Path) -> AppResult<u64>;
     fn show_in_explorer(&self, path: &Path) -> AppResult<()>;
 }

@@ -1,5 +1,7 @@
 //! The one error type that crosses crate and IPC boundaries.
 
+use std::io;
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -71,6 +73,21 @@ impl AppError {
             detail: detail.into(),
             field: None,
         }
+    }
+
+    /// For errors while using a file.
+    pub fn io(error: &io::Error) -> Self {
+        const SHARING_VIOLATION: i32 = 32;
+        const LOCK_VIOLATION: i32 = 33;
+        let code = match (error.raw_os_error(), error.kind()) {
+            (Some(SHARING_VIOLATION | LOCK_VIOLATION), _) => ErrorCode::FileInUse,
+            (_, io::ErrorKind::NotFound) => ErrorCode::FileMissing,
+            (_, io::ErrorKind::PermissionDenied) => ErrorCode::FileReadOnly,
+            (_, io::ErrorKind::StorageFull) => ErrorCode::DiskFull,
+            _ => ErrorCode::Internal,
+        };
+        // The number only: messages of the system can contain the path.
+        Self::new(code, format!("os error {:?}", error.raw_os_error()))
     }
 
     pub fn not_implemented(what: &'static str) -> Self {

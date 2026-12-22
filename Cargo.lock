@@ -2659,8 +2659,13 @@ dependencies = [
 name = "potoa-exiftool"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
+ "jiff",
+ "potoa-assets",
  "potoa-core",
  "potoa-platform",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -2700,6 +2705,7 @@ name = "potoa-platform"
 version = "0.1.0"
 dependencies = [
  "potoa-core",
+ "sha2",
  "tempfile",
  "windows-sys 0.101.0",
 ]

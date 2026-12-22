@@ -1,16 +1,42 @@
-use std::{fs, io, os::windows::ffi::OsStrExt, path::Path, ptr};
+use std::{
+    fs,
+    io::{self, Read},
+    os::windows::{ffi::OsStrExt, fs::MetadataExt, process::CommandExt},
+    path::{Path, PathBuf},
+    process::Command,
+    ptr,
+};
 
 use potoa_core::{
     AppError, AppResult, ErrorCode,
     ports::{FileStat, FileSystem},
 };
-use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW, ReplaceFileW};
+use sha2::{Digest, Sha256};
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+    FILE_ATTRIBUTE_RECALL_ON_OPEN, GetDiskFreeSpaceExW, MOVEFILE_WRITE_THROUGH, MoveFileExW, ReplaceFileW,
+};
 
 pub struct WindowsFiles;
 
 impl FileSystem for WindowsFiles {
-    fn stat(&self, _path: &Path) -> AppResult<FileStat> {
-        Err(AppError::not_implemented("files.stat"))
+    fn stat(&self, path: &Path) -> AppResult<FileStat> {
+        const IN_THE_CLOUD: u32 =
+            FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_OFFLINE;
+        let error = |e| AppError::io(&e);
+        // Asks for no access to the content, so nothing is downloaded.
+        let found = fs::metadata(path).map_err(error)?;
+        if !found.is_file() {
+            return Err(AppError::new(ErrorCode::FileMissing, "not a file"));
+        }
+        let attributes = found.file_attributes();
+        Ok(FileStat {
+            size: found.len(),
+            modified: found.modified().map_err(error)?,
+            created: found.created().map_err(error)?,
+            read_only: attributes & FILE_ATTRIBUTE_READONLY != 0,
+            cloud_only: attributes & IN_THE_CLOUD != 0,
+        })
     }
 
     fn replace(&self, original: &Path, replacement: &Path, backup: &Path) -> AppResult<()> {
@@ -28,7 +54,7 @@ impl FileSystem for WindowsFiles {
             )
         };
         check(ok)?;
-        fs::remove_file(backup).map_err(|e| file_error(&e))
+        fs::remove_file(backup).map_err(|e| AppError::io(&e))
     }
 
     fn move_new(&self, from: &Path, to: &Path) -> AppResult<()> {
@@ -41,22 +67,54 @@ impl FileSystem for WindowsFiles {
         let file = fs::OpenOptions::new()
             .write(true)
             .open(path)
-            .map_err(|e| file_error(&e))?;
-        file.sync_all().map_err(|e| file_error(&e))
+            .map_err(|e| AppError::io(&e))?;
+        file.sync_all().map_err(|e| AppError::io(&e))
     }
 
-    fn free_space(&self, _folder: &Path) -> AppResult<u64> {
-        Err(AppError::not_implemented("files.free_space"))
+    fn sha256(&self, path: &Path) -> AppResult<String> {
+        sha256(path)
     }
 
-    fn show_in_explorer(&self, _path: &Path) -> AppResult<()> {
-        Err(AppError::not_implemented("files.show_in_explorer"))
+    fn free_space(&self, folder: &Path) -> AppResult<u64> {
+        let folder = wide(folder)?;
+        let mut free = 0;
+        // SAFETY: a NUL-terminated string and a number that outlive the call; the other two
+        // results may be null.
+        check(unsafe {
+            GetDiskFreeSpaceExW(folder.as_ptr(), &raw mut free, ptr::null_mut(), ptr::null_mut())
+        })?;
+        Ok(free)
     }
+
+    fn show_in_explorer(&self, path: &Path) -> AppResult<()> {
+        self.stat(path)?;
+        let windows = std::env::var_os("SystemRoot").map_or(PathBuf::from(r"C:\Windows"), PathBuf::from);
+        // Explorer reads its command line in its own way. A path has no quotes.
+        Command::new(windows.join("explorer.exe"))
+            .raw_arg(format!("/select,\"{}\"", path.display()))
+            .spawn()
+            .map_err(|e| AppError::io(&e))?;
+        Ok(())
+    }
+}
+
+pub fn sha256(path: &Path) -> AppResult<String> {
+    let mut file = fs::File::open(path).map_err(|e| AppError::io(&e))?;
+    let mut hash = Sha256::new();
+    let mut chunk = vec![0; 1024 * 1024];
+    loop {
+        let length = file.read(&mut chunk).map_err(|e| AppError::io(&e))?;
+        if length == 0 {
+            break;
+        }
+        hash.update(&chunk[..length]);
+    }
+    Ok(hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 /// `\\?\` form, so paths over 260 characters work without a system setting.
 fn wide(path: &Path) -> AppResult<Vec<u16>> {
-    let full = std::path::absolute(path).map_err(|e| file_error(&e))?;
+    let full = std::path::absolute(path).map_err(|e| AppError::io(&e))?;
     let text: Vec<u16> = full.as_os_str().encode_wide().collect();
     if text.contains(&0) {
         return Err(AppError::new(ErrorCode::InvalidInput, "NUL in a path"));
@@ -78,22 +136,8 @@ fn wide(path: &Path) -> AppResult<Vec<u16>> {
 
 fn check(ok: i32) -> AppResult<()> {
     if ok == 0 {
-        Err(file_error(&io::Error::last_os_error()))
+        Err(AppError::io(&io::Error::last_os_error()))
     } else {
         Ok(())
     }
-}
-
-fn file_error(error: &io::Error) -> AppError {
-    const SHARING_VIOLATION: i32 = 32;
-    const LOCK_VIOLATION: i32 = 33;
-    let code = match (error.raw_os_error(), error.kind()) {
-        (Some(SHARING_VIOLATION | LOCK_VIOLATION), _) => ErrorCode::FileInUse,
-        (_, io::ErrorKind::NotFound) => ErrorCode::FileMissing,
-        (_, io::ErrorKind::PermissionDenied) => ErrorCode::FileReadOnly,
-        (_, io::ErrorKind::StorageFull) => ErrorCode::DiskFull,
-        _ => ErrorCode::Internal,
-    };
-    // The number only: messages of the system can contain the path.
-    AppError::new(code, format!("os error {:?}", error.raw_os_error()))
 }

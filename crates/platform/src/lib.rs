@@ -2,16 +2,8 @@
 
 mod child;
 mod files;
+mod power;
 
 pub use child::BoundChild;
-pub use files::WindowsFiles;
-
-use potoa_core::{AppError, AppResult, ports::Power};
-
-pub struct WindowsPower;
-
-impl Power for WindowsPower {
-    fn stay_awake(&self) -> AppResult<Box<dyn Send>> {
-        Err(AppError::not_implemented("platform.stay_awake"))
-    }
-}
+pub use files::{WindowsFiles, sha256};
+pub use power::WindowsPower;

@@ -1,0 +1,351 @@
+//! With the real ExifTool: `cargo test -p potoa-exiftool -- --ignored`.
+//! Every file is a copy in a temporary folder. The samples of `external` stay outside the
+//! repository because their rights are unclear.
+
+#![allow(clippy::unwrap_used)] // Helpers outside #[test] functions.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::Arc,
+};
+
+use potoa_assets::Assets;
+use potoa_core::{
+    ErrorCode,
+    photo::{ContentHash, PhotoFormat},
+    ports::{AssetId, AssetStore, MetadataTool},
+    save::WritableFields,
+};
+use potoa_exiftool::ExifTool;
+use tempfile::TempDir;
+
+fn assets() -> Arc<Assets> {
+    let local = std::env::var_os("POTOA_DEV_ASSETS").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.local"),
+        PathBuf::from,
+    );
+    Arc::new(Assets::new(&local, &local).unwrap())
+}
+
+fn tool() -> ExifTool {
+    ExifTool::new(assets())
+}
+
+fn sample(name: &str) -> PathBuf {
+    let local = assets().path(AssetId::ExifTool).unwrap();
+    // .local/bin/exiftool/<version>/exiftool.exe
+    let repository = local.ancestors().nth(5).unwrap();
+    repository.join("external").join(name)
+}
+
+const IMAGES: &str = "exiftool_rs/data/valid/exiftool_images";
+
+struct Copies {
+    folder: TempDir,
+}
+
+impl Copies {
+    fn new() -> Self {
+        Self {
+            folder: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    fn of(&self, name: &str) -> PathBuf {
+        let from = sample(name);
+        let to = self.folder.path().join(from.file_name().unwrap());
+        fs::copy(from, &to).unwrap();
+        to
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.folder.path().join(name)
+    }
+}
+
+fn words(list: &[&str]) -> Option<Vec<String>> {
+    Some(list.iter().map(|word| (*word).to_owned()).collect())
+}
+
+fn korean(format: PhotoFormat) -> WritableFields {
+    let mut fields = WritableFields {
+        xmp_subject: words(&["가족여행", "사람 2명", "007", "a;b, \\n #태그"]),
+        xmp_description: Some("  제주 여행\n둘째 줄 \\ $x &amp; <b> #바다 ".to_owned()),
+        ..Default::default()
+    };
+    if format == PhotoFormat::Jpeg {
+        fields.iptc_keywords = words(&["가족여행", "사람 2명"]);
+        fields.iptc_caption = Some("제주 여행 #바다".to_owned());
+        fields.xp_keywords = Some("가족여행;사람 2명".to_owned());
+    }
+    fields
+}
+
+fn read(tool: &ExifTool, path: &Path) -> potoa_core::ports::FileMetadata {
+    tool.read(&[path]).unwrap().remove(0).unwrap()
+}
+
+#[test]
+#[ignore = "needs .local"]
+fn one_bad_file_does_not_stop_the_others() {
+    let copies = Copies::new();
+    let gps = copies.of(&format!("{IMAGES}/GPS.jpg"));
+    let text = copies.path("글.jpg");
+    fs::write(&text, "not a photo").unwrap();
+    let empty = copies.path("empty.jpg");
+    fs::write(&empty, "").unwrap();
+    let missing = copies.path("none.jpg");
+    let results = tool().read(&[&missing, &text, &gps, &empty]).unwrap();
+
+    let code = |index: usize| results[index].as_ref().unwrap_err().code;
+    assert_eq!(code(0), ErrorCode::FileMissing);
+    assert_eq!(code(1), ErrorCode::FormatUnsupported);
+    assert_eq!(code(3), ErrorCode::FormatUnsupported);
+    let photo = results[2].as_ref().unwrap();
+    assert_eq!(photo.captured.unwrap().to_string(), "2002-07-13T15:58:28");
+    let at = photo.coordinates.unwrap();
+    assert!((at.latitude - 54.98966).abs() < 1e-4 && (at.longitude + 1.91416).abs() < 1e-4);
+    assert_eq!(photo.fields.iptc_keywords, words(&["Communications"]));
+}
+
+#[test]
+#[ignore = "needs .local"]
+fn all_formats_have_a_fingerprint() {
+    use PhotoFormat::*;
+    let copies = Copies::new();
+    let tool = tool();
+    for (name, format, size) in [
+        (
+            "exiftool_rs/data/valid/exiftool_images/CanonRaw.cr2",
+            Raw,
+            (3456, 2304),
+        ),
+        (
+            "exiftool_rs/data/valid/exiftool_images/CanonRaw.cr3",
+            Raw,
+            (6000, 4000),
+        ),
+        (
+            "exiftool_rs/data/valid/exiftool_images/Nikon.nef",
+            Raw,
+            (3040, 2014),
+        ),
+        (
+            "exiftool_rs/data/valid/exiftool_images/FujiFilm.raf",
+            Raw,
+            (4256, 1424),
+        ),
+        (
+            "exiftool_rs/data/valid/exiftool_images/Panasonic.rw2",
+            Raw,
+            (3648, 2736),
+        ),
+        (
+            "exiftool_rs/data/valid/exiftool_images/DNG.dng",
+            Raw,
+            (3516, 2328),
+        ),
+        ("exiftool_rs/data/valid/exiftool_images/PNG.png", Png, (16, 16)),
+        ("exiftool_rs/data/valid/exiftool_images/RIFF.webp", Webp, (1, 1)),
+        ("heif-oxide/testdata/libheif_1024.heic", Heic, (1024, 1024)),
+        ("heif-oxide/testdata/libheif_grid.heic", Heic, (200, 136)),
+    ] {
+        let found = read(&tool, &copies.of(name)).fingerprint;
+        assert_eq!(
+            (found.format, found.width, found.height),
+            (format, size.0, size.1),
+            "{name}"
+        );
+        assert!(matches!(found.hash, ContentHash::ImageData(_)), "{name}");
+    }
+}
+
+/// The extension comes from the content, as the engine does it.
+fn extension(format: PhotoFormat) -> &'static str {
+    match format {
+        PhotoFormat::Jpeg => "jpg",
+        PhotoFormat::Heic => "heic",
+        PhotoFormat::Png => "png",
+        PhotoFormat::Webp => "webp",
+        PhotoFormat::Raw => "raw",
+    }
+}
+
+#[test]
+#[ignore = "needs .local"]
+fn writing_changes_only_our_fields_and_can_be_taken_back() {
+    let copies = Copies::new();
+    let tool = tool();
+    let mut names: Vec<String> = fs::read_dir(sample(IMAGES))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| [".jpg", ".png", ".webp"].iter().any(|end| name.ends_with(end)))
+        .map(|name| format!("{IMAGES}/{name}"))
+        .collect();
+    names.push("heif-oxide/testdata/libheif_grid.heic".to_owned());
+    names.push("heif-oxide/testdata/libheif_1024.heic".to_owned());
+    names.push("heif-oxide/testdata/libheif_10bit_alpha.heic".to_owned());
+    let mut problems = Vec::new();
+    for name in &names {
+        let file = copies.of(name);
+        let Ok(photo) = tool.read(&[&file]).unwrap().remove(0) else {
+            println!("not readable as a photo: {name}");
+            continue;
+        };
+        let end = extension(photo.fingerprint.format);
+        let (saved, restored) = (
+            copies.path(&format!("saved.{end}")),
+            copies.path(&format!("back.{end}")),
+        );
+        let original = fs::read(&file).unwrap();
+        let fields = korean(photo.fingerprint.format);
+        let result = tool
+            .write_copy(&file, &saved, &fields)
+            .and_then(|()| tool.verify_copy(&file, &saved, &fields))
+            .and_then(|()| tool.write_copy(&saved, &restored, &photo.fields))
+            .and_then(|()| tool.verify_copy(&file, &restored, &photo.fields));
+        assert_eq!(fs::read(&file).unwrap(), original, "the source was touched");
+        if let Err(error) = result {
+            println!("{name}: {error}");
+            assert_eq!(error.code, ErrorCode::FormatUnsupported);
+            problems.push(Path::new(name).file_name().unwrap().to_owned());
+        }
+        let _ = fs::remove_file(saved);
+        let _ = fs::remove_file(restored);
+    }
+    // They have two IPTC blocks and ExifTool changes both. Refusing them is right.
+    problems.sort();
+    assert_eq!(problems, ["AFCP.jpg", "ExifTool.jpg", "FotoStation.jpg"]);
+}
+
+#[test]
+#[ignore = "needs .local"]
+fn a_wrong_extension_and_a_long_emoji_path_are_fine() {
+    let copies = Copies::new();
+    let tool = tool();
+    let deep = copies.path(&"가".repeat(120)).join("나 😀 %d [1]".repeat(8));
+    fs::create_dir_all(&deep).unwrap();
+    let file = deep.join("사진 😀.jpg");
+    fs::copy(sample(&format!("{IMAGES}/PNG.png")), &file).unwrap();
+    assert_eq!(read(&tool, &file).fingerprint.format, PhotoFormat::Png);
+    let (copy, fields) = (deep.join("x.tmp.png"), korean(PhotoFormat::Png));
+    tool.write_copy(&file, &copy, &fields).unwrap();
+    tool.verify_copy(&file, &copy, &fields).unwrap();
+    assert_eq!(tool.read_fields(&copy).unwrap(), fields);
+    assert_eq!(fs::read_dir(&deep).unwrap().count(), 2);
+}
+
+#[test]
+#[ignore = "needs .local"]
+fn damage_is_noticed() {
+    let copies = Copies::new();
+    let tool = tool();
+    let file = copies.of(&format!("{IMAGES}/IPTC.jpg"));
+    let fields = read(&tool, &file).fields;
+    let other = copies.of(&format!("{IMAGES}/GPS.jpg"));
+    let other_fields = read(&tool, &other).fields;
+    assert!(
+        tool.verify_copy(&file, &other, &other_fields).is_err(),
+        "another image"
+    );
+    assert!(
+        tool.verify_copy(&file, &file, &other_fields).is_err(),
+        "other fields"
+    );
+
+    let program = assets().path(AssetId::ExifTool).unwrap();
+    let stripped = copies.path("stripped.jpg");
+    let done = Command::new(program)
+        .args(["-IPTC:City=", "-o"])
+        .args([&stripped, &file])
+        .output()
+        .unwrap();
+    assert!(done.status.success());
+    assert_eq!(read(&tool, &stripped).fields, fields);
+    assert!(
+        tool.verify_copy(&file, &stripped, &fields).is_err(),
+        "a lost field"
+    );
+}
+
+#[test]
+#[ignore = "needs .local"]
+fn old_iptc_texts_are_converted_or_left_alone() {
+    let copies = Copies::new();
+    let tool = tool();
+    let program = assets().path(AssetId::ExifTool).unwrap();
+    let make = |name: &str, arguments: &[&str]| {
+        let file = copies.path(name);
+        fs::copy(sample(&format!("{IMAGES}/IPTC.jpg")), &file).unwrap();
+        let done = Command::new(&program)
+            .args(["-overwrite_original", "-charset", "utf8"])
+            .args(arguments)
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert!(done.status.success());
+        file
+    };
+    let fields = korean(PhotoFormat::Jpeg);
+    let unknown = make("unknown.jpg", &["-IPTC:City=Z\u{fc}rich"]);
+    let error = tool
+        .write_copy(&unknown, &copies.path("a.tmp.jpg"), &fields)
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::FormatUnsupported);
+    assert!(!copies.path("a.tmp.jpg").exists());
+
+    let declared = make(
+        "declared.jpg",
+        &["-IPTC:CodedCharacterSet=ESC . A", "-IPTC:City=Z\u{fc}rich"],
+    );
+    let copy = copies.path("b.tmp.jpg");
+    tool.write_copy(&declared, &copy, &fields).unwrap();
+    tool.verify_copy(&declared, &copy, &fields).unwrap();
+}
+
+#[test]
+#[ignore = "needs .local"]
+fn sidecars_are_made_and_changed() {
+    let copies = Copies::new();
+    let tool = tool();
+    let (new, next) = (copies.path("사진.xmp"), copies.path("next.xmp"));
+    let mut fields = korean(PhotoFormat::Raw);
+    tool.create_sidecar(&new, &fields).unwrap();
+    assert_eq!(tool.read_fields(&new).unwrap(), fields);
+    assert_eq!(
+        tool.create_sidecar(&new, &fields).unwrap_err().code,
+        ErrorCode::FileChanged
+    );
+    fields.xmp_subject = words(&["바다"]);
+    fields.xmp_description = None;
+    tool.write_copy(&new, &next, &fields).unwrap();
+    tool.verify_copy(&new, &next, &fields).unwrap();
+}
+
+#[test]
+#[ignore = "needs .local"]
+fn raw_files_give_their_largest_jpeg() {
+    let copies = Copies::new();
+    let tool = tool();
+    let preview = |name: &str| tool.raw_preview(&copies.of(&format!("{IMAGES}/{name}")));
+    assert!(preview("FujiFilm.raf").unwrap().len() > 10_000);
+    assert!(preview("Panasonic.rw2").unwrap().len() > 10_000);
+    // The previews of the other samples were replaced by a few words of text.
+    assert_eq!(
+        preview("CanonRaw.cr3").unwrap_err().code,
+        ErrorCode::FormatUnsupported
+    );
+}
+
+#[test]
+#[ignore = "needs .local"]
+fn a_killed_process_is_started_again() {
+    let copies = Copies::new();
+    let file = copies.of(&format!("{IMAGES}/GPS.jpg"));
+    let tool = tool();
+    read(&tool, &file);
+    tool.kill_for_test();
+    read(&tool, &file);
+}
