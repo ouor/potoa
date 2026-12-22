@@ -123,6 +123,15 @@ function humanAnswers(tag: Tag) {
   return new Map(answers.flatMap(([id, a]) => (a?.state === "human" ? [[id, a.value]] : [])));
 }
 
+/** Photos with another guess than with the question before. */
+function changedPhotos(tag: Tag): Set<PhotoId> {
+  const { now, before } = tried(tag) ?? {};
+  if (!now || !before) return new Set();
+  return new Set(
+    [...now].flatMap(([id, answer]) => (before.get(id)?.value !== answer.value ? [id] : [])),
+  );
+}
+
 function compare(tag: Tag): TrialComparison | null {
   const trial = tried(tag);
   if (!trial?.before) return null;
@@ -131,7 +140,7 @@ function compare(tag: Tag): TrialComparison | null {
   const unsure = (of: Guesses) => [...of.values()].filter((a) => a.state === "unsure").length;
   const right = (of: Guesses) => human.filter(([id, value]) => of.get(id)?.value === value).length;
   return {
-    changed: [...now].filter(([id, answer]) => before.get(id)?.value !== answer.value).length,
+    changed: changedPhotos(tag).size,
     unsureBefore: unsure(before),
     unsureAfter: unsure(now),
     answered: human.length,
@@ -339,6 +348,7 @@ export const tagAnswers: Answers = {
       strictness: "normal",
       counts: noCounts(),
       applied: "later",
+      appliedTo: [],
     };
     TAGS.push(tag);
     show();
@@ -354,7 +364,7 @@ export const tagAnswers: Answers = {
 
   estimateApply: (id, target) => {
     const tag = findTag(id);
-    if (!tag || !isSeparate(tag)) return fail("invalidInput", "tag");
+    if (!tag) return fail("notFound");
     const left = open(tag, target.type === "search" ? target.query : undefined).length;
     return ok({ photos: left, seconds: trials.size > 0 ? Math.round(left * ALONE) : null });
   },
@@ -365,6 +375,7 @@ export const tagAnswers: Answers = {
     const left = open(tag, target.type === "search" ? target.query : undefined);
     tag.draft = false;
     tag.applied = target.type === "everything" ? "everything" : "selection";
+    tag.appliedTo = target.type === "search" ? [target.query, ...tag.appliedTo] : [];
     emit({ type: "libraryChanged" });
     // The real app puts it behind the running analysis; here it is just left out.
     if (running("tags") || left.length === 0) return ok(99);
@@ -460,11 +471,12 @@ export const tagAnswers: Answers = {
     const tag = findTag(id);
     if (!tag) return fail("notFound");
     const through = running("trial")?.done ?? 0;
+    const changed = changedPhotos(tag);
     return ok({
       photos: trialPhotos.map((photo, i) => {
         const answer = photo.answers.get(id) ?? (i < through ? judge(tag, photo) : undefined);
         const { state = "notAnalyzed", value = null } = answer ?? {};
-        return { photo: photo.id, state, value };
+        return { photo: photo.id, state, value, changed: changed.has(photo.id) };
       }),
       comparison: compare(tag),
     });

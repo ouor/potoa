@@ -201,7 +201,7 @@ class Maker {
       say("기준을 다듬지 못했어요. 답한 것은 남아 있고, 기준은 직접 고칠 수 있어요");
       return this.finish();
     }
-    if (sameQuestion(answer.data, this.definition)) return this.finish();
+    if (!answer.data || sameQuestion(answer.data, this.definition)) return this.finish();
     this.revision = answer.data;
   }
 
