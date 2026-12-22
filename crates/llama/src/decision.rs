@@ -11,7 +11,7 @@ use potoa_core::{
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::server::Server;
+use crate::server::{Running, Server};
 
 /// The photo and one question have to fit in one batch.
 const BATCH: &str = "2048";
@@ -23,11 +23,17 @@ const WARM_UP_PHOTO: &[u8] = include_bytes!("warm-up.jpg");
 pub struct Decision(Server);
 
 impl Decision {
-    pub fn start(program: &Path, model: &Path, projector: &Path, device: Device) -> AppResult<Self> {
+    pub fn start(
+        running: &Running,
+        program: &Path,
+        model: &Path,
+        projector: &Path,
+        device: Device,
+    ) -> AppResult<Self> {
         let mut arguments: Vec<OsString> =
             vec!["-m".into(), model.into(), "--mmproj".into(), projector.into()];
         arguments.extend(["-c", BATCH, "-b", BATCH, "-ub", BATCH].map(OsString::from));
-        let mut session = Self(Server::start(program, &arguments, device)?);
+        let mut session = Self(Server::start(running, program, &arguments, device)?);
         let questions: Vec<_> = builtin::TAGS.iter().map(Question::from).collect();
         session.ask(WARM_UP_PHOTO, &questions, WARM_UP_LIMIT)?;
         Ok(session)

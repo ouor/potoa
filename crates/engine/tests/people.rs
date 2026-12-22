@@ -495,6 +495,21 @@ fn a_broken_photo_is_reported_and_a_missing_one_tried_again() {
 }
 
 #[test]
+fn a_photo_that_fails_is_only_reported_when_the_others_work() {
+    let app = library(&TWO_PEOPLE);
+    app.faces.fail([1, 5]);
+    app.scan();
+    assert_eq!(app.engine().list_problem_files().unwrap().len(), 2);
+    assert_eq!(app.count("SELECT count(*) FROM face"), 4);
+
+    let app = library(&TWO_PEOPLE);
+    app.faces.fail(1..=6);
+    app.engine().start_faces().unwrap();
+    assert_eq!(app.wait_until_paused().problem, Some(ErrorCode::ModelFailed));
+    assert!(app.engine().list_problem_files().unwrap().is_empty());
+}
+
+#[test]
 fn a_paused_search_goes_on_where_it_was() {
     let app = App::new(300, FakeModels::default());
     for photo in 1..=300 {

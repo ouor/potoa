@@ -13,7 +13,7 @@ use potoa_core::{
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
-use crate::server::Server;
+use crate::server::{Running, Server};
 
 /// Long criteria would not fit next to a photo.
 const MAX_CRITERION_CHARS: usize = 120;
@@ -24,10 +24,10 @@ const REVISE: &str = include_str!("revise-prompt.txt");
 pub struct Draft(Server);
 
 impl Draft {
-    pub fn start(program: &Path, model: &Path, device: Device) -> AppResult<Self> {
+    pub fn start(running: &Running, program: &Path, model: &Path, device: Device) -> AppResult<Self> {
         let mut arguments: Vec<OsString> = vec!["-m".into(), model.into()];
         arguments.extend(["-c", "4096", "--jinja"].map(OsString::from));
-        Ok(Self(Server::start(program, &arguments, device)?))
+        Ok(Self(Server::start(running, program, &arguments, device)?))
     }
 
     fn complete<T: DeserializeOwned>(

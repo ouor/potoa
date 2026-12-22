@@ -11,17 +11,23 @@ use potoa_core::{
     ports::{AssetId, AssetStore, DecisionSession, Device, DraftSession, ModelHost, ModelIdentity},
 };
 
+use server::Running;
+
 /// Raise when the shape of requests changes: old answers then count as outdated.
 pub const PROMPT_VERSION: u32 = 1;
 
 pub struct LlamaHost {
     /// Asked at every start, because models can be downloaded while the app runs.
     assets: Arc<dyn AssetStore>,
+    running: Running,
 }
 
 impl LlamaHost {
     pub fn new(assets: Arc<dyn AssetStore>) -> Self {
-        Self { assets }
+        Self {
+            assets,
+            running: Running::default(),
+        }
     }
 
     fn path(&self, id: AssetId) -> AppResult<PathBuf> {
@@ -56,13 +62,26 @@ impl ModelHost for LlamaHost {
         let model = self.path(AssetId::DecisionModel)?;
         let projector = self.path(AssetId::DecisionProjector)?;
         Ok(Box::new(decision::Decision::start(
-            &program, &model, &projector, device,
+            &self.running,
+            &program,
+            &model,
+            &projector,
+            device,
         )?))
     }
 
     fn start_draft(&self, device: Device) -> AppResult<Box<dyn DraftSession>> {
         let program = self.path(AssetId::LlamaServer)?;
         let model = self.path(AssetId::DraftModel)?;
-        Ok(Box::new(draft::Draft::start(&program, &model, device)?))
+        Ok(Box::new(draft::Draft::start(
+            &self.running,
+            &program,
+            &model,
+            device,
+        )?))
+    }
+
+    fn stop_now(&self) {
+        self.running.end();
     }
 }

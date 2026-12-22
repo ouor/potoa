@@ -1,11 +1,11 @@
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use potoa_core::{
-    AppResult,
+    AppError, AppResult, ErrorCode,
     criteria::TagDefinition,
     ports::{DecisionSession, Device, DraftSession, Feedback, ModelHost, ModelIdentity, Question, RawAnswer},
     tag::TagKind,
@@ -29,6 +29,8 @@ struct State {
     started: Vec<Device>,
     loaded: usize,
     most_loaded: usize,
+    /// How often [`ModelHost::stop_now`] was called.
+    stops: usize,
 }
 
 impl FakeModels {
@@ -113,6 +115,10 @@ impl ModelHost for FakeModels {
     fn start_draft(&self, device: Device) -> AppResult<Box<dyn DraftSession>> {
         Ok(Box::new(self.start(device)?))
     }
+
+    fn stop_now(&self) {
+        self.state().stops += 1;
+    }
 }
 
 struct Loaded(FakeModels);
@@ -125,8 +131,16 @@ impl Drop for Loaded {
 
 impl DecisionSession for Loaded {
     fn ask(&mut self, _: &[u8], questions: &[Question], _: Duration) -> Reply {
-        let delay = self.0.state().delay;
-        std::thread::sleep(delay);
+        let state = self.0.state();
+        let (delay, stops) = (state.delay, state.stops);
+        drop(state);
+        let start = Instant::now();
+        while start.elapsed() < delay {
+            if self.0.state().stops > stops {
+                return Err(AppError::new(ErrorCode::ModelFailed, "ended"));
+            }
+            std::thread::sleep(Duration::from_millis(2).min(delay));
+        }
         let mut state = self.0.state();
         state.asked.push(questions.to_vec());
         state

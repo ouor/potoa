@@ -5,7 +5,7 @@
 
 mod ai_app;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use potoa_core::{
     ErrorCode, builtin,
@@ -17,7 +17,7 @@ use potoa_core::{
 };
 use potoa_engine::{
     ChangeKind,
-    jobs::{IdleState, JobKind, JobStatus, ResumeMode},
+    jobs::{IdleState, JobKind, JobStatus, ResumeMode, SkippedPhotos},
     tags::{Applied, ApplyTarget, DraftOutcome, GuessAnswer, UnfinishedTag},
 };
 use potoa_store::tags;
@@ -645,4 +645,117 @@ fn other_trial_photos_replace_a_running_trial_and_keep_answers_of_the_user() {
 fn photos_of(app: &App, tag: TagId) -> Vec<PhotoId> {
     let result = app.engine().get_trial_result(tag).unwrap();
     result.photos.iter().map(|photo| photo.photo).collect()
+}
+
+// When something goes wrong --------------------------------------------------
+
+#[test]
+fn a_model_that_never_works_is_named_even_with_few_photos() {
+    let failures = (0..9).map(|_| Err(error(ErrorCode::ModelFailed)));
+    let app = App::new(3, FakeModels::new(failures));
+    let job = app.engine().start_trial(None).unwrap();
+    assert_eq!(app.wait_until_paused().problem, Some(ErrorCode::ModelFailed));
+    assert_eq!(app.failed(), 0);
+    app.engine().resume_job(job, ResumeMode::Normal).unwrap();
+    app.wait_until_idle();
+    assert_eq!(app.analyzed(), 3);
+}
+
+#[test]
+fn a_trial_without_a_single_answer_is_not_finished() {
+    let app = App::new(3, FakeModels::default());
+    for photo in 1..=3 {
+        app.decoder.fail(&format!("{photo}.jpg"), ErrorCode::FileInUse);
+    }
+    let job = app.engine().start_trial(None).unwrap();
+    for _ in 0..2 {
+        let paused = app.wait_until_paused();
+        assert_eq!((paused.problem, paused.skipped), (Some(ErrorCode::FileInUse), 3));
+        assert!(!app.engine().get_trial().unwrap().finished);
+        app.engine().resume_job(job, ResumeMode::Normal).unwrap();
+    }
+}
+
+#[test]
+fn a_model_that_does_not_come_back_at_once_gets_more_time() {
+    let late = || Err(error(ErrorCode::ModelTimeout));
+    let models =
+        FakeModels::new([late(), late()]).starts_with([Ok(()), Err(error(ErrorCode::GpuUnavailable))]);
+    let app = App::new(3, models);
+    app.finish_trial();
+    assert_eq!((app.analyzed(), app.failed()), (3, 0));
+}
+
+#[test]
+fn a_model_that_hangs_does_not_hold_up_a_pause_or_the_end_of_the_app() {
+    for closes in [false, true] {
+        let mut app = App::new(3, FakeModels::default().slow(Duration::from_secs(60)));
+        let job = app.engine().start_trial(None).unwrap();
+        app.wait("a request", |app| app.jobs()[0].status == JobStatus::Running);
+        let start = Instant::now();
+        if closes {
+            app.engine = None;
+        } else {
+            app.engine().pause_job(job).unwrap();
+            app.wait("the model to end", |app| app.models.loaded() == 0);
+            assert_eq!(app.jobs()[0].problem, None);
+        }
+        assert!(start.elapsed() < Duration::from_secs(10));
+        assert_eq!(app.failed(), 0);
+    }
+}
+
+#[test]
+fn photos_that_come_while_a_job_runs_are_done_when_it_is_asked_for_again() {
+    let app = App::new(60, FakeModels::default().slow(Duration::from_millis(5)));
+    app.finish_trial();
+    add_photos(&app.store, 61, 30);
+    app.engine().start_full_run().unwrap();
+    app.wait("some answers", |app| app.analyzed() >= 65);
+    add_photos(&app.store, 91, 2);
+    app.engine().start_full_run().unwrap();
+    assert_eq!(app.jobs().len(), 1);
+    app.wait_until_idle();
+    assert_eq!(app.analyzed(), 92);
+}
+
+#[test]
+fn a_finished_job_says_how_many_photos_it_passed_over() {
+    let app = App::new(5, FakeModels::default());
+    app.decoder.fail("2.jpg", ErrorCode::FileInUse);
+    app.decoder.fail("3.jpg", ErrorCode::FileCloudOnly);
+    app.finish_trial();
+    let skipped = app.engine().get_jobs().unwrap().skipped;
+    assert_eq!(
+        skipped,
+        [SkippedPhotos {
+            kind: JobKind::Trial,
+            photos: 2
+        }]
+    );
+    app.engine().start_full_run().unwrap();
+    app.wait_until_idle();
+    let kinds: Vec<_> = app
+        .engine()
+        .get_jobs()
+        .unwrap()
+        .skipped
+        .iter()
+        .map(|s| s.kind)
+        .collect();
+    assert_eq!(kinds, [JobKind::Trial, JobKind::Tags]);
+}
+
+#[test]
+fn a_file_that_changed_since_the_import_is_imported_again_before_it_is_analyzed() {
+    let app = App::new(5, FakeModels::default());
+    app.store
+        .write(|db| Ok(db.execute("UPDATE photo_file SET size = 2 WHERE id = 3", [])?))
+        .unwrap();
+    app.engine().start_trial(None).unwrap();
+    app.wait("an import", |app| {
+        !app.events.statuses(JobKind::Import).is_empty()
+    });
+    assert_eq!((app.analyzed(), app.failed()), (4, 0));
+    assert!(!app.decoder.decoded().contains(&"3.jpg".to_owned()));
 }

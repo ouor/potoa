@@ -12,11 +12,13 @@ const job: Job = {
   problem: null,
   shortage: null,
   position: null,
+  skipped: 0,
 };
 const at = (change: Partial<Job>): JobsOverview => ({
   jobs: [{ ...job, ...change }],
   idle: "trialDone",
   photos: 15012,
+  skipped: [],
 });
 
 test("a running job says how far and how long", () => {

@@ -93,4 +93,7 @@ pub trait ModelHost: Send + Sync {
     /// Returns after the warm-up request, which can take 20 seconds and more.
     fn start_decision(&self, device: Device) -> AppResult<Box<dyn DecisionSession>>;
     fn start_draft(&self, device: Device) -> AppResult<Box<dyn DraftSession>>;
+    /// Ends the model that is running or starting, from any thread. Whoever waits for it
+    /// gets an error at once.
+    fn stop_now(&self);
 }

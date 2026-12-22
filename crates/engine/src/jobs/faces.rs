@@ -19,7 +19,7 @@ use potoa_store::{
 
 use super::{
     Progress, Step, Work,
-    photo::{Look, Skipped, look, position},
+    photo::{Look, Skipped, Suspects, look, position},
     speed::Speed,
 };
 use crate::Context;
@@ -28,8 +28,6 @@ use crate::Context;
 const IMAGE_SIDE: u32 = 1280;
 /// Most of the time goes into decoding, and each big photo needs over 100 MB meanwhile.
 const PHOTOS_AT_ONCE: usize = 3;
-/// So many failures in a row are not the photos' fault.
-const FAILURES_TO_STOP: usize = 5;
 
 pub(crate) struct FindFaces {
     context: Arc<Context>,
@@ -37,7 +35,8 @@ pub(crate) struct FindFaces {
     queue: VecDeque<QueuedPhoto>,
     skipped: Skipped,
     speed: Speed,
-    failures: usize,
+    suspects: Suspects<(PhotoId, ErrorCode)>,
+    insisted: bool,
 }
 
 impl FindFaces {
@@ -54,7 +53,8 @@ impl FindFaces {
             queue: queue.into(),
             skipped: Skipped::new(insisted),
             speed: Speed::new(speed),
-            failures: 0,
+            suspects: Suspects::new(),
+            insisted,
         })
     }
 
@@ -90,28 +90,31 @@ impl FindFaces {
         if !matches!(found, Found::NotNow(_)) {
             self.skipped.in_reach();
         }
-        let (faces, problem) = match found {
+        match found {
             Found::Faces(faces) => {
-                self.failures = 0;
-                self.speed.add(took);
-                (faces, None)
-            }
-            Found::NotNow(code) => return self.skipped.add(photo, code),
-            Found::Failed(stage, code) => {
-                if stage == Stage::Faces {
-                    self.failures += 1;
-                    if self.failures >= FAILURES_TO_STOP {
-                        return Err(AppError::new(code, "too many failures in a row"));
-                    }
+                for (photo, code) in self.suspects.acquit_model() {
+                    self.store_scan(photo, &[], Some((Stage::Faces, code)))?;
                 }
-                (Vec::new(), Some((stage, code)))
+                self.speed.add(took);
+                self.store_scan(photo, &faces, None)
             }
-        };
+            Found::NotNow(code) => self.skipped.add(photo, code),
+            Found::Broken(code) => self.store_scan(photo, &[], Some((Stage::Decode, code))),
+            Found::Failed(code) => self.suspects.add((photo, code), code),
+        }
+    }
+
+    fn store_scan(
+        &self,
+        photo: PhotoId,
+        faces: &[DetectedFace],
+        problem: Option<(Stage, ErrorCode)>,
+    ) -> AppResult<()> {
         let speed = self.speed.measured();
         let setup = setup(&*self.models()?);
         Ok(self.context.store.write(|db| {
             let setup = rows::add_setup(db, &setup)?;
-            if !faces::store_scan(db, self.job, photo, setup, &faces)? {
+            if !faces::store_scan(db, self.job, photo, setup, faces)? {
                 return Ok(());
             }
             if let Some(ms) = speed {
@@ -150,6 +153,9 @@ impl Work for FindFaces {
 
     fn step(&mut self) -> AppResult<Step> {
         if self.queue.is_empty() {
+            for (photo, code) in self.suspects.at_the_end(self.insisted)? {
+                self.store_scan(photo, &[], Some((Stage::Faces, code)))?;
+            }
             // An import may have found more photos meanwhile.
             let mut photos = self.context.store.read(faces::not_scanned)?;
             photos.retain(|photo| !self.skipped.contains(photo.photo));
@@ -170,6 +176,8 @@ impl Work for FindFaces {
             left: Some(left),
             seconds_left: ms.map(|ms| (ms * f64::from(left) / 1000.0).ceil() as u32),
             position: self.queue.front().map(position),
+            skipped: self.skipped.count(),
+            files_changed: self.skipped.has_changed_files(),
         }
     }
 }
@@ -178,14 +186,16 @@ enum Found {
     Faces(Vec<DetectedFace>),
     /// The file may be back at the next run, so the photo stays unanalyzed.
     NotNow(ErrorCode),
-    Failed(Stage, ErrorCode),
+    Broken(ErrorCode),
+    /// By the model.
+    Failed(ErrorCode),
 }
 
 fn find(context: &Context, models: &dyn FaceAnalyzer, photo: PhotoId) -> AppResult<Found> {
     let image = match look(context, photo, IMAGE_SIDE)? {
         Look::Photo(image) => image,
         Look::NotNow(code) => return Ok(Found::NotNow(code)),
-        Look::Broken(code) => return Ok(Found::Failed(Stage::Decode, code)),
+        Look::Broken(code) => return Ok(Found::Broken(code)),
     };
     // Once more, in case it was a moment without memory.
     let faces = models.analyze(&image).or_else(|_| models.analyze(&image));
@@ -193,7 +203,7 @@ fn find(context: &Context, models: &dyn FaceAnalyzer, photo: PhotoId) -> AppResu
         Ok(faces) => Found::Faces(faces),
         Err(error) => {
             tracing::warn!(%error, photo = photo.0, "no faces from the model");
-            Found::Failed(Stage::Faces, error.code)
+            Found::Failed(error.code)
         }
     })
 }

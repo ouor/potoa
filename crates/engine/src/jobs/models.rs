@@ -2,7 +2,11 @@
 
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
     time::{Duration, Instant},
 };
 
@@ -21,6 +25,8 @@ pub(crate) struct Models {
     host: Arc<dyn ModelHost>,
     /// Used by the AI lane only, so nobody waits for this lock during a request.
     loaded: Mutex<Loaded>,
+    /// Until the next job or draft starts.
+    interrupted: AtomicBool,
 }
 
 #[derive(Default)]
@@ -62,11 +68,27 @@ impl Models {
         Self {
             host,
             loaded: Mutex::default(),
+            interrupted: AtomicBool::new(false),
         }
+    }
+
+    /// Ends the request or start that is under way with `Cancelled`.
+    pub fn interrupt(&self) {
+        self.interrupted.store(true, Ordering::SeqCst);
+        self.host.stop_now();
+    }
+
+    /// An error of a model that we ended ourselves says nothing.
+    fn unless_interrupted(&self, error: AppError) -> AppError {
+        if self.interrupted.load(Ordering::SeqCst) {
+            return AppError::new(ErrorCode::Cancelled, "interrupted");
+        }
+        error
     }
 
     /// Chosen by the job that starts. Drafts use what the last job used.
     pub fn use_gpu(&self, allowed: bool) {
+        self.interrupted.store(false, Ordering::SeqCst);
         let mut loaded = self.lock();
         if loaded.without_gpu == allowed {
             *loaded = Loaded {
@@ -94,7 +116,7 @@ impl Models {
         let mut failures = 0;
         loop {
             let limit = loaded.limit();
-            let session = self.decision(&mut loaded)?;
+            let session = self.decision_again(&mut loaded)?;
             let start = Instant::now();
             match session.ask(jpeg, questions, limit) {
                 Ok(answers) => {
@@ -109,6 +131,11 @@ impl Models {
                     loaded.low_memory = true;
                 }
                 Err(error) => {
+                    let error = self.unless_interrupted(error);
+                    if error.code == ErrorCode::Cancelled {
+                        loaded.session = Session::None;
+                        return Err(error);
+                    }
                     failures += 1;
                     tracing::warn!(%error, failures, "no answer from the model");
                     if failures == TRIES {
@@ -125,14 +152,28 @@ impl Models {
     }
 
     /// Uses the draft model. The decision model has to leave the GPU for it.
-    pub fn draft<T>(
-        &self,
-        work: impl FnOnce(&mut dyn DraftSession, Duration) -> AppResult<T>,
-    ) -> AppResult<T> {
+    pub fn draft<T>(&self, work: impl Fn(&mut dyn DraftSession, Duration) -> AppResult<T>) -> AppResult<T> {
+        self.interrupted.store(false, Ordering::SeqCst);
         let mut loaded = self.lock();
+        let mut result = self.draft_once(&mut loaded, &work);
+        let is_full =
+            |result: &AppResult<T>| matches!(result, Err(error) if error.code == ErrorCode::GpuOutOfMemory);
+        if is_full(&result) && !loaded.low_memory {
+            loaded.session = Session::None;
+            loaded.low_memory = true;
+            result = self.draft_once(&mut loaded, &work);
+        }
+        result.map_err(|error| self.unless_interrupted(error))
+    }
+
+    fn draft_once<T>(
+        &self,
+        loaded: &mut Loaded,
+        work: impl Fn(&mut dyn DraftSession, Duration) -> AppResult<T>,
+    ) -> AppResult<T> {
         if !matches!(loaded.session, Session::Draft(_)) {
             loaded.session = Session::None;
-            let session = self.load(&mut loaded, |device| self.host.start_draft(device))?;
+            let session = self.load(loaded, |device| self.host.start_draft(device))?;
             loaded.session = Session::Draft(session);
         }
         let limit = loaded.limit();
@@ -142,10 +183,48 @@ impl Models {
         }
     }
 
+    /// In the middle of a job. A start can fail for a moment, for example while another
+    /// program fills the GPU or its driver restarts.
+    fn decision_again<'a>(&self, loaded: &'a mut Loaded) -> AppResult<&'a mut dyn DecisionSession> {
+        const PAUSES: [Duration; 3] = [
+            Duration::from_secs(1),
+            Duration::from_secs(5),
+            Duration::from_secs(15),
+        ];
+        for pause in PAUSES {
+            match self.decision(loaded) {
+                Ok(_) => break,
+                Err(error) if matches!(error.code, ErrorCode::ModelMissing | ErrorCode::Cancelled) => {
+                    return Err(error);
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "the model did not start again");
+                    self.wait(pause)?;
+                    // It may have been the moment that was short of memory.
+                    loaded.low_memory = false;
+                }
+            }
+        }
+        self.decision(loaded)
+    }
+
+    fn wait(&self, pause: Duration) -> AppResult<()> {
+        let start = Instant::now();
+        while start.elapsed() < pause {
+            if self.interrupted.load(Ordering::SeqCst) {
+                return Err(AppError::new(ErrorCode::Cancelled, "interrupted"));
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        Ok(())
+    }
+
     fn decision<'a>(&self, loaded: &'a mut Loaded) -> AppResult<&'a mut dyn DecisionSession> {
         if !matches!(loaded.session, Session::Decision(_)) {
             loaded.session = Session::None;
-            let session = self.load(loaded, |device| self.host.start_decision(device))?;
+            let session = self
+                .load(loaded, |device| self.host.start_decision(device))
+                .map_err(|error| self.unless_interrupted(error))?;
             loaded.session = Session::Decision(session);
         }
         match &mut loaded.session {

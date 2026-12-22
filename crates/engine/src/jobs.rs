@@ -57,6 +57,10 @@ pub(crate) struct Progress {
     pub left: Option<u32>,
     pub seconds_left: Option<u32>,
     pub position: Option<Position>,
+    /// Photos that could not be read now. The next run tries them again.
+    pub skipped: u32,
+    /// Some of their files are other ones than those that were imported.
+    pub files_changed: bool,
 }
 
 /// Only reads the database: also used to show the progress of a job that is not running.
@@ -130,6 +134,17 @@ pub struct Job {
     /// For `DiskFull`. Not known any more after the app was started again.
     pub shortage: Option<DiskShortage>,
     pub position: Option<Position>,
+    /// Photos passed over so far because their files could not be read: missing, in use,
+    /// only in the cloud, or on a drive that is gone.
+    pub skipped: u32,
+}
+
+/// What a finished job had to pass over. The next run tries these photos again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SkippedPhotos {
+    pub kind: JobKind,
+    pub photos: u32,
 }
 
 /// "지금은 2024년 9월 사진을 보고 있어요"
@@ -149,6 +164,9 @@ pub struct JobsOverview {
     /// What to say when nothing runs.
     pub idle: IdleState,
     pub photos: u32,
+    /// From the last finished job of each kind since the app started, until the next one
+    /// starts. Kinds that passed over nothing are left out.
+    pub skipped: Vec<SkippedPhotos>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -218,7 +236,10 @@ impl Context {
         Ok(!self.store.read(is_ready)? && self.lacks_faces()?)
     }
 
-    pub(crate) fn describe_jobs(&self, jobs: Vec<Job>) -> AppResult<JobsOverview> {
+    pub(crate) fn describe_jobs(
+        &self,
+        (jobs, skipped): (Vec<Job>, Vec<SkippedPhotos>),
+    ) -> AppResult<JobsOverview> {
         let identity = self.ports.models.decision_identity();
         Ok(self.store.read(|db| {
             let state = rows::library_state(db)?;
@@ -235,6 +256,7 @@ impl Context {
                 jobs,
                 idle,
                 photos: state.photos,
+                skipped,
             })
         })?)
     }
@@ -270,7 +292,7 @@ impl Engine {
     }
 
     pub fn get_jobs(&self) -> AppResult<JobsOverview> {
-        self.context.describe_jobs(self.jobs.jobs())
+        self.context.describe_jobs(self.jobs.overview())
     }
 
     /// Returns at once. The request in flight still finishes and is kept.

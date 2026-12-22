@@ -69,6 +69,7 @@ export let job: Job | null = jobScene.kind
       problem: jobScene.problem ?? null,
       shortage: jobScene.problem === "diskFull" ? { drive: "C:", missing: 1.2e9 } : null,
       position: { type: "undated" },
+      skipped: 0,
     }
   : null;
 if (photos.length === 0 || scene.noFolders) job = null;
@@ -94,6 +95,7 @@ export const overview = (): JobsOverview => ({
   ],
   idle,
   photos: photos.length,
+  skipped: [],
 });
 
 setInterval(() => {
@@ -128,6 +130,7 @@ export function startJob(kind: JobKind, total: number, then?: After) {
     problem: null,
     shortage: null,
     position: { type: "undated" },
+    skipped: 0,
   };
   after = then ?? null;
   emit({ type: "jobs", overview: overview() });

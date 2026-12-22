@@ -404,6 +404,11 @@ export type Job = {
 	/**  For `DiskFull`. Not known any more after the app was started again. */
 	shortage?: DiskShortage | null,
 	position?: Position | null,
+	/**
+	 *  Photos passed over so far because their files could not be read: missing, in use,
+	 *  only in the cloud, or on a drive that is gone.
+	 */
+	skipped: number,
 };
 
 export type JobId = number;
@@ -427,6 +432,11 @@ export type JobsOverview = {
 	/**  What to say when nothing runs. */
 	idle: IdleState,
 	photos: number,
+	/**
+	 *  From the last finished job of each kind since the app started, until the next one
+	 *  starts. Kinds that passed over nothing are left out.
+	 */
+	skipped: SkippedPhotos[],
 };
 
 export type KeywordCount = {
@@ -804,6 +814,12 @@ export type SetupStep = "folder" | "models" | "tags" | "trial" | "apply";
 export type SkippedFiles = {
 	extension: string,
 	files: number,
+};
+
+/**  What a finished job had to pass over. The next run tries these photos again. */
+export type SkippedPhotos = {
+	kind: JobKind,
+	photos: number,
 };
 
 export type SourceCount = {

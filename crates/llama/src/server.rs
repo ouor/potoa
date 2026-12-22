@@ -7,8 +7,9 @@ use std::{
     path::Path,
     process::Command,
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError, Weak,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
     thread,
     time::{Duration, Instant},
@@ -21,8 +22,38 @@ use ureq::Agent;
 
 const START_LIMIT: Duration = Duration::from_secs(180);
 
+/// `--list-devices` takes well under a second, unless the driver hangs.
+const LIST_LIMIT: Duration = Duration::from_secs(10);
+
+type Process = Arc<Mutex<BoundChild>>;
+
+/// The process that is running or starting, to be ended from another thread.
+#[derive(Default)]
+pub struct Running(Mutex<Weak<Mutex<BoundChild>>>);
+
+impl Running {
+    fn spawn(&self, command: &Command, pipes: Pipes) -> AppResult<Process> {
+        let process = BoundChild::spawn(command, pipes).map_err(|e| failed("spawn", &e))?;
+        let process = Arc::new(Mutex::new(process));
+        *lock(&self.0) = Arc::downgrade(&process);
+        Ok(process)
+    }
+
+    pub fn end(&self) {
+        let process = lock(&self.0).upgrade();
+        if let Some(process) = process {
+            // Fails only when it is already gone.
+            let _ = lock(&process).kill();
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 pub struct Server {
-    process: BoundChild,
+    process: Process,
     agent: Agent,
     address: String,
     key: String,
@@ -31,8 +62,13 @@ pub struct Server {
 
 impl Server {
     /// Returns when the model is loaded. `arguments` name the model and its sizes.
-    pub fn start(program: &Path, arguments: &[OsString], device: Device) -> AppResult<Self> {
-        if device != Device::Cpu && !has_gpu(program)? {
+    pub fn start(
+        running: &Running,
+        program: &Path,
+        arguments: &[OsString],
+        device: Device,
+    ) -> AppResult<Self> {
+        if device != Device::Cpu && !has_gpu(running, program)? {
             return Err(AppError::new(ErrorCode::GpuUnavailable, "no Vulkan device"));
         }
         let port = free_port()?;
@@ -50,12 +86,13 @@ impl Server {
             stderr: true,
             ..Pipes::default()
         };
-        let mut process = BoundChild::spawn(&command, pipes).map_err(|e| failed("spawn", &e))?;
+        let process = running.spawn(&command, pipes)?;
         let out_of_memory = Arc::new(AtomicBool::new(false));
-        if let Some(log) = process.stderr.take() {
+        let log = lock(&process).stderr.take();
+        if let Some(log) = log {
             watch(log, out_of_memory.clone());
         }
-        let mut server = Self {
+        let server = Self {
             process,
             agent: Agent::config_builder()
                 .http_status_as_error(false)
@@ -70,10 +107,11 @@ impl Server {
         Ok(server)
     }
 
-    fn wait_until_ready(&mut self) -> AppResult<()> {
+    fn wait_until_ready(&self) -> AppResult<()> {
         let deadline = Instant::now() + START_LIMIT;
         while Instant::now() < deadline {
-            if let Ok(Some(status)) = self.process.try_wait() {
+            let ended = lock(&self.process).try_wait();
+            if let Ok(Some(status)) = ended {
                 // Its last words can still be on their way through the pipe.
                 thread::sleep(Duration::from_millis(100));
                 return Err(self.failure(format!("the server ended with {:?}", status.code())));
@@ -99,6 +137,8 @@ impl Server {
         body: &impl Serialize,
         timeout: Duration,
     ) -> AppResult<T> {
+        // Only what happens from now on explains a failure of this request.
+        self.out_of_memory.store(false, Ordering::Relaxed);
         let mut response = self
             .agent
             .post(format!("{}{path}", self.address))
@@ -146,11 +186,15 @@ fn device_arguments(device: Device) -> &'static [&'static str] {
     }
 }
 
-/// Settings of the user's own llama.cpp must not reach ours.
+/// Settings for the user's own llama.cpp and Vulkan programs must not reach ours.
 fn command(program: &Path) -> Command {
     let mut command = Command::new(program);
     for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LLAMA_") {
+        let upper = name.to_string_lossy().to_uppercase();
+        if ["LLAMA_", "GGML_", "VK_"]
+            .iter()
+            .any(|start| upper.starts_with(start))
+        {
             command.env_remove(name);
         }
     }
@@ -158,21 +202,25 @@ fn command(program: &Path) -> Command {
 }
 
 /// Without a device the server would silently use the CPU.
-fn has_gpu(program: &Path) -> AppResult<bool> {
-    let mut child = BoundChild::spawn(
-        command(program).arg("--list-devices"),
-        Pipes {
-            stdout: true,
-            ..Pipes::default()
-        },
-    )
-    .map_err(|e| failed("spawn", &e))?;
-    let mut list = String::new();
-    if let Some(mut output) = child.stdout.take() {
-        output
-            .read_to_string(&mut list)
-            .map_err(|e| failed("device list", &e))?;
-    }
+fn has_gpu(running: &Running, program: &Path) -> AppResult<bool> {
+    let pipes = Pipes {
+        stdout: true,
+        ..Pipes::default()
+    };
+    let process = running.spawn(command(program).arg("--list-devices"), pipes)?;
+    let output = lock(&process).stdout.take();
+    let (send, receive) = mpsc::channel();
+    thread::spawn(move || {
+        let mut list = String::new();
+        let read = output.map_or(Ok(0), |mut output| output.read_to_string(&mut list));
+        // Nobody listens any more after the limit.
+        let _ = send.send(read.map(|_| list));
+    });
+    // Leaving ends the process, and with it the thread.
+    let list = receive
+        .recv_timeout(LIST_LIMIT)
+        .map_err(|_| AppError::new(ErrorCode::GpuUnavailable, "no device list in time"))?
+        .map_err(|e| failed("device list", &e))?;
     Ok(list.contains("Vulkan0:"))
 }
 

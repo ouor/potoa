@@ -63,9 +63,60 @@ fn read(context: &Context, source: &PhotoSource, long_side: u32) -> AppResult<Rg
     decoder.decode(path, source.format, source.orientation, long_side, CutOff::Refuse)
 }
 
+/// Failures of the model since it last worked. They are stored as the photos' own problem
+/// only once the model has worked again, so a broken model does not mark good photos.
+pub(super) struct Suspects<T> {
+    failures: Vec<T>,
+    last: Option<ErrorCode>,
+    model_works: bool,
+}
+
+impl<T> Suspects<T> {
+    pub fn new() -> Self {
+        Self {
+            failures: Vec::new(),
+            last: None,
+            model_works: false,
+        }
+    }
+
+    pub fn add(&mut self, failure: T, code: ErrorCode) -> AppResult<()> {
+        const IN_A_ROW: usize = 5;
+        self.failures.push(failure);
+        self.last = Some(code);
+        if self.failures.len() >= IN_A_ROW {
+            return Err(AppError::new(code, "too many failures in a row"));
+        }
+        Ok(())
+    }
+
+    /// The model works, so these really are the photos' own.
+    pub fn acquit_model(&mut self) -> Vec<T> {
+        self.model_works = true;
+        std::mem::take(&mut self.failures)
+    }
+
+    /// When no photo is left. Without a single success the model may be broken: that is an
+    /// error, unless the user has seen it already.
+    pub fn at_the_end(&mut self, insisted: bool) -> AppResult<Vec<T>> {
+        match self.last {
+            Some(code) if !self.model_works && !insisted && !self.failures.is_empty() => {
+                Err(AppError::new(code, "the model did not work once"))
+            }
+            _ => Ok(std::mem::take(&mut self.failures)),
+        }
+    }
+
+    pub fn forget(&mut self) {
+        self.failures.clear();
+    }
+}
+
 /// Photos of this run that could not be read. The next run tries them again.
 pub(super) struct Skipped {
     photos: HashSet<PhotoId>,
+    /// Some files are other ones than those that were imported.
+    changed: bool,
     out_of_reach: usize,
     /// The user went on after such a stop, so the photos within reach get their turn.
     insisted: bool,
@@ -75,6 +126,7 @@ impl Skipped {
     pub fn new(insisted: bool) -> Self {
         Self {
             photos: HashSet::new(),
+            changed: false,
             out_of_reach: 0,
             insisted,
         }
@@ -89,6 +141,7 @@ impl Skipped {
         use ErrorCode::*;
         const IN_A_ROW: usize = 5;
         self.photos.insert(photo);
+        self.changed |= code == FileChanged;
         // These say something about one file, however many there are.
         if matches!(
             code,
@@ -101,6 +154,14 @@ impl Skipped {
             return Err(AppError::new(FolderDisconnected, "many photos in a row"));
         }
         Ok(())
+    }
+
+    pub fn count(&self) -> u32 {
+        self.photos.len() as u32
+    }
+
+    pub fn has_changed_files(&self) -> bool {
+        self.changed
     }
 
     /// A file could be read, even if its content is damaged.

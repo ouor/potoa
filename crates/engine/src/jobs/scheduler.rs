@@ -11,13 +11,15 @@ use std::{
 use potoa_core::{AppError, AppResult, DiskShortage, ErrorCode, ids::JobId};
 use potoa_store::{StoreResult, Transaction, jobs as rows};
 
-use super::{Job, JobKind, JobStatus, NewJob, Progress, ResumeMode, Step, Work, open};
-use crate::{Context, Event};
+use super::{Job, JobKind, JobStatus, NewJob, Progress, ResumeMode, SkippedPhotos, Step, Work, open};
+use crate::{Context, Event, import::ImportScope};
 
 const JOBS_EVENT_EVERY: Duration = Duration::from_millis(250);
 const LIBRARY_EVENT_EVERY: Duration = Duration::from_secs(1);
 /// Leaving the app must not wait for a slow CPU request. Every step survives a kill.
 const STOP_LIMIT: Duration = Duration::from_secs(20);
+/// Most requests end within this. After it the model is ended, for whoever waits.
+const GRACE: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Lane {
@@ -75,6 +77,8 @@ struct Entry {
     shortage: Option<DiskShortage>,
     /// The user let it go on after such a problem.
     insisted: bool,
+    /// Asked for again while it ran. It may have passed what is new, so it runs once more.
+    again: bool,
 }
 
 impl Entry {
@@ -102,6 +106,10 @@ struct State {
     running: [Option<Running>; 2],
     /// Short work of a waiting person for the AI lane, ahead of every job.
     requests: VecDeque<Request>,
+    skipped: Vec<SkippedPhotos>,
+    /// An import was started for changed files. It may not get them read, so it is not
+    /// started again before the user starts something.
+    looked_at_changes: bool,
     closing: bool,
     /// The AI lane did something since the models were unloaded.
     model_used: bool,
@@ -132,6 +140,8 @@ impl Scheduler {
                 jobs,
                 running: [None; 2],
                 requests: VecDeque::new(),
+                skipped: Vec::new(),
+                looked_at_changes: false,
                 closing: false,
                 model_used: false,
                 jobs_event: None,
@@ -160,11 +170,30 @@ impl Scheduler {
         jobs: Vec<NewJob>,
         change: impl FnOnce(&Transaction<'_>) -> StoreResult<()>,
     ) -> AppResult<Vec<JobId>> {
+        self.shared.lock().looked_at_changes = false;
         self.shared.start_with(kind, jobs, change)
     }
 
     pub fn pause(&self, job: JobId) -> AppResult<()> {
-        self.shared.pause(job, None, None)
+        self.shared.pause(job, None, None)?;
+        self.hurry(job);
+        Ok(())
+    }
+
+    /// Does not let a slow or dead model hold up a pause.
+    fn hurry(&self, job: JobId) {
+        let shared = self.shared.clone();
+        if !shared.waits_for(job) {
+            return;
+        }
+        thread::spawn(move || {
+            thread::sleep(GRACE);
+            // Again and again, because a server could be just about to start.
+            while shared.waits_for(job) {
+                shared.context.models.interrupt();
+                thread::sleep(Duration::from_millis(100));
+            }
+        });
     }
 
     pub fn resume(&self, job: JobId, mode: ResumeMode) -> AppResult<()> {
@@ -181,6 +210,7 @@ impl Scheduler {
             .write(|db| rows::set_status(db, job, "cancelled", None))?;
         state.jobs.retain(|entry| entry.id != job);
         drop(state);
+        self.hurry(job);
         self.shared.announce_jobs(true);
         Ok(())
     }
@@ -209,8 +239,11 @@ impl Scheduler {
     /// database, so the next start finds them interrupted.
     pub fn stop(&self) {
         self.shared.close();
-        let deadline = Instant::now() + STOP_LIMIT;
-        while self.threads.iter().any(|thread| !thread.is_finished()) && Instant::now() < deadline {
+        let start = Instant::now();
+        while self.threads.iter().any(|thread| !thread.is_finished()) && start.elapsed() < STOP_LIMIT {
+            if start.elapsed() > GRACE {
+                self.shared.context.models.interrupt();
+            }
             thread::sleep(Duration::from_millis(20));
         }
     }
@@ -218,11 +251,16 @@ impl Scheduler {
     pub fn jobs(&self) -> Vec<Job> {
         self.shared.lock().overview()
     }
+
+    pub fn overview(&self) -> (Vec<Job>, Vec<SkippedPhotos>) {
+        let state = self.shared.lock();
+        (state.overview(), state.skipped.clone())
+    }
 }
 
 impl Drop for Scheduler {
     fn drop(&mut self) {
-        self.shared.close();
+        self.stop();
         for thread in self.threads.drain(..) {
             // A lane catches the panics of its work, so there is nothing to pass on.
             let _ = thread.join();
@@ -265,6 +303,7 @@ fn recover(context: &Arc<Context>) -> AppResult<Vec<Entry>> {
             problem: row.pause_code.as_deref().and_then(ErrorCode::from_name),
             shortage: None,
             insisted: false,
+            again: false,
         });
     }
     Ok(jobs)
@@ -331,6 +370,7 @@ impl State {
             problem: entry.problem,
             shortage: entry.shortage.clone(),
             position: entry.progress.position,
+            skipped: entry.progress.skipped,
         }
     }
 }
@@ -363,6 +403,13 @@ impl Shared {
         state.requests.clear();
         drop(state);
         self.changed.notify_all();
+    }
+
+    /// Nobody wants this job to run, but the AI lane is still at it.
+    fn waits_for(&self, job: JobId) -> bool {
+        let mut state = self.lock();
+        let runs = state.running[Lane::Ai as usize].is_some_and(|running| running.job == job);
+        runs && state.entry(job).is_none_or(|entry| entry.wish != Wish::Run)
     }
 
     fn next(&self, lane: Lane) -> Turn {
@@ -484,10 +531,11 @@ impl Shared {
             }
             Ok(ids)
         })?;
+        state.skipped.retain(|skipped| skipped.kind != kind);
         for (job, &id) in jobs.into_iter().zip(&ids) {
             match state.entry(id) {
                 Some(open) if open.wish != Wish::Run => open.go_on(ResumeMode::Normal),
-                Some(_) => {}
+                Some(open) => open.again = open.started,
                 None => state.jobs.push(Entry {
                     id,
                     kind,
@@ -500,6 +548,7 @@ impl Shared {
                     problem: None,
                     shortage: None,
                     insisted: false,
+                    again: false,
                 }),
             }
         }
@@ -529,11 +578,34 @@ impl Shared {
             self.follow_with_faces(job)?;
         }
         let mut state = self.lock();
-        if state.entry(job).is_some() {
+        let Some(entry) = state.entry(job) else {
+            return Ok(());
+        };
+        let Progress {
+            skipped,
+            files_changed,
+            ..
+        } = entry.progress;
+        if std::mem::take(&mut entry.again) {
+            entry.started = false;
+        } else {
             self.context
                 .store
                 .write(|db| rows::set_status(db, job, "done", None))?;
             state.jobs.retain(|entry| entry.id != job);
+            state.skipped.retain(|old| old.kind != kind);
+            if skipped > 0 {
+                state.skipped.push(SkippedPhotos {
+                    kind,
+                    photos: skipped,
+                });
+            }
+        }
+        let import = files_changed && !std::mem::replace(&mut state.looked_at_changes, files_changed);
+        drop(state);
+        if import {
+            let everywhere = NewJob::new(&ImportScope { folder: None }, None)?;
+            self.start_with(JobKind::Import, vec![everywhere], |_| Ok(()))?;
         }
         Ok(())
     }
@@ -542,9 +614,10 @@ impl Shared {
     fn follow_with_faces(&self, import: JobId) -> AppResult<()> {
         let mut state = self.lock();
         let is_open = state.entry(import).is_some();
-        let has_faces = state.jobs.iter().any(|job| job.kind == JobKind::Faces);
+        let is_paused = |job: &Entry| job.kind == JobKind::Faces && job.wish != Wish::Run;
+        let is_paused = state.jobs.iter().any(is_paused);
         drop(state);
-        if is_open && !has_faces {
+        if is_open && !is_paused {
             self.start_with(JobKind::Faces, vec![NewJob::new(&(), None)?], |_| Ok(()))?;
         }
         Ok(())
@@ -558,9 +631,9 @@ impl Shared {
             return;
         }
         state.jobs_event = Some(Instant::now());
-        let jobs = state.overview();
+        let overview = (state.overview(), state.skipped.clone());
         drop(state);
-        match self.context.describe_jobs(jobs) {
+        match self.context.describe_jobs(overview) {
             Ok(overview) => self.context.events.emit(Event::Jobs { overview }),
             Err(error) => tracing::warn!(%error, "no job overview"),
         }
@@ -617,6 +690,8 @@ fn run_lane(shared: &Shared, lane: Lane) {
                         continue;
                     }
                     Ok(Step::Finished) => shared.finish(job, kind),
+                    // Whoever interrupted the model has said already what comes next.
+                    Err(error) if error.code == ErrorCode::Cancelled => Ok(()),
                     Err(error) => {
                         tracing::warn!(%error, ?kind, "a job paused by itself");
                         // Gone when the user cancelled it meanwhile.
@@ -678,11 +753,14 @@ mod tests {
             problem: None,
             shortage: None,
             insisted: false,
+            again: false,
         });
         State {
             jobs: jobs.collect(),
             running: [None; 2],
             requests: VecDeque::new(),
+            skipped: Vec::new(),
+            looked_at_changes: false,
             closing: false,
             model_used: false,
             jobs_event: None,

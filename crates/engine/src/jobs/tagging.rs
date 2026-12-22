@@ -19,15 +19,13 @@ use potoa_store::{
 use super::{
     JobKind, Progress, Step, Work,
     models::{IMAGE_SIDE, Reply},
-    photo::{Look, Skipped, look, position},
+    photo::{Look, Skipped, Suspects, look, position},
     plan::{Plan, QuestionSet, Scope, range},
     speed::Speed,
 };
 use crate::Context;
 
 const JPEG_QUALITY: u8 = 90;
-/// So many failures in a row are not the photos' fault.
-const FAILURES_TO_STOP: usize = 5;
 
 pub(crate) struct Tagging {
     context: Arc<Context>,
@@ -39,10 +37,11 @@ pub(crate) struct Tagging {
     speeds: Vec<Speed>,
     /// The photo at the head of the queue, ready for the model.
     picture: Option<Picture>,
-    /// Failed photos since the last answer. Stored once an answer shows that the model is
-    /// well, so a broken model does not mark good photos as failed.
-    suspects: Vec<Failure>,
+    suspects: Suspects<Failure>,
     skipped: Skipped,
+    /// Why the last photo without an answer has none.
+    last_problem: Option<ErrorCode>,
+    insisted: bool,
 }
 
 struct Picture {
@@ -76,8 +75,10 @@ impl Tagging {
             plan,
             speeds,
             picture: None,
-            suspects: Vec::new(),
+            suspects: Suspects::new(),
             skipped: Skipped::new(insisted),
+            last_problem: None,
+            insisted,
         })
     }
 
@@ -100,7 +101,7 @@ impl Tagging {
             .read(|db| QuestionSet::load(db, &identity, self.scope.questions))?;
         if sets != self.plan.sets {
             (self.plan, self.speeds) = Self::plan(&self.context, self.job, self.kind, &self.scope)?;
-            self.suspects.clear();
+            self.suspects.forget();
         }
         Ok(())
     }
@@ -139,10 +140,12 @@ impl Tagging {
                     });
                 }
                 Look::NotNow(code) => {
+                    self.last_problem = Some(code);
                     self.leave_photo();
                     self.skipped.add(photo, code)?;
                 }
                 Look::Broken(code) => {
+                    self.last_problem = Some(code);
                     self.skipped.in_reach();
                     let sets = self.leave_photo();
                     self.store_failure(&Failure { photo, sets, code }, Stage::Decode)?;
@@ -161,7 +164,7 @@ impl Tagging {
     }
 
     fn answered(&mut self, photo: PhotoId, set: usize, answers: Vec<(RevisionId, Answer)>) -> AppResult<()> {
-        for failure in std::mem::take(&mut self.suspects) {
+        for failure in self.suspects.acquit_model() {
             self.store_failure(&failure, Stage::Analyze)?;
         }
         let setup = &self.plan.sets[set].setup;
@@ -184,11 +187,8 @@ impl Tagging {
 
     fn failed(&mut self, photo: PhotoId, code: ErrorCode) -> AppResult<()> {
         let sets = self.leave_photo();
-        self.suspects.push(Failure { photo, sets, code });
-        if self.suspects.len() >= FAILURES_TO_STOP {
-            return Err(AppError::new(code, "too many failures in a row"));
-        }
-        Ok(())
+        self.last_problem = Some(code);
+        self.suspects.add(Failure { photo, sets, code }, code)
     }
 
     fn store_failure(&self, failure: &Failure, stage: Stage) -> AppResult<()> {
@@ -203,9 +203,31 @@ impl Tagging {
         })?)
     }
 
+    /// Whether the model said something about any trial photo.
+    fn has_answers(&self) -> AppResult<bool> {
+        Ok(self.context.store.read(|db| {
+            for set in &self.plan.sets {
+                let setup = rows::find_setup(db, &set.setup)?;
+                if let (Some(setup), Some(revision)) = (setup, set.revisions.first())
+                    && !trial::answers(db, *revision, setup)?.is_empty()
+                {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        })?)
+    }
+
     fn finish(&mut self) -> AppResult<()> {
-        for failure in std::mem::take(&mut self.suspects) {
+        let is_trial = self.kind == JobKind::Trial;
+        for failure in self.suspects.at_the_end(self.insisted && !is_trial)? {
             self.store_failure(&failure, Stage::Analyze)?;
+        }
+        if is_trial
+            && let Some(code) = self.last_problem
+            && !self.has_answers()?
+        {
+            return Err(AppError::new(code, "a trial without an answer"));
         }
         Ok(self.context.store.write(|db| {
             for (set, speed) in self.plan.sets.iter().zip(&self.speeds) {
@@ -213,7 +235,7 @@ impl Tagging {
                 if let Some(ms) = speed.any() {
                     rows::set_speed(db, setup, ms)?;
                 }
-                if self.kind == JobKind::Trial {
+                if is_trial {
                     trial::finish(db, &set.revisions, setup)?;
                 }
             }
@@ -269,6 +291,8 @@ impl Work for Tagging {
                 .then(|| self.plan.seconds(&speeds))
                 .flatten(),
             position: self.plan.queue.front().map(|todo| position(&todo.photo)),
+            skipped: self.skipped.count(),
+            files_changed: self.skipped.has_changed_files(),
         }
     }
 }
