@@ -130,7 +130,13 @@ export function endJob(finished = true) {
 
 export let last: { change: Change; back: () => void } | null = null;
 
-export function changed(kind: ChangeKind, targets: Photo[], apply: (photo: Photo) => void) {
+/** `extra`: for groups and lists beside the photos. `back` restores them, `count` is shown. */
+export function changed(
+  kind: ChangeKind,
+  targets: Photo[],
+  apply: (photo: Photo) => void,
+  extra: { back?: () => void; count?: number } = {},
+) {
   const before = targets.map((p) => ({
     photo: p,
     human: p.human,
@@ -139,11 +145,12 @@ export function changed(kind: ChangeKind, targets: Photo[], apply: (photo: Photo
   }));
   targets.forEach(apply);
   countTags(photos);
-  const change: Change = { kind, count: targets.length };
+  const change: Change = { kind, count: extra.count ?? targets.length };
   last = {
     change,
     back: () => {
       for (const { photo, ...old } of before) Object.assign(photo, old);
+      extra.back?.();
       countTags(photos);
     },
   };

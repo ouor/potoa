@@ -23,7 +23,18 @@ class Navigation {
   /** A text for a new tag, typed in the search. */
   newTag = $state<string | null>(null);
 
+  /** Set by a screen with unfinished work: asks the user and calls `go` to leave anyway. */
+  asksBeforeLeaving: ((go: () => void) => void) | null = null;
+
   open(screen: Screen) {
+    if (this.asksBeforeLeaving && screen !== this.screen) {
+      return this.asksBeforeLeaving(() => this.#show(screen));
+    }
+    this.#show(screen);
+  }
+
+  #show(screen: Screen) {
+    this.asksBeforeLeaving = null;
     this.viewer = null;
     this.screen = screen;
   }
