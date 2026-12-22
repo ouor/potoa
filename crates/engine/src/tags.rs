@@ -3,8 +3,9 @@
 
 use potoa_core::{
     AppError, AppResult,
-    criteria::{Redirect, TagDefinition},
+    criteria::TagDefinition,
     ids::{PhotoId, TagId, ValueId},
+    redirect::Redirect,
     search::SearchQuery,
     tag::{Strictness, TagKind, TagScope, ValueRole},
 };

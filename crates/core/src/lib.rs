@@ -12,6 +12,7 @@ pub mod file_name;
 pub mod ids;
 pub mod photo;
 pub mod ports;
+pub mod redirect;
 pub mod review;
 pub mod save;
 pub mod search;

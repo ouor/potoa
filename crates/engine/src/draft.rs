@@ -9,7 +9,7 @@ use crate::{
 };
 
 impl Engine {
-    /// Checks the rules of `criteria::redirect` first, unless the user insists, and only
+    /// Checks the rules of `core::redirect` first, unless the user insists, and only
     /// then asks the draft model.
     pub fn draft_tag(&self, _request: String, _insist: bool) -> AppResult<DraftOutcome> {
         Err(AppError::not_implemented("tags.draft_tag"))

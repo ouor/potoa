@@ -94,9 +94,9 @@ impl AppError {
         Self::new(ErrorCode::NotImplemented, what)
     }
 
-    pub fn invalid(field: &'static str, detail: impl Into<String>) -> Self {
+    pub fn invalid(field: impl Into<String>, detail: impl Into<String>) -> Self {
         Self {
-            field: Some(field.to_owned()),
+            field: Some(field.into()),
             ..Self::new(ErrorCode::InvalidInput, detail)
         }
     }

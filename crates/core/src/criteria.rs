@@ -4,14 +4,20 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::{
-    AppResult,
-    tag::{TagKind, TagScope},
+    AppError, AppResult,
+    tag::{TagKind, TagScope, ValueRole},
 };
 
 pub const MAX_NAME_CHARS: usize = 20;
 /// IPTC keywords hold 64 bytes.
 pub const MAX_NAME_BYTES: usize = 64;
 pub const FORBIDDEN_IN_NAMES: [char; 2] = [',', ';'];
+/// Keeps a photo and one question inside the model's batch (ARCHITECTURE.md 5).
+pub const MAX_CRITERION_CHARS: usize = 200;
+/// Values of a choice, without "해당 없음" and "모르겠음".
+pub const MIN_VALUES: usize = 2;
+pub const MAX_VALUES: usize = 8;
+const NOT_APPLICABLE: &str = "해당 없음";
 
 /// An editable tag definition, drafted by a model or typed by a person.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -32,33 +38,198 @@ pub struct ValueDefinition {
     pub criterion: String,
 }
 
-/// Where a request belongs instead of becoming a tag.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub enum Redirect {
-    PlaceSearch,
-    People,
-    DateSearch,
-    ExistingTag,
-}
-
 /// Checks names against each other and `taken`, and adds "해당 없음" when it is missing.
-pub fn validate(_definition: TagDefinition, _taken: &[String]) -> AppResult<TagDefinition> {
-    todo!("implemented in core track A")
+/// The result is trimmed and complete, ready to be stored.
+///
+/// The field of an error is `name`, `question`, `values` or `values.<index>`, and its
+/// detail one of the constants in [`problem`].
+pub fn validate(definition: TagDefinition, taken: &[String]) -> AppResult<TagDefinition> {
+    let name = checked_name("name", &definition.name)?;
+    let mut used: Vec<String> = taken.iter().map(|word| word.to_lowercase()).collect();
+    claim("name", &name, &mut used)?;
+    let question = checked_text("question", &definition.question)?;
+    let values = match definition.kind {
+        TagKind::YesNo => yes_no_values(definition.values)?,
+        TagKind::Choice => choice_values(definition.values, used)?,
+    };
+    Ok(TagDefinition {
+        name,
+        question,
+        values,
+        ..definition
+    })
 }
 
-/// What the library knows, for [`redirect`].
-pub struct RedirectContext<'a> {
-    pub people: &'a [String],
-    /// Answers from the offline place data.
-    pub is_place: &'a dyn Fn(&str) -> bool,
-    /// Built-in tags that exist, by key. Their synonyms ("강아지") are listed next to the rules.
-    pub builtin_tags: &'a [&'a str],
+/// A name for a tag, value or person: trimmed and short enough for IPTC keywords.
+pub fn checked_name(field: impl Into<String>, name: &str) -> AppResult<String> {
+    let name = name.trim();
+    let problem = if name.is_empty() {
+        problem::EMPTY
+    } else if name.contains(FORBIDDEN_IN_NAMES) || name.contains(char::is_control) {
+        problem::FORBIDDEN_CHARACTER
+    } else if name.chars().count() > MAX_NAME_CHARS {
+        problem::TOO_LONG
+    } else if name.len() > MAX_NAME_BYTES {
+        problem::TOO_MANY_BYTES
+    } else {
+        return Ok(name.to_owned());
+    };
+    Err(AppError::invalid(field, problem))
 }
 
-/// Recognizes requests for a date, place, person or built-in tag by rules alone: date
-/// words, place names, people and family words, tag synonyms. The draft model could not
-/// tell these apart (SPIKE.md), so it is asked only when this returns `None`.
-pub fn redirect(_request: &str, _context: &RedirectContext<'_>) -> Option<Redirect> {
-    todo!("implemented in core track A")
+/// What a value label means. Labels that say "none of these" get their own role.
+pub fn role_of(label: &str) -> ValueRole {
+    match label {
+        NOT_APPLICABLE | "없음" => ValueRole::None,
+        "모르겠음" => ValueRole::Unknown,
+        _ => ValueRole::Normal,
+    }
+}
+
+/// Reasons of [`validate`], in the `detail` of the error. The UI words them.
+pub mod problem {
+    pub const EMPTY: &str = "empty";
+    pub const TAKEN: &str = "taken";
+    pub const TOO_LONG: &str = "tooLong";
+    pub const TOO_MANY_BYTES: &str = "tooManyBytes";
+    pub const FORBIDDEN_CHARACTER: &str = "forbiddenCharacter";
+    pub const VALUE_COUNT: &str = "valueCount";
+}
+
+fn yes_no_values(values: Vec<ValueDefinition>) -> AppResult<Vec<ValueDefinition>> {
+    if !matches!(values.len(), 0 | 2) {
+        return Err(AppError::invalid("values", problem::VALUE_COUNT));
+    }
+    let labeled = values.into_iter().zip(["예", "아니오"]).enumerate();
+    labeled
+        .map(|(index, (value, label))| {
+            Ok(ValueDefinition {
+                label: label.to_owned(),
+                criterion: checked_text(format!("values.{index}"), &value.criterion)?,
+            })
+        })
+        .collect()
+}
+
+fn choice_values(values: Vec<ValueDefinition>, mut used: Vec<String>) -> AppResult<Vec<ValueDefinition>> {
+    let mut checked = Vec::with_capacity(values.len() + 1);
+    for (index, value) in values.into_iter().enumerate() {
+        let field = format!("values.{index}");
+        let label = checked_name(field.clone(), &value.label)?;
+        if role_of(&label) == ValueRole::Normal {
+            claim(field.clone(), &label, &mut used)?;
+        } else if checked.iter().any(|v: &ValueDefinition| v.label == label) {
+            return Err(AppError::invalid(field, problem::TAKEN));
+        }
+        let criterion = if value.criterion.trim().is_empty() {
+            label.clone()
+        } else {
+            checked_text(field, &value.criterion)?
+        };
+        checked.push(ValueDefinition { label, criterion });
+    }
+    let own = |v: &&ValueDefinition| role_of(&v.label) == ValueRole::Normal;
+    let count = checked.iter().filter(own).count();
+    if !(MIN_VALUES..=MAX_VALUES).contains(&count) {
+        return Err(AppError::invalid("values", problem::VALUE_COUNT));
+    }
+    if count == checked.len() {
+        checked.push(ValueDefinition {
+            label: NOT_APPLICABLE.to_owned(),
+            criterion: NOT_APPLICABLE.to_owned(),
+        });
+    }
+    Ok(checked)
+}
+
+fn checked_text(field: impl Into<String>, text: &str) -> AppResult<String> {
+    let text = text.trim();
+    if text.is_empty() {
+        Err(AppError::invalid(field, problem::EMPTY))
+    } else if text.chars().count() > MAX_CRITERION_CHARS {
+        Err(AppError::invalid(field, problem::TOO_LONG))
+    } else {
+        Ok(text.to_owned())
+    }
+}
+
+/// Upper and lower case count as the same word.
+fn claim(field: impl Into<String>, word: &str, used: &mut Vec<String>) -> AppResult<()> {
+    let key = word.to_lowercase();
+    if used.contains(&key) {
+        return Err(AppError::invalid(field, problem::TAKEN));
+    }
+    used.push(key);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn definition(name: &str, kind: TagKind, labels: &[&str]) -> TagDefinition {
+        TagDefinition {
+            name: name.to_owned(),
+            kind,
+            scope: TagScope::OrdinaryPhotos,
+            question: "무엇인가?".to_owned(),
+            values: labels
+                .iter()
+                .map(|label| ValueDefinition {
+                    label: (*label).to_owned(),
+                    criterion: String::new(),
+                })
+                .collect(),
+        }
+    }
+
+    fn labels(definition: &TagDefinition) -> Vec<&str> {
+        definition.values.iter().map(|v| v.label.as_str()).collect()
+    }
+
+    #[test]
+    fn a_choice_always_has_a_way_out() {
+        let added = validate(definition("날씨", TagKind::Choice, &["맑음", " 흐림 "]), &[]).unwrap();
+        assert_eq!(labels(&added), ["맑음", "흐림", "해당 없음"]);
+        assert_eq!(added.values[1].criterion, "흐림");
+        let kept = validate(
+            definition("날씨", TagKind::Choice, &["맑음", "비", "모르겠음"]),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(labels(&kept), ["맑음", "비", "모르겠음"]);
+        // The added value does not count towards the limit of eight.
+        let eight = ["1", "2", "3", "4", "5", "6", "7", "8"];
+        assert_eq!(
+            validate(definition("수", TagKind::Choice, &eight), &[])
+                .unwrap()
+                .values
+                .len(),
+            9
+        );
+    }
+
+    #[test]
+    fn errors_name_the_field_and_the_reason() {
+        let taken = ["바다".to_owned()];
+        let long = "가".repeat(21);
+        let many_bytes = "🚲".repeat(17);
+        for (name, labels, field, reason) in [
+            ("", &["a", "b"][..], "name", problem::EMPTY),
+            ("바다", &["a", "b"], "name", problem::TAKEN),
+            (&long, &["a", "b"], "name", problem::TOO_LONG),
+            (&many_bytes, &["a", "b"], "name", problem::TOO_MANY_BYTES),
+            ("비,눈", &["a", "b"], "name", problem::FORBIDDEN_CHARACTER),
+            ("날씨", &["비", "바다"], "values.1", problem::TAKEN),
+            ("날씨", &["비", "날씨"], "values.1", problem::TAKEN),
+            ("날씨", &["A", "a"], "values.1", problem::TAKEN),
+            ("날씨", &["비", "해당 없음"], "values", problem::VALUE_COUNT),
+        ] {
+            let error = validate(definition(name, TagKind::Choice, labels), &taken).unwrap_err();
+            assert_eq!(
+                (error.field.as_deref(), error.detail.as_str()),
+                (Some(field), reason)
+            );
+        }
+    }
 }

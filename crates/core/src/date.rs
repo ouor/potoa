@@ -70,6 +70,11 @@ impl PartialDate {
         self.checked_end().unwrap_or(DateTime::MAX)
     }
 
+    /// Whether this whole range lies inside `other`.
+    pub fn is_within(&self, other: &Self) -> bool {
+        self.start >= other.start && self.end() <= other.end()
+    }
+
     fn checked_end(&self) -> Result<DateTime, InvalidDate> {
         let span = match self.precision {
             DatePrecision::Year => 1.year(),
@@ -140,11 +145,24 @@ pub struct PhotoDate {
     pub source: DateSource,
 }
 
+/// Whether the date can be true: not before 1900 and not later than now (PRD IMP-4, 10).
+pub fn is_plausible(date: PartialDate, now: DateTime) -> bool {
+    date.start().year() >= 1900 && date.start() <= now
+}
+
 /// Picks the automatic date from the evidence of all files of one photo (PRD IMP-4).
 ///
 /// Capture beats file name beats post. Within one source, a range that contains a finer
 /// one gives way to it, then the earliest start wins. Human dates are not automatic
 /// evidence and are ignored here.
-pub fn choose_automatic(_evidence: &[PhotoDate]) -> Option<PhotoDate> {
-    todo!("implemented in core track A")
+pub fn choose_automatic(evidence: &[PhotoDate]) -> Option<PhotoDate> {
+    [DateSource::Capture, DateSource::FileName, DateSource::Post]
+        .into_iter()
+        .find_map(|source| {
+            let values = || evidence.iter().filter(|d| d.source == source).map(|d| d.value);
+            values()
+                .filter(|wide| !values().any(|fine| fine != *wide && fine.is_within(wide)))
+                .min_by_key(PartialDate::start)
+                .map(|value| PhotoDate { value, source })
+        })
 }
