@@ -5,6 +5,9 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     ptr,
+    sync::mpsc,
+    thread,
+    time::Duration,
 };
 
 use potoa_core::{
@@ -12,10 +15,17 @@ use potoa_core::{
     ports::{FileStat, FileSystem},
 };
 use sha2::{Digest, Sha256};
-use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
-    FILE_ATTRIBUTE_RECALL_ON_OPEN, GetDiskFreeSpaceExW, MOVEFILE_WRITE_THROUGH, MoveFileExW, ReplaceFileW,
+use windows_sys::Win32::{
+    Storage::FileSystem::{
+        FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+        FILE_ATTRIBUTE_RECALL_ON_OPEN, GetDiskFreeSpaceExW, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+        ReplaceFileW,
+    },
+    System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
+    UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems},
 };
+
+const EXPLORER_LIMIT: Duration = Duration::from_secs(5);
 
 pub struct WindowsFiles;
 
@@ -76,7 +86,8 @@ impl FileSystem for WindowsFiles {
 
     fn show_in_explorer(&self, path: &Path) -> AppResult<()> {
         self.stat(path)?;
-        explore(&format!("/select,\"{}\"", path.display()))
+        // Its command line is slower, and sometimes only opens the folder.
+        select_file(path).or_else(|_| select_by_command(path))
     }
 }
 
@@ -86,6 +97,56 @@ pub fn open_folder(folder: &Path) -> AppResult<()> {
         return Err(AppError::new(ErrorCode::NotFound, "folder"));
     }
     explore(&format!("\"{}\"", folder.display()))
+}
+
+/// Opens the folder of the file, or its open window, with the file selected.
+fn select_file(path: &Path) -> AppResult<()> {
+    // The shell does not know the form of `wide`.
+    let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let (send, receive) = mpsc::channel();
+    // COM keeps its state per thread, so this one is its own and can be left behind: a
+    // drive that does not answer must not hold up the window.
+    thread::spawn(move || {
+        let _ = send.send(select_on_this_thread(&path));
+    });
+    match receive.recv_timeout(EXPLORER_LIMIT) {
+        Ok(selected) => selected,
+        // It may still come, and a second window would only confuse.
+        Err(_) => Ok(()),
+    }
+}
+
+fn select_on_this_thread(path: &[u16]) -> AppResult<()> {
+    let failed =
+        |what: &str, result: i32| AppError::new(ErrorCode::Internal, format!("{what} failed: {result:#x}"));
+    // SAFETY: a new thread without COM; the reserved argument must be null.
+    let started = unsafe { CoInitializeEx(ptr::null(), COINIT_APARTMENTTHREADED as u32) };
+    if started < 0 {
+        return Err(failed("COM", started));
+    }
+    // SAFETY: a NUL-terminated string that outlives the call.
+    let item = unsafe { ILCreateFromPathW(path.as_ptr()) };
+    let result = if item.is_null() {
+        Err(failed("the path", 0))
+    } else {
+        // SAFETY: the item is valid until it is freed right after. Without a list of
+        // children the call opens the parent folder and selects the item.
+        let opened = unsafe { SHOpenFolderAndSelectItems(item, 0, ptr::null(), 0) };
+        // SAFETY: made above, and not used after.
+        unsafe { ILFree(item) };
+        if opened < 0 {
+            Err(failed("Explorer", opened))
+        } else {
+            Ok(())
+        }
+    };
+    // SAFETY: balances the call above on the same thread.
+    unsafe { CoUninitialize() };
+    result
+}
+
+fn select_by_command(path: &Path) -> AppResult<()> {
+    explore(&format!("/select,\"{}\"", path.display()))
 }
 
 /// Explorer reads its command line in its own way. A path has no quotes.
@@ -180,5 +241,23 @@ fn check(ok: i32) -> AppResult<()> {
         Err(AppError::io(&io::Error::last_os_error()))
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // What does open a window is not tested here: it would get in the way of whoever is
+    // using the PC.
+    #[test]
+    fn a_file_that_is_gone_is_not_shown() {
+        let folder = tempfile::tempdir().unwrap();
+        let gone = folder.path().join("gone.jpg");
+        assert!(select_file(&gone).is_err());
+        assert_eq!(
+            WindowsFiles.show_in_explorer(&gone).unwrap_err().code,
+            ErrorCode::FileMissing
+        );
     }
 }
