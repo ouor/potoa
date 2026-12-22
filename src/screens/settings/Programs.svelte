@@ -1,12 +1,9 @@
 <script lang="ts">
   import Check from "@lucide/svelte/icons/check";
   import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
-  import { commands } from "$lib/api";
   import { ERROR_WORDS } from "$lib/app/errors";
-  import { attempt } from "$lib/app/library.svelte";
   import { setup } from "$lib/app/setup.svelte";
-  import { say } from "$lib/app/toasts.svelte";
-  import { bytesText, gigabytes, josa } from "$lib/text";
+  import { bytesText, gigabytes } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import { onMount } from "svelte";
   import { Models, type Program } from "../setup/programs.svelte";
@@ -23,16 +20,6 @@
       if (state.type === "stopped") return { is: "stopped", problem: state.problem } as const;
     }
     return { is: "missing" } as const;
-  }
-
-  let registering = $state(false);
-  async function chooseFile() {
-    registering = true;
-    const id = await attempt(commands.chooseModelFile());
-    registering = false;
-    await models.load();
-    const model = models.list?.find((candidate) => candidate.info.id === id);
-    if (model) say(`${josa(model.info.name, "을/를")} 쓸 수 있어요`);
   }
 </script>
 
@@ -77,7 +64,9 @@
     {/each}
     {#if models.programs.some((program) => !program.ready)}
       <li>
-        <Button disabled={registering} onclick={chooseFile}>미리 받은 파일 고르기</Button>
+        <Button disabled={models.choosing} onclick={() => models.chooseFile()}>
+          미리 받은 파일 고르기
+        </Button>
         <span class="meta">다른 PC에서 받은 파일을 쓸 수 있어요</span>
       </li>
     {/if}

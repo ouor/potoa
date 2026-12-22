@@ -4,6 +4,7 @@
   import Button from "$lib/ui/Button.svelte";
   import Dialog from "$lib/ui/Dialog.svelte";
   import Kbd from "$lib/ui/Kbd.svelte";
+  import { answerKey } from "./keys";
   import { attempt, library } from "./library.svelte";
   import { say } from "./toasts.svelte";
 
@@ -48,9 +49,8 @@
   }
 
   function keydown(event: KeyboardEvent) {
-    const key = /^(?:Digit|Numpad)([123])$/.exec(event.code)?.[1];
-    const chosen = ANSWERS[Number(key) - 1];
-    if (!open || !key || !chosen || event.repeat || event.ctrlKey) return;
+    const chosen = ANSWERS[(answerKey(event) ?? 0) - 1];
+    if (!open || !chosen) return;
     event.preventDefault();
     void answer(chosen.value);
   }

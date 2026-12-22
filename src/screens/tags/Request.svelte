@@ -15,7 +15,7 @@
   import TextField from "$lib/ui/TextField.svelte";
   import { onMount } from "svelte";
   import { maker, type Redirect } from "./maker.svelte";
-  import { queryText } from "./query-text";
+  import { queryText } from "$lib/app/query-text";
 
   /** One sentence. If something else finds the photos already, that is offered instead. */
   const EXAMPLES = ["그림 그리는 모습", "눈 오는 날", "꽃이 핀 풍경"];

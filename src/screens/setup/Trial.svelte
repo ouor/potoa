@@ -1,5 +1,7 @@
 <script lang="ts">
+  import FlaskConical from "@lucide/svelte/icons/flask-conical";
   import { commands } from "$lib/api";
+  import { errorWords } from "$lib/app/errors";
   import { startFullRun } from "$lib/app/full-run";
   import { library } from "$lib/app/library.svelte";
   import { setup } from "$lib/app/setup.svelte";
@@ -7,7 +9,9 @@
   import TrialProgress from "$lib/app/TrialProgress.svelte";
   import { count, durationText, josa, photoCount, roughCount } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
+  import EmptyState from "$lib/ui/EmptyState.svelte";
   import Notice from "$lib/ui/Notice.svelte";
+  import { isSeparate } from "../tags/status";
   import { tagsView } from "../tags/view.svelte";
 
   /** Step 4: the trial while it runs (`trial`) and what to do with its result (`ready`). */
@@ -17,9 +21,7 @@
   const worst = $derived(overview?.tags.find((tag) => tag.warn));
   const worstTag = $derived(worst && library.tag(worst.tag));
   /** Tags with other questions need to be told where they apply, which S6 asks. */
-  const hasOther = $derived(
-    library.tags.some((tag) => (tag.edited || !tag.builtin) && tag.applied === "later"),
-  );
+  const hasOther = $derived(library.tags.some((tag) => isSeparate(tag) && tag.applied === "later"));
 
   let starting = $state(false);
   async function begin() {
@@ -102,4 +104,12 @@
     </Button>
     <Button variant="ghost" size="l" onclick={() => setup.go("tags")}>이전</Button>
   </div>
+{:else if trial.error}
+  <EmptyState
+    icon={FlaskConical}
+    title="시험 결과를 불러오지 못했어요"
+    text={errorWords(trial.error).help}
+  >
+    {#snippet actions()}<Button onclick={() => trial.load()}>다시 시도</Button>{/snippet}
+  </EmptyState>
 {/if}

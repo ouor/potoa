@@ -11,7 +11,7 @@ import {
 import { untrack } from "svelte";
 import { library } from "./library.svelte";
 import { navigation } from "./navigation.svelte";
-import { conditionsOf, conditionsText } from "./query";
+import { queryText } from "./query-text";
 import { restoreResult, saveResult } from "./save-words";
 import { say, sayError } from "./toasts.svelte";
 
@@ -107,15 +107,8 @@ class Saves {
 
   async #describe(run: SaveRun) {
     if (run.target.type !== "search" || this.searches.has(run.id)) return;
-    const { query } = run.target;
-    const labels = await commands.describeQuery(query);
-    if (labels.status === "error") return;
-    const names = { people: new Map(labels.data.people), places: new Map(labels.data.places) };
-    const conditions = conditionsOf(query, library.tags, names);
-    // What was deleted since has no name any more.
-    const known = conditions.filter(({ label }) => label !== "…");
-    if (known.length === 0) return;
-    this.searches = new Map(this.searches).set(run.id, conditionsText(known));
+    const text = await queryText(run.target.query);
+    if (text) this.searches = new Map(this.searches).set(run.id, text);
   }
 }
 

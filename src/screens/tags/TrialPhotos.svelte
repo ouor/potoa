@@ -39,10 +39,13 @@
   let now = $state.raw<TrialResult | null>(null);
   let shown = $state.raw<TrialPhoto[]>([]);
   let failed = $state(false);
-  async function load(isCurrent = () => true) {
-    const { id } = tag;
-    const answer = await commands.getTrialResult(id);
-    if (!isCurrent()) return;
+  let request = 0;
+  let latest: Promise<void> = Promise.resolve();
+  /** Done when the newest answer is shown, whoever asked for it. */
+  const load = () => (latest = read(++request));
+  async function read(mine: number): Promise<void> {
+    const answer = await commands.getTrialResult(tag.id);
+    if (mine !== request) return latest;
     failed = answer.status === "error";
     if (answer.status === "error") return;
     now = answer.data;
@@ -144,6 +147,10 @@
     return { wrong, answered };
   });
 
+  /** One after the other, so that a second click sees what the first one did. */
+  let queue: Promise<void> = Promise.resolve();
+  const inTurn = (work: () => Promise<void>) => (queue = queue.then(work));
+
   async function give(photo: PhotoId, value: ValueId | null) {
     if ((await attempt(commands.setTagValue([photo], tag.id, value))) === undefined) return;
     held = new Set([...held].filter((other) => other !== photo));
@@ -157,7 +164,8 @@
     await give(photo, start?.state === "human" ? (start.value ?? null) : null);
   }
 
-  async function toggle(photo: PhotoId) {
+  const toggle = (photo: PhotoId) => inTurn(() => mark(photo));
+  async function mark(photo: PhotoId) {
     if (fixed) return;
     const answer = current.get(photo);
     const start = first.get(photo);
@@ -180,9 +188,11 @@
     document.querySelector(`[data-photo="${photo}"]`)?.scrollIntoView({ block: "nearest" });
   }
 
-  async function pick(value: ValueId | null) {
+  function pick(value: ValueId | null) {
     const photo = picking;
-    if (photo === null) return;
+    if (photo !== null) void inTurn(() => choose(photo, value));
+  }
+  async function choose(photo: PhotoId, value: ValueId | null) {
     const chosen = value ?? unknownOf(tag)?.id ?? null;
     if (chosen !== null) return give(photo, chosen);
     // It is wrong, but nobody knows what is right. An unsure photo just stays unsure.
@@ -194,7 +204,7 @@
       held = new Set(held).add(photo);
       library.changed(true);
     }
-    picking = null;
+    if (picking === photo) picking = null;
   }
   const picked = $derived.by(() => {
     const answer = picking === null ? undefined : current.get(picking);

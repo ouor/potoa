@@ -1,7 +1,7 @@
 <script lang="ts">
   import Undo2 from "@lucide/svelte/icons/undo-2";
   import { pictureUrl, type GuessAnswer } from "$lib/api";
-  import { isTyping } from "$lib/app/keys";
+  import { answerKey, isTyping } from "$lib/app/keys";
   import { findValue, josa, photoCount } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import Kbd from "$lib/ui/Kbd.svelte";
@@ -24,12 +24,11 @@
   ];
 
   function keydown(event: KeyboardEvent) {
-    if (event.defaultPrevented || event.ctrlKey || event.altKey || event.repeat) return;
     if (isTyping(event)) return;
-    const key = /^(?:Digit|Numpad)([123])$/.exec(event.code)?.[1];
-    const chosen = ANSWERS[Number(key) - 1];
+    const chosen = ANSWERS[(answerKey(event) ?? 0) - 1];
+    const isPlain = !event.defaultPrevented && !event.repeat && !event.ctrlKey && !event.altKey;
     if (chosen) void maker.answer(chosen.answer);
-    else if (event.key === "ArrowLeft") maker.back();
+    else if (event.key === "ArrowLeft" && isPlain) maker.back();
     else return;
     event.preventDefault();
   }

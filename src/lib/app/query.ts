@@ -34,6 +34,9 @@ export type Condition = {
   opposite?: { label: string; query: SearchQuery };
 };
 
+/** What a condition is called when its person, tag or place was deleted. */
+const NAMELESS = "…";
+
 type Names = { people: Map<PersonId, string>; places: Map<PlaceId, string> };
 
 export function hasConditions(query: SearchQuery): boolean {
@@ -63,7 +66,7 @@ export function conditionsOf(query: SearchQuery, tags: Tag[], names: Names): Con
   };
 
   for (const id of query.people) {
-    put("person", `${id}`, names.people.get(id) ?? "…", false).without = {
+    put("person", `${id}`, names.people.get(id) ?? NAMELESS, false).without = {
       ...query,
       people: drop(query.people, id),
     };
@@ -76,7 +79,7 @@ export function conditionsOf(query: SearchQuery, tags: Tag[], names: Names): Con
       .filter((ref) => ref.tag === id)
       .forEach((ref, i) => {
         const value = tag && findValue(tag, ref.value);
-        const label = tag && value ? valueName(tag, value) : "…";
+        const label = tag && value ? valueName(tag, value) : NAMELESS;
         const condition = put("value", `${ref.value}`, label, i > 0);
         condition.without = { ...query, values: drop(query.values, ref) };
         const other = tag?.kind === "yesNo" && tag.values.find((v) => v.id !== ref.value);
@@ -89,7 +92,7 @@ export function conditionsOf(query: SearchQuery, tags: Tag[], names: Names): Con
   }
 
   query.places.forEach((id, i) => {
-    put("place", `${id}`, names.places.get(id) ?? "…", i > 0).without = {
+    put("place", `${id}`, names.places.get(id) ?? NAMELESS, i > 0).without = {
       ...query,
       places: drop(query.places, id),
     };
@@ -107,6 +110,21 @@ export function conditionsOf(query: SearchQuery, tags: Tag[], names: Names): Con
     };
   });
   return conditions;
+}
+
+/** Without those that have no name any more, still tied to each other as the search works. */
+export function knownOf(conditions: Pick<Condition, "label" | "joiner">[]) {
+  const known: Pick<Condition, "label" | "joiner">[] = [];
+  let skippedPlus = false;
+  for (const { label, joiner } of conditions) {
+    if (label === NAMELESS) {
+      skippedPlus ||= joiner === "+";
+      continue;
+    }
+    known.push({ label, joiner: known.length === 0 ? null : skippedPlus ? "+" : joiner });
+    skippedPlus = false;
+  }
+  return known;
 }
 
 export function conditionsText(conditions: Pick<Condition, "label" | "joiner">[]): string {

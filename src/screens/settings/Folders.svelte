@@ -4,6 +4,7 @@
   import Plus from "@lucide/svelte/icons/plus";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import { commands, type Folder as PhotoFolder } from "$lib/api";
+  import { addFolder } from "$lib/app/folders";
   import { attempt, library } from "$lib/app/library.svelte";
   import { say } from "$lib/app/toasts.svelte";
   import { photoCount } from "$lib/text";
@@ -15,12 +16,8 @@
 
   async function add() {
     choosing = true;
-    const id = await attempt(commands.chooseFolder());
+    if (await addFolder()) say("폴더를 추가했어요. 사진을 읽고 있어요");
     choosing = false;
-    if (id === null || id === undefined) return;
-    library.changed(true);
-    await library.loadJobs();
-    say("폴더를 추가했어요. 사진을 읽고 있어요");
   }
 
   async function check() {

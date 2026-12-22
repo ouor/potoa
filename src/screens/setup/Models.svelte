@@ -3,10 +3,8 @@
   import Lock from "@lucide/svelte/icons/lock";
   import { commands, type License, type Model } from "$lib/api";
   import { diskFullWords, ERROR_WORDS } from "$lib/app/errors";
-  import { attempt } from "$lib/app/library.svelte";
   import { setup } from "$lib/app/setup.svelte";
-  import { say } from "$lib/app/toasts.svelte";
-  import { bytesText, durationText, gigabytes, josa } from "$lib/text";
+  import { bytesText, durationText, gigabytes } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import Checkbox from "$lib/ui/Checkbox.svelte";
   import Dialog from "$lib/ui/Dialog.svelte";
@@ -69,16 +67,6 @@
     if (code === "diskFull") return { button: "다시 시도", ...diskFullWords(models.shortage) };
     return { ...words, title: ERROR_WORDS[code].title };
   });
-
-  let registering = $state(false);
-  async function chooseFile() {
-    registering = true;
-    const id = await attempt(commands.chooseModelFile());
-    registering = false;
-    await models.load();
-    const model = models.list?.find((candidate) => candidate.info.id === id);
-    if (model) say(`${josa(model.info.name, "을/를")} 쓸 수 있어요`);
-  }
 
   // The text of a license
 
@@ -177,7 +165,12 @@
       >
         {problem.button}
       </Button>
-      <Button variant="ghost" size="l" disabled={registering} onclick={chooseFile}>
+      <Button
+        variant="ghost"
+        size="l"
+        disabled={models.choosing}
+        onclick={() => models.chooseFile()}
+      >
         미리 받은 파일 고르기
       </Button>
     </div>
@@ -219,7 +212,12 @@
             ? `이어받기 (${gigabytes(received)} / ${bytesText(bytes, 1)})`
             : `${bytesText(bytes, 1)} 받기`}
         </Button>
-        <Button variant="ghost" size="l" disabled={registering} onclick={chooseFile}>
+        <Button
+          variant="ghost"
+          size="l"
+          disabled={models.choosing}
+          onclick={() => models.chooseFile()}
+        >
           미리 받은 파일 고르기
         </Button>
       </div>

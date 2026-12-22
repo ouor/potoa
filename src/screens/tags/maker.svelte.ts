@@ -209,10 +209,11 @@ class Maker {
   }
 
   async answer(answer: GuessAnswer) {
-    const question = this.questions[this.at];
+    const { questions, at } = this;
+    const question = questions[at];
     if (!question || this.id === null || this.busy) return;
     this.busy = true;
-    const before = this.answers[this.at];
+    const before = this.answers[at];
     if (before && before !== "unknown" && answer === "unknown")
       await attempt(commands.setTagValue([question.photo], this.id, null));
     const outcome = commands.answerTagQuestion(
@@ -222,13 +223,14 @@ class Maker {
     );
     const done = (await attempt(outcome)) !== undefined;
     this.busy = false;
-    if (!done) return;
-    this.answers = [...this.answers.slice(0, this.at), answer, ...this.answers.slice(this.at + 1)];
-    if (this.at + 1 < this.questions.length) this.at++;
+    // Meanwhile another tag may have been opened.
+    if (!done || this.questions !== questions) return;
+    this.answers = [...this.answers.slice(0, at), answer, ...this.answers.slice(at + 1)];
+    if (at + 1 < questions.length) this.at = at + 1;
     else await this.stopAsking();
   }
   back() {
-    if (this.at > 0) this.at--;
+    if (this.at > 0 && !this.busy) this.at--;
   }
 
   /** Lets the AI use the answers for a better question. */

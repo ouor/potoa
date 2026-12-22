@@ -1,5 +1,11 @@
 <script lang="ts">
-  import { commands, type Strictness, type StrictnessPreview, type Tag } from "$lib/api";
+  import {
+    commands,
+    type Strictness,
+    type StrictnessPreview,
+    type Tag,
+    type TagId,
+  } from "$lib/api";
   import { change } from "$lib/app/changes";
   import { attempt } from "$lib/app/library.svelte";
   import { count, josa, photoCount } from "$lib/text";
@@ -16,14 +22,20 @@
   ];
   const nameOf = (level: Strictness) => LEVELS.find(({ value }) => value === level)?.label ?? "";
 
-  let looked = $state.raw<{ level: Strictness; preview: StrictnessPreview } | null>(null);
-  const shown = $derived(looked && looked.level !== tag.strictness ? looked : null);
+  type Look = { of: TagId; level: Strictness; preview: StrictnessPreview };
+  let looked = $state.raw<Look | null>(null);
+  const shown = $derived(
+    looked && looked.of === tag.id && looked.level !== tag.strictness ? looked : null,
+  );
+  let request = 0;
   let busy = $state(false);
 
   async function look(level: Strictness) {
+    const { id } = tag;
+    const mine = ++request;
     if (level === tag.strictness) return (looked = null);
-    const preview = await attempt(commands.previewStrictness(tag.id, level));
-    if (preview) looked = { level, preview };
+    const preview = await attempt(commands.previewStrictness(id, level));
+    if (preview && mine === request) looked = { of: id, level, preview };
   }
 
   async function use(level: Strictness) {

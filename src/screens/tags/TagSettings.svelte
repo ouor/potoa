@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { commands, type ApplyEstimate, type Tag } from "$lib/api";
+  import { commands, type ApplyEstimate, type Tag, type TagId } from "$lib/api";
   import { attempt, followLibrary, library } from "$lib/app/library.svelte";
   import { navigation } from "$lib/app/navigation.svelte";
   import { emptyQuery } from "$lib/app/query";
@@ -13,7 +13,7 @@
   import ProgressBar from "$lib/ui/ProgressBar.svelte";
   import CriteriaEditor from "./CriteriaEditor.svelte";
   import { maker } from "./maker.svelte";
-  import { queryText } from "./query-text";
+  import { queryText } from "$lib/app/query-text";
   import { isOutdated, isSeparate, progressOf } from "./status";
   import Strictness from "./Strictness.svelte";
   import { tagsView } from "./view.svelte";
@@ -30,12 +30,14 @@
   const partly = $derived(tag.enabled && isSeparate(tag) && tag.applied !== "everything");
   const tried = $derived(trial.has(tag.id));
 
-  let left = $state.raw<ApplyEstimate | null>(null);
+  let estimate = $state.raw<{ of: TagId; left: ApplyEstimate | null } | null>(null);
+  const left = $derived(estimate?.of === tag.id ? estimate.left : null);
   followLibrary(
     async (isCurrent) => {
       if (!partly) return;
-      const answer = await commands.estimateApply(tag.id, { type: "everything" });
-      if (isCurrent()) left = answer.status === "ok" ? answer.data : null;
+      const { id } = tag;
+      const answer = await commands.estimateApply(id, { type: "everything" });
+      if (isCurrent()) estimate = { of: id, left: answer.status === "ok" ? answer.data : null };
     },
     () => [partly, tag.id],
   );

@@ -1,9 +1,12 @@
-import { commands, type TagId, type TrialOverview } from "$lib/api";
+import { CommandError, commands, type TagId, type TrialOverview } from "$lib/api";
 import { attempt, library } from "./library.svelte";
 
 /** The trial of 200 photos: the first run, the tags screen and making a tag share it. */
 class Trial {
   overview = $state.raw<TrialOverview | null>(null);
+  /** Why it could not be read. What was read before stays. */
+  error = $state.raw<CommandError | null>(null);
+  #request = 0;
   job = $derived(library.jobs?.jobs.find((job) => job.kind === "trial"));
   running = $derived(!!this.job);
   /** Before the photos are drawn: as many as there will be. */
@@ -15,7 +18,10 @@ class Trial {
   }
 
   async load() {
+    const request = ++this.#request;
     const answer = await commands.getTrial();
+    if (request !== this.#request) return;
+    this.error = answer.status === "error" ? new CommandError(answer.error) : null;
     if (answer.status === "ok") this.overview = answer.data;
   }
 

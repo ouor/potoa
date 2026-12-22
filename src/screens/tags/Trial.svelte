@@ -4,6 +4,7 @@
   import FlaskConical from "@lucide/svelte/icons/flask-conical";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import { commands } from "$lib/api";
+  import { errorWords } from "$lib/app/errors";
   import { startFullRun } from "$lib/app/full-run";
   import { attempt, followLibrary, library } from "$lib/app/library.svelte";
   import { navigation } from "$lib/app/navigation.svelte";
@@ -50,19 +51,24 @@
   const needsFullRun = $derived(!!overview?.finished && overview.remaining > 0 && !analysis);
   const seconds = $derived(overview?.seconds ?? null);
 
-  let extra = $state<number | null>(null);
+  /** Of the tags in `of` only: others may be chosen before the answer comes. */
+  let estimated = $state.raw<{ of: string; seconds: number | null } | null>(null);
+  const applyingIds = $derived(applying.map(({ id }) => id).join());
+  const extra = $derived(estimated?.of === applyingIds ? estimated.seconds : null);
   followLibrary(
     async (isCurrent) => {
+      const of = applyingIds;
       const answers = await Promise.all(
         applying.map(({ id }) => commands.estimateApply(id, { type: "everything" })),
       );
       if (!isCurrent()) return;
       const times = answers.map((a) => (a.status === "ok" ? (a.data.seconds ?? null) : null));
-      extra = times.some((time) => time === null)
+      const seconds = times.some((time) => time === null)
         ? null
         : times.reduce<number>((sum, time) => sum + (time ?? 0), 0);
+      estimated = { of, seconds };
     },
-    () => applying.map(({ id }) => id).join(),
+    () => applyingIds,
   );
 
   let dialog = $state(false);
@@ -203,6 +209,16 @@
         {/key}
       {/if}
     </div>
+  {/if}
+
+  {#if !overview && !trial.running && trial.error}
+    <EmptyState
+      icon={FlaskConical}
+      title="시험 결과를 불러오지 못했어요"
+      text={errorWords(trial.error).help}
+    >
+      {#snippet actions()}<Button onclick={() => trial.load()}>다시 시도</Button>{/snippet}
+    </EmptyState>
   {/if}
 
   {#if overview}

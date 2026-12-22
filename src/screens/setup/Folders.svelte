@@ -4,6 +4,7 @@
   import Lock from "@lucide/svelte/icons/lock";
   import Plus from "@lucide/svelte/icons/plus";
   import { commands, type DateSource, type FolderId } from "$lib/api";
+  import { addFolder } from "$lib/app/folders";
   import { attempt, library } from "$lib/app/library.svelte";
   import { setup, showUndated } from "$lib/app/setup.svelte";
   import { count, photoCount, SOURCE_NAMES } from "$lib/text";
@@ -25,12 +26,8 @@
   let choosing = $state(false);
   async function choose() {
     choosing = true;
-    const chosen = await attempt(commands.chooseFolder());
+    if (await addFolder()) changing = false;
     choosing = false;
-    if (chosen === undefined || chosen === null) return;
-    await library.loadJobs();
-    library.changed(true);
-    changing = false;
   }
   async function remove(folder: FolderId) {
     if ((await attempt(commands.removeFolder(folder))) !== undefined) library.changed(true);
