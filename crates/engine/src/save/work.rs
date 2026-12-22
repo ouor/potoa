@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use super::plan::{from_ns, writable};
 use crate::{
     Context, Event,
-    jobs::{self, JobKind, Progress, Work},
+    jobs::{self, JobKind, Progress, Work, time_left},
 };
 
 /// The scope of both jobs, as stored.
@@ -156,15 +156,9 @@ impl Work for FileWork {
     }
 
     fn progress(&self) -> Progress {
-        // The first files say little about the speed.
-        let seconds_left = (self.done >= 10).then(|| {
-            let each = self.started.elapsed().as_secs_f64() / f64::from(self.done);
-            (each * f64::from(self.left)).ceil() as u32
-        });
         Progress {
             left: Some(self.left),
-            seconds_left,
-            position: None,
+            seconds_left: time_left(self.started, self.done, self.left),
             ..Progress::default()
         }
     }
@@ -431,11 +425,11 @@ fn check_space(context: &Context, path: &Path) -> AppResult<()> {
 }
 
 /// What Windows says about a file that another program has open.
-const HELD: &[ErrorCode] = &[ErrorCode::FileInUse, ErrorCode::FileReadOnly];
+pub(crate) const HELD: &[ErrorCode] = &[ErrorCode::FileInUse, ErrorCode::FileReadOnly];
 
 /// Virus scanners and search indexes look at every new file and hold it for a moment.
 /// That is no reason to give up on a photo.
-fn patiently<T>(codes: &[ErrorCode], mut attempt: impl FnMut() -> AppResult<T>) -> AppResult<T> {
+pub(crate) fn patiently<T>(codes: &[ErrorCode], mut attempt: impl FnMut() -> AppResult<T>) -> AppResult<T> {
     for pause in [5, 10, 20, 50, 100, 200, 400, 800] {
         match attempt() {
             Err(error) if codes.contains(&error.code) => thread::sleep(Duration::from_millis(pause)),

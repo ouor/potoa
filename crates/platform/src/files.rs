@@ -21,8 +21,6 @@ pub struct WindowsFiles;
 
 impl FileSystem for WindowsFiles {
     fn stat(&self, path: &Path) -> AppResult<FileStat> {
-        const IN_THE_CLOUD: u32 =
-            FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_OFFLINE;
         let error = |e| AppError::io(&e);
         // Asks for no access to the content, so nothing is downloaded.
         let found = fs::metadata(path).map_err(error)?;
@@ -35,7 +33,7 @@ impl FileSystem for WindowsFiles {
             modified: found.modified().map_err(error)?,
             created: found.created().map_err(error)?,
             read_only: attributes & FILE_ATTRIBUTE_READONLY != 0,
-            cloud_only: attributes & IN_THE_CLOUD != 0,
+            cloud_only: is_in_the_cloud(attributes),
         })
     }
 
@@ -57,9 +55,7 @@ impl FileSystem for WindowsFiles {
     }
 
     fn move_new(&self, from: &Path, to: &Path) -> AppResult<()> {
-        let (from, to) = (wide(from)?, wide(to)?);
-        // SAFETY: two NUL-terminated strings that outlive the call.
-        check(unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) })
+        move_new(from, to)?.map_err(|e| AppError::io(&e))
     }
 
     fn flush(&self, path: &Path) -> AppResult<()> {
@@ -110,17 +106,47 @@ fn explore(arguments: &str) -> AppResult<()> {
 }
 
 pub fn sha256(path: &Path) -> AppResult<String> {
-    let mut file = fs::File::open(path).map_err(|e| AppError::io(&e))?;
+    let file = fs::File::open(path).map_err(|e| AppError::io(&e))?;
+    read_all(file, |e| AppError::io(&e), |_| Ok(()))
+}
+
+/// Passes on everything in `file` and returns its SHA-256.
+pub(crate) fn read_all<E>(
+    mut file: fs::File,
+    failed: impl Fn(io::Error) -> E,
+    mut pass_on: impl FnMut(&[u8]) -> Result<(), E>,
+) -> Result<String, E> {
     let mut hash = Sha256::new();
     let mut chunk = vec![0; 1024 * 1024];
     loop {
-        let length = file.read(&mut chunk).map_err(|e| AppError::io(&e))?;
+        let length = file.read(&mut chunk).map_err(&failed)?;
         if length == 0 {
             break;
         }
         hash.update(&chunk[..length]);
+        pass_on(&chunk[..length])?;
     }
     Ok(hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// Reading such a file would download it.
+pub(crate) fn is_in_the_cloud(attributes: u32) -> bool {
+    const IN_THE_CLOUD: u32 =
+        FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_OFFLINE;
+    attributes & IN_THE_CLOUD != 0
+}
+
+/// Windows refuses a name that is taken, because the flag to replace is not there. The
+/// inner error is what it said.
+pub(crate) fn move_new(from: &Path, to: &Path) -> AppResult<io::Result<()>> {
+    let (from, to) = (wide(from)?, wide(to)?);
+    // SAFETY: two NUL-terminated strings that outlive the call.
+    let ok = unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) };
+    Ok(if ok == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    })
 }
 
 /// `\\?\` form, so paths over 260 characters work without a system setting.

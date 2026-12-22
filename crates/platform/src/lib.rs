@@ -1,6 +1,7 @@
 //! Windows calls behind safe functions. No other crate may use `unsafe`.
 
 mod child;
+mod copies;
 mod files;
 mod power;
 

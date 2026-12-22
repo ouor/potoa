@@ -79,6 +79,7 @@ impl App {
         let world = FakeWorld;
         let ports = Ports {
             files: Arc::new(world.clone()),
+            copies: Arc::new(potoa_platform::WindowsFiles),
             power: Arc::new(self.power.clone()),
             metadata: Arc::new(world.clone()),
             decoder: Arc::new(self.decoder.clone()),

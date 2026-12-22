@@ -33,6 +33,7 @@ const PROBLEMS: Partial<Record<ErrorCode, string>> = {
   questionTooLong: "태그의 기준이 너무 긺",
   folderDisconnected: "폴더 연결 끊김",
   folderReadOnly: "폴더에 쓸 수 없음",
+  folderInLibrary: "앱에 등록한 사진 폴더 안임",
 };
 
 type Folders = Pick<Folder, "connected">[] | null;

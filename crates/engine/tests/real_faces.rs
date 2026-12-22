@@ -89,6 +89,7 @@ fn photos_become_groups_of_people() {
     let world = Arc::new(FakeWorld);
     let ports = Ports {
         files: Arc::new(WindowsFiles),
+        copies: Arc::new(WindowsFiles),
         power: Arc::new(FakePower::default()),
         metadata: world.clone(),
         decoder: Arc::new(Decoder::new(Vec::new(), world.clone())),

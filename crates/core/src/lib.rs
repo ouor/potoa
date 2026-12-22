@@ -4,6 +4,7 @@
 //! outside world live in [`ports`] and are implemented by the adapter crates.
 
 pub mod builtin;
+pub mod copy;
 pub mod criteria;
 pub mod date;
 pub mod error;

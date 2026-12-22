@@ -53,6 +53,7 @@ impl App {
         let world = Arc::new(FakeWorld);
         let ports = Ports {
             files: Arc::new(WindowsFiles),
+            copies: Arc::new(WindowsFiles),
             power: Arc::new(WindowsPower),
             metadata: world.clone(),
             decoder: Arc::new(Decoder::new(Vec::new(), world)),

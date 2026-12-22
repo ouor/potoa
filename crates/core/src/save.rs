@@ -12,10 +12,15 @@ use crate::{
 
 const WORK_PREFIX: &str = ".potoa-";
 
+/// A name that the import passes over.
+pub fn work_file_name(rest: &str) -> String {
+    format!("{WORK_PREFIX}{rest}")
+}
+
 /// Name of a copy that lies next to a photo while it is being saved. `ending` is like
 /// "tmp.jpg".
 pub fn work_name(run: SaveRunId, file: FileId, ending: &str) -> String {
-    format!("{WORK_PREFIX}{}-{}.{ending}", run.0, file.0)
+    work_file_name(&format!("{}-{}.{ending}", run.0, file.0))
 }
 
 /// Name of the photo itself between two steps of a save. Says what it was called, for the

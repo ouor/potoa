@@ -34,6 +34,7 @@ pub fn ports() -> Ports {
     let metadata = Arc::new(ExifTool::new(assets.clone()));
     Ports {
         files: Arc::new(WindowsFiles),
+        copies: Arc::new(WindowsFiles),
         power: Arc::new(WindowsPower),
         decoder: Arc::new(Decoder::new(heic_decoders(), metadata.clone())),
         metadata,

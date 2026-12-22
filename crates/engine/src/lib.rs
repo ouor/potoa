@@ -30,7 +30,8 @@ use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
 use potoa_core::{
     AppResult,
     ports::{
-        AssetStore, FaceAnalyzer, FileSystem, MetadataTool, ModelHost, PhotoDecoder, PlaceLookup, Power,
+        AssetStore, CopyFiles, FaceAnalyzer, FileSystem, MetadataTool, ModelHost, PhotoDecoder, PlaceLookup,
+        Power,
     },
 };
 use potoa_store::{Store, StoreResult, Transaction, undo};
@@ -44,6 +45,7 @@ pub use potoa_store::undo::{Change, ChangeKind};
 #[derive(Clone)]
 pub struct Ports {
     pub files: Arc<dyn FileSystem>,
+    pub copies: Arc<dyn CopyFiles>,
     pub power: Arc<dyn Power>,
     pub metadata: Arc<dyn MetadataTool>,
     pub decoder: Arc<dyn PhotoDecoder>,
@@ -66,6 +68,7 @@ pub(crate) struct Context {
     pub events: Arc<dyn EventSink>,
     pub downloads: models::Downloads,
     pub save_preview: save::LastPreview,
+    pub copy_preview: copy::LastPreview,
     /// Small pictures. May be deleted at any time.
     pub cache: PathBuf,
     pub models: Models,
@@ -90,12 +93,14 @@ impl Engine {
             events,
             downloads: models::Downloads::default(),
             save_preview: save::LastPreview::default(),
+            copy_preview: copy::LastPreview::default(),
             cache,
             models,
         });
         // First of all: until then a photo may exist only under its backup name, and a scan
         // would think it is gone.
         save::work::recover(&context)?;
+        copy::work::recover(&context)?;
         let jobs = Scheduler::new(context.clone())?;
         Ok(Self { context, jobs })
     }

@@ -8,7 +8,7 @@ mod scheduler;
 mod speed;
 mod tagging;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 use potoa_core::{
     AppError, AppResult, DiskShortage, ErrorCode,
@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use specta::Type;
 
 use self::{faces::FindFaces, tagging::Tagging};
-use crate::{Context, Engine, import::Import, save::work::FileWork, trial::is_ready};
+use crate::{Context, Engine, copy::work::CopyWork, import::Import, save::work::FileWork, trial::is_ready};
 
 pub(crate) use models::Models;
 pub(crate) use scheduler::Scheduler;
@@ -65,6 +65,15 @@ pub(crate) struct Progress {
     pub tag: Option<TagId>,
 }
 
+/// In seconds, for work on files one after the other.
+pub(crate) fn time_left(started: Instant, done: u32, left: u32) -> Option<u32> {
+    // The first files say little about the speed.
+    (done >= 10).then(|| {
+        let each = started.elapsed().as_secs_f64() / f64::from(done);
+        (each * f64::from(left)).ceil() as u32
+    })
+}
+
 /// Only reads the database: also used to show the progress of a job that is not running.
 /// `scope` is what the job was started with, as JSON. `insisted`: the user went on after
 /// the job had paused by itself.
@@ -86,7 +95,7 @@ pub(crate) fn open(
         )?)),
         JobKind::Faces => Ok(Box::new(FindFaces::open(context.clone(), job, insisted)?)),
         JobKind::Save | JobKind::Restore => Ok(Box::new(FileWork::open(context, kind, read_scope(scope)?)?)),
-        JobKind::Copy => Err(AppError::not_implemented("copy")),
+        JobKind::Copy => Ok(Box::new(CopyWork::open(context, read_scope(scope)?)?)),
     }
 }
 

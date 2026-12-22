@@ -649,7 +649,11 @@ impl Shared {
         }
     }
 
-    fn announce_results(&self, now: bool) {
+    fn announce_results(&self, kind: JobKind, now: bool) {
+        // Changes nothing in the library.
+        if kind == JobKind::Copy {
+            return;
+        }
         let mut state = self.lock();
         if now
             || state
@@ -696,7 +700,7 @@ fn run_lane(shared: &Shared, lane: Lane) {
                 let result = match result {
                     Ok(Step::More) => {
                         shared.announce_jobs(false);
-                        shared.announce_results(false);
+                        shared.announce_results(kind, false);
                         continue;
                     }
                     Ok(Step::Finished) => shared.finish(job, kind),
@@ -714,7 +718,7 @@ fn run_lane(shared: &Shared, lane: Lane) {
                 }
                 opened = None;
                 shared.set_running(lane, None);
-                shared.announce_results(true);
+                shared.announce_results(kind, true);
             }
         }
     }
@@ -806,6 +810,18 @@ mod tests {
         let mut paused = state(&[Faces, Trial]);
         paused.jobs[1].wish = Wish::Pause;
         assert_eq!(chosen(&paused), [None, Some(Faces)]);
+    }
+
+    #[test]
+    fn a_copy_runs_beside_the_ai_but_never_beside_a_save() {
+        use JobKind::*;
+        assert_eq!(
+            chosen(&state(&[Import, Faces, Trial, Copy])),
+            [Some(Trial), Some(Copy)]
+        );
+        for exclusive in [Save, Restore] {
+            assert_eq!(chosen(&state(&[Copy, exclusive])), [None, Some(exclusive)]);
+        }
     }
 
     #[test]

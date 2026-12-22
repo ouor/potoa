@@ -142,6 +142,7 @@ fn build(app: &AppHandle, folders: &Folders, database: &Path) -> AppResult<Engin
     let metadata = Arc::new(ExifTool::new(assets.clone()));
     let ports = Ports {
         files: Arc::new(WindowsFiles),
+        copies: Arc::new(WindowsFiles),
         power: Arc::new(WindowsPower),
         metadata: metadata.clone(),
         decoder: Arc::new(Decoder::new(potoa_media::heic_decoders(), metadata)),

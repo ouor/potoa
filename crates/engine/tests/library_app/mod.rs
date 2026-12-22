@@ -86,6 +86,7 @@ impl App {
         let faces = FakeFaces::default();
         let ports = Ports {
             files,
+            copies: Arc::new(potoa_platform::WindowsFiles),
             power: Arc::new(FakePower::default()),
             metadata,
             decoder: Arc::new(FakeDecoder::default()),
