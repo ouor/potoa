@@ -12,3 +12,8 @@ workspace = true
 
 [dependencies]
 potoa-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+potoa-assets.workspace = true
