@@ -183,7 +183,13 @@ impl Library {
     fn pixels(&self, name: &str) -> RgbImage {
         let decoder = &self.engine.context.ports.decoder;
         decoder
-            .decode(&self.path(name), PhotoFormat::Jpeg, Orientation::NORMAL, 100)
+            .decode(
+                &self.path(name),
+                PhotoFormat::Jpeg,
+                Orientation::NORMAL,
+                100,
+                potoa_core::ports::CutOff::Show,
+            )
             .unwrap()
     }
 

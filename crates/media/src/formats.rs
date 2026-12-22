@@ -65,6 +65,28 @@ pub fn jpeg(bytes: &[u8], long_side: u32) -> AppResult<Decoded> {
     })
 }
 
+/// Whether the end marker is there. Some old programs left it out; their photos count as
+/// cut off too, because the difference does not show.
+pub fn jpeg_is_whole(bytes: &[u8]) -> bool {
+    const START_OF_SCAN: u8 = 0xDA;
+    // Previews inside the segments before the picture have an end marker of their own.
+    let mut at = 2;
+    while let Some(&[0xFF, marker, high, low]) = bytes.get(at..at + 4) {
+        if marker == 0xFF {
+            at += 1;
+            continue;
+        }
+        at += 2 + usize::from(u16::from_be_bytes([high, low]));
+        if marker == START_OF_SCAN {
+            // Never part of the picture data, where a zero follows each 0xFF.
+            return bytes
+                .get(at..)
+                .is_some_and(|data| data.windows(2).any(|pair| pair == [0xFF, 0xD9]));
+        }
+    }
+    false
+}
+
 /// The orientation a JPEG itself declares. Previews inside RAW files often have none.
 pub fn jpeg_orientation(bytes: &[u8]) -> Option<Orientation> {
     let mut decoder = JpegDecoder::new(ZCursor::new(bytes));

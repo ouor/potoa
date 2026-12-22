@@ -6,7 +6,7 @@ use image::{Rgb, RgbImage as Picture, Rgba, RgbaImage};
 use potoa_core::{
     AppError, AppResult, ErrorCode,
     photo::{Orientation, PhotoFormat},
-    ports::{FileMetadata, MetadataTool, PhotoDecoder, RgbImage},
+    ports::{CutOff, FileMetadata, MetadataTool, PhotoDecoder, RgbImage},
     save::{JpegBlocks, WritableFields},
 };
 use potoa_media::{Decoder, heic_decoders};
@@ -77,14 +77,14 @@ fn every_simple_format_is_shrunk_and_turned() {
         red_and_blue().save(&path).unwrap();
         for long_side in [320, 1024, 5000] {
             let image = decoder()
-                .decode(&path, format, Orientation::NORMAL, long_side)
+                .decode(&path, format, Orientation::NORMAL, long_side, CutOff::Refuse)
                 .unwrap();
             let long = long_side.min(1600);
             assert_eq!((image.width, image.height), (long, long / 2), "{name}");
             assert!(is_red(pixel(&image, 5, 5)) && is_blue(pixel(&image, long - 5, 5)));
         }
         let turned = decoder()
-            .decode(&path, format, Orientation::from_exif(6), 320)
+            .decode(&path, format, Orientation::from_exif(6), 320, CutOff::Refuse)
             .unwrap();
         assert_eq!((turned.width, turned.height), (160, 320), "{name}");
         assert!(is_red(pixel(&turned, 5, 5)) && is_blue(pixel(&turned, 5, 315)));
@@ -99,7 +99,7 @@ fn transparent_photos_are_shown_on_white() {
         .save(&path)
         .unwrap();
     let image = decoder()
-        .decode(&path, PhotoFormat::Png, Orientation::NORMAL, 320)
+        .decode(&path, PhotoFormat::Png, Orientation::NORMAL, 320, CutOff::Refuse)
         .unwrap();
     assert_eq!(pixel(&image, 5, 5), [255, 255, 255]);
 }
@@ -109,7 +109,7 @@ fn damaged_files_are_errors_and_never_a_crash() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("a");
     let code = |format| {
-        let result = decoder().decode(&path, format, Orientation::NORMAL, 320);
+        let result = decoder().decode(&path, format, Orientation::NORMAL, 320, CutOff::Refuse);
         result.err().map(|error| error.code)
     };
     assert_eq!(code(PhotoFormat::Jpeg), Some(ErrorCode::FileMissing));
@@ -173,7 +173,7 @@ fn a_file_that_lies_about_its_size_is_damaged() {
         (&jpeg_path, PhotoFormat::Raw),
     ] {
         let error = decoder()
-            .decode(path, format, Orientation::NORMAL, 1024)
+            .decode(path, format, Orientation::NORMAL, 1024, CutOff::Refuse)
             .err()
             .unwrap();
         assert_eq!(
@@ -190,6 +190,27 @@ fn crc32(bytes: &[u8]) -> u32 {
             (sum >> 1) ^ (0xEDB8_8320 * (sum & 1))
         })
     })
+}
+
+/// As after an interrupted copy. The decoder fills the rest with grey.
+#[test]
+fn a_jpeg_that_ends_early_is_shown_but_not_analyzed() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("a.jpg");
+    red_and_blue().save(&path).unwrap();
+    let whole = fs::read(&path).unwrap();
+    // With a preview inside, which has an end marker of its own.
+    let mut inside = vec![0xFF, 0xD8, 0xFF, 0xE1, 0, 6, 1, 1, 0xFF, 0xD9];
+    inside.extend_from_slice(&whole[2..]);
+    for jpeg in [whole, inside] {
+        for percent in [30, 80, 100] {
+            fs::write(&path, &jpeg[..jpeg.len() * percent / 100]).unwrap();
+            let decode =
+                |cut_off| decoder().decode(&path, PhotoFormat::Jpeg, Orientation::NORMAL, 320, cut_off);
+            assert!(decode(CutOff::Show).is_ok(), "{percent}");
+            assert_eq!(decode(CutOff::Refuse).is_ok(), percent == 100, "{percent}");
+        }
+    }
 }
 
 #[test]
@@ -225,6 +246,7 @@ fn heic_samples_open_with_both_decoders() {
                     PhotoFormat::Heic,
                     Orientation::from_exif(6),
                     320,
+                    CutOff::Refuse,
                 )
                 .unwrap();
             println!(
@@ -254,7 +276,13 @@ fn time_tiles() {
         let start = std::time::Instant::now();
         for path in &paths {
             let image = decoder()
-                .decode(path, PhotoFormat::Jpeg, Orientation::NORMAL, long_side)
+                .decode(
+                    path,
+                    PhotoFormat::Jpeg,
+                    Orientation::NORMAL,
+                    long_side,
+                    CutOff::Refuse,
+                )
                 .unwrap();
             decoder().encode_jpeg(&image, 85).unwrap();
         }

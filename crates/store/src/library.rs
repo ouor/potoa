@@ -3,7 +3,10 @@
 //! A photo is image content; a file is a path that holds it. Everything a photo gets from
 //! its files (visibility, main file, automatic date) is derived by [`refresh_photo`].
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    time::SystemTime,
+};
 
 use jiff::civil::DateTime;
 use potoa_core::{
@@ -12,7 +15,7 @@ use potoa_core::{
     file_name::{NameContext, NameFacts, RULES_VERSION, parse},
     ids::{FileId, FolderId, PhotoId},
     photo::{ContentHash, Coordinates, Fingerprint, PhotoFormat},
-    ports::{FileMetadata, PlaceNames},
+    ports::{FileMetadata, FileStat, PlaceNames},
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 
@@ -202,6 +205,19 @@ pub fn finish_scan(db: &Transaction<'_>, folder: FolderId, skipped: &Skipped) ->
 pub struct Stamp {
     pub size: u64,
     pub modified_ns: i64,
+}
+
+impl Stamp {
+    pub fn of(found: &FileStat) -> Self {
+        let since = found.modified.duration_since(SystemTime::UNIX_EPOCH);
+        Self {
+            size: found.size,
+            modified_ns: match since {
+                Ok(after) => after.as_nanos() as i64,
+                Err(before) => -(before.duration().as_nanos() as i64),
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -12,6 +12,7 @@ use rusqlite::{OptionalExtension, Row, Transaction, params};
 use crate::{
     StoreResult,
     convert::Db,
+    library::Stamp,
     now_ms,
     tags::{self, Photos, TagRow},
 };
@@ -186,12 +187,14 @@ pub struct PhotoSource {
     pub folder: String,
     pub format: PhotoFormat,
     pub orientation: Orientation,
+    /// As it was imported.
+    pub stamp: Stamp,
 }
 
 /// Any readable file of the photo: they all hold the same image.
 pub fn source(db: &Transaction<'_>, photo: PhotoId) -> StoreResult<Option<PhotoSource>> {
     let mut row = db.prepare_cached(&format!(
-        "SELECT f.path, p.format, f.orientation, d.path
+        "SELECT f.path, p.format, f.orientation, d.path, f.size, f.modified_ns
          FROM photo p JOIN photo_file f ON f.photo_id = p.id JOIN folder d ON d.id = f.folder_id
          WHERE p.id = ?1 AND {READABLE} ORDER BY f.path_key LIMIT 1"
     ))?;
@@ -202,6 +205,10 @@ pub fn source(db: &Transaction<'_>, photo: PhotoId) -> StoreResult<Option<PhotoS
                 folder: row.get(3)?,
                 format: row.get::<_, Db<PhotoFormat>>(1)?.0,
                 orientation: Orientation::from_exif(row.get(2)?),
+                stamp: Stamp {
+                    size: row.get::<_, i64>(4)? as u64,
+                    modified_ns: row.get(5)?,
+                },
             })
         })
         .optional()?)

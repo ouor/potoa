@@ -16,7 +16,7 @@ use image::{ExtendedColorType, ImageEncoder, codecs::jpeg::JpegEncoder};
 use potoa_core::{
     AppError, AppResult, ErrorCode,
     photo::{Orientation, PhotoFormat},
-    ports::{MetadataTool, PhotoDecoder, RgbImage},
+    ports::{CutOff, MetadataTool, PhotoDecoder, RgbImage},
 };
 
 pub use pixels::Decoded;
@@ -67,6 +67,7 @@ impl PhotoDecoder for Decoder {
         format: PhotoFormat,
         orientation: Orientation,
         long_side: u32,
+        cut_off: CutOff,
     ) -> AppResult<RgbImage> {
         let bytes = match format {
             PhotoFormat::Raw => self.metadata.raw_preview(path)?,
@@ -74,6 +75,10 @@ impl PhotoDecoder for Decoder {
         };
         no_panic(|| {
             check_size(size(&bytes, format)?)?;
+            let is_jpeg = matches!(format, PhotoFormat::Jpeg | PhotoFormat::Raw);
+            if is_jpeg && cut_off == CutOff::Refuse && !formats::jpeg_is_whole(&bytes) {
+                return Err(AppError::new(ErrorCode::FileCorrupt, "the jpeg ends early"));
+            }
             match format {
                 PhotoFormat::Jpeg => formats::jpeg(&bytes, long_side)?.finish(orientation, long_side),
                 PhotoFormat::Png | PhotoFormat::Webp => {

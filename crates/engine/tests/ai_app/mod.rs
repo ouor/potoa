@@ -173,7 +173,7 @@ pub fn add_photos(store: &Store, from: u32, count: u32) {
                 db.execute(
                     "INSERT INTO photo_file (id, photo_id, folder_id, path, path_key, size, modified_ns, status,
                          fields, parsed_name, rules_version, origin)
-                     VALUES (?1, ?1, 1, 'C:\\photos\\' || ?1 || '.jpg', 'c:\\photos\\' || ?1 || '.jpg', 1, 1,
+                     VALUES (?1, ?1, 1, 'C:\\photos\\' || ?1 || '.jpg', 'c:\\photos\\' || ?1 || '.jpg', 1, 0,
                          'present', '{}', '', 1, 'unknown')",
                     [id],
                 )?;

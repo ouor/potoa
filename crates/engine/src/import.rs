@@ -7,7 +7,6 @@ use std::{
     fs::{self, ReadDir},
     path::{Path, PathBuf},
     sync::Arc,
-    time::UNIX_EPOCH,
 };
 
 use jiff::tz::TimeZone;
@@ -387,11 +386,7 @@ impl Walk {
                 return;
             }
         };
-        let modified = stat.modified.duration_since(UNIX_EPOCH).unwrap_or_default();
-        let stamp = Stamp {
-            size: stat.size,
-            modified_ns: modified.as_nanos() as i64,
-        };
+        let stamp = Stamp::of(&stat);
         if scan.problems.get(&key) == Some(&stamp) {
             return;
         }

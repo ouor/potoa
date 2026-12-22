@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -13,7 +13,7 @@ use potoa_core::{
     faces::{CHILDHOOD, DIMENSIONS},
     photo::{Orientation, PhotoFormat},
     ports::{
-        AssetId, AssetInfo, AssetStore, DetectedFace, FaceAnalyzer, FaceBox, FileMetadata, FileStat,
+        AssetId, AssetInfo, AssetStore, CutOff, DetectedFace, FaceAnalyzer, FaceBox, FileMetadata, FileStat,
         FileSystem, MetadataTool, PhotoDecoder, Power, RgbImage,
     },
     save::{JpegBlocks, WritableFields},
@@ -49,7 +49,7 @@ impl FakeDecoder {
 }
 
 impl PhotoDecoder for FakeDecoder {
-    fn decode(&self, path: &Path, _: PhotoFormat, _: Orientation, _: u32) -> AppResult<RgbImage> {
+    fn decode(&self, path: &Path, _: PhotoFormat, _: Orientation, _: u32, _: CutOff) -> AppResult<RgbImage> {
         let name = path
             .file_name()
             .unwrap_or_default()
@@ -75,14 +75,23 @@ impl PhotoDecoder for FakeDecoder {
 
 /// Finds the faces a test put into the pictures of [`FakeDecoder`].
 #[derive(Clone, Default)]
-pub struct FakeFaces(Arc<Mutex<BTreeMap<u32, Vec<f32>>>>);
+pub struct FakeFaces {
+    photos: Arc<Mutex<BTreeMap<u32, Vec<f32>>>>,
+    failures: Arc<Mutex<BTreeSet<u32>>>,
+}
 
 impl FakeFaces {
     /// Each face is an angle in degrees, and two are as similar as the cosine between them:
     /// up to 60 degrees is the same person, up to 66 is worth a question.
     pub fn put(&self, photo: u32, faces: &[f32]) {
-        let mut photos = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut photos = self.photos.lock().unwrap_or_else(PoisonError::into_inner);
         photos.insert(photo, faces.to_vec());
+    }
+
+    /// The models fail with these photos.
+    pub fn fail(&self, photos: impl IntoIterator<Item = u32>) {
+        let mut failures = self.failures.lock().unwrap_or_else(PoisonError::into_inner);
+        failures.extend(photos);
     }
 }
 
@@ -97,7 +106,11 @@ impl FaceAnalyzer for FakeFaces {
             .iter()
             .rev()
             .fold(0, |sum, byte| sum << 8 | u32::from(*byte));
-        let photos = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let failures = self.failures.lock().unwrap_or_else(PoisonError::into_inner);
+        if failures.contains(&number) {
+            return Err(AppError::new(ErrorCode::ModelFailed, "from the test"));
+        }
+        let photos = self.photos.lock().unwrap_or_else(PoisonError::into_inner);
         let angles = photos.get(&number).into_iter().flatten().enumerate();
         let faces = angles.map(|(index, angle)| {
             let mut vector = Box::new([0.0; DIMENSIONS]);

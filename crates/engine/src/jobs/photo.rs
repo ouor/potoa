@@ -2,8 +2,15 @@
 
 use std::{collections::HashSet, path::Path};
 
-use potoa_core::{AppError, AppResult, ErrorCode, ReadProblem, ids::PhotoId, ports::RgbImage};
-use potoa_store::analysis::{self as rows, PhotoSource, QueuedPhoto};
+use potoa_core::{
+    AppError, AppResult, ErrorCode, ReadProblem,
+    ids::PhotoId,
+    ports::{CutOff, RgbImage},
+};
+use potoa_store::{
+    analysis::{self as rows, PhotoSource, QueuedPhoto},
+    library::Stamp,
+};
 
 use super::Position;
 use crate::Context;
@@ -43,12 +50,17 @@ pub(super) fn look(context: &Context, photo: PhotoId, long_side: u32) -> AppResu
 
 fn read(context: &Context, source: &PhotoSource, long_side: u32) -> AppResult<RgbImage> {
     let path = Path::new(&source.path);
+    let found = context.ports.files.stat(path)?;
     // Opening a file that is only in the cloud would download it.
-    if context.ports.files.stat(path)?.cloud_only {
+    if found.cloud_only {
         return Err(AppError::new(ErrorCode::FileCloudOnly, "photo"));
     }
+    // It may show something else by now, which the next import finds out.
+    if Stamp::of(&found) != source.stamp {
+        return Err(AppError::new(ErrorCode::FileChanged, "since the import"));
+    }
     let decoder = &context.ports.decoder;
-    decoder.decode(path, source.format, source.orientation, long_side)
+    decoder.decode(path, source.format, source.orientation, long_side, CutOff::Refuse)
 }
 
 /// Photos of this run that could not be read. The next run tries them again.

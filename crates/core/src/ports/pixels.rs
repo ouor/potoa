@@ -14,6 +14,15 @@ pub struct RgbImage {
     pub pixels: Vec<u8>,
 }
 
+/// What to do with a JPEG that ends early, as after an interrupted copy. Decoders fill the
+/// rest with grey.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CutOff {
+    Show,
+    /// `FileCorrupt`: the models would describe the grey.
+    Refuse,
+}
+
 pub trait PhotoDecoder: Send + Sync {
     /// Decodes to at most `long_side` pixels. Never enlarges. A panic in a decoder
     /// becomes `FileCorrupt`.
@@ -23,6 +32,7 @@ pub trait PhotoDecoder: Send + Sync {
         format: PhotoFormat,
         orientation: Orientation,
         long_side: u32,
+        cut_off: CutOff,
     ) -> AppResult<RgbImage>;
     fn encode_jpeg(&self, image: &RgbImage, quality: u8) -> AppResult<Vec<u8>>;
 }

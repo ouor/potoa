@@ -10,7 +10,7 @@ use std::{
 use potoa_core::{
     AppError, AppResult, ErrorCode,
     ids::{FaceId, PhotoId},
-    ports::{FaceBox, RgbImage},
+    ports::{CutOff, FaceBox, RgbImage},
 };
 use potoa_store::pictures::{self, Source, SourceFile};
 
@@ -137,7 +137,7 @@ fn decode_file(context: &Context, source: &Source, file: &SourceFile, long_side:
         return Err(AppError::new(ErrorCode::FileCloudOnly, "not on this PC"));
     }
     let decoder = &context.ports.decoder;
-    decoder.decode(path, source.format, file.orientation, long_side)
+    decoder.decode(path, source.format, file.orientation, long_side, CutOff::Show)
 }
 
 fn jpeg(context: &Context, image: &RgbImage) -> AppResult<Vec<u8>> {

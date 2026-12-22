@@ -22,11 +22,12 @@ use potoa_core::{
 };
 use potoa_store::{
     backup,
+    library::Stamp,
     save::{self as rows, After, Before, Found, Item, RunStatus, Step, Unreadable, Written},
 };
 use serde::{Deserialize, Serialize};
 
-use super::plan::{from_ns, stamp, writable};
+use super::plan::{from_ns, writable};
 use crate::{
     Context, Event,
     jobs::{self, JobKind, Progress, Work},
@@ -164,6 +165,7 @@ impl Work for FileWork {
             left: Some(self.left),
             seconds_left,
             position: None,
+            ..Progress::default()
         }
     }
 }
@@ -268,7 +270,7 @@ fn look(context: &Context, item: &Item, path: &Path) -> AppResult<Before> {
         fields,
         blocks,
         hash: Some(hash),
-        modified_ns: stamp(&found).modified_ns,
+        modified_ns: Stamp::of(&found).modified_ns,
         ..Default::default()
     })
 }
@@ -475,7 +477,7 @@ fn refuse_backup(item: &Item) -> AppResult<()> {
 fn complete(context: &Context, item: &mut Item) -> AppResult<()> {
     let stamp = match context.ports.files.stat(Path::new(&item.path)) {
         Err(error) if error.code == ErrorCode::FileMissing => None,
-        found => Some(stamp(&found?)),
+        found => Some(Stamp::of(&found?)),
     };
     item.code = None;
     let is_restored = item.step == Step::Restoring;

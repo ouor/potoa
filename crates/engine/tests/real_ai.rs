@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::Arc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 use potoa_assets::Assets;
@@ -114,7 +114,11 @@ fn add_photos(store: &Store, count: usize) {
                 [],
             )?;
             for (id, path) in files.iter().take(count).enumerate() {
-                let (id, path) = (id as u32 + 1, path.to_string_lossy());
+                let id = id as u32 + 1;
+                let found = path.metadata().unwrap();
+                let modified = found.modified().unwrap().duration_since(UNIX_EPOCH);
+                let modified = modified.unwrap().as_nanos() as i64;
+                let path = path.to_string_lossy();
                 db.execute(
                     "INSERT INTO photo (id, fingerprint, format, width, height, main_folder_key,
                          main_name_key, ratio, created_at)
@@ -124,8 +128,8 @@ fn add_photos(store: &Store, count: usize) {
                 db.execute(
                     "INSERT INTO photo_file (photo_id, folder_id, path, path_key, size, modified_ns, status,
                          fields, parsed_name, rules_version, origin)
-                     VALUES (?1, 1, ?2, ?2, 1, 1, 'present', '{}', '', 1, 'unknown')",
-                    (id, path),
+                     VALUES (?1, 1, ?2, ?2, ?3, ?4, 'present', '{}', '', 1, 'unknown')",
+                    (id, path, found.len() as i64, modified),
                 )?;
             }
             Ok(())

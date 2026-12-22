@@ -135,7 +135,7 @@ fn current_fields(context: &Context, file: &SavableFile, path: &Path) -> AppResu
         Err(error) if is_raw && error.code == ErrorCode::FileMissing => return Ok(WritableFields::default()),
         found => writable(found?)?,
     };
-    if !is_raw && stamp(&found) == file.stamp {
+    if !is_raw && Stamp::of(&found) == file.stamp {
         return Ok(file.fields.clone());
     }
     context.ports.metadata.read_fields(path)
@@ -173,17 +173,6 @@ fn target_path(files: &dyn FileSystem, file: &SavableFile) -> PathBuf {
         long
     } else {
         path.with_extension("xmp")
-    }
-}
-
-pub(super) fn stamp(found: &FileStat) -> Stamp {
-    let since = found.modified.duration_since(SystemTime::UNIX_EPOCH);
-    Stamp {
-        size: found.size,
-        modified_ns: match since {
-            Ok(after) => after.as_nanos() as i64,
-            Err(before) => -(before.duration().as_nanos() as i64),
-        },
     }
 }
 
