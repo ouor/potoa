@@ -7,24 +7,45 @@ class SettingsStore {
   /** Nothing works until the user goes back to a backup (SET-6). */
   damaged = $state(false);
 
+  /** Why they could not be read, other than that. */
+  error = $state.raw<unknown>(null);
+
+  /** What the app has stored. `current` is ahead of it while changes are being saved. */
+  #saved: Settings | null = null;
+  #saving: Promise<void> = Promise.resolve();
+
   async load() {
     const answer = await commands.getSettings();
     this.damaged = answer.status === "error" && answer.error.code === "databaseDamaged";
-    if (this.damaged) return;
-    this.current = await unwrap(Promise.resolve(answer));
+    this.error = answer.status === "error" && !this.damaged ? answer.error : null;
+    if (answer.status === "error") return;
+    this.current = this.#saved = answer.data;
     this.#showTheme();
   }
 
-  /** Applies at once and is saved behind it. */
-  async change(change: Partial<Settings>) {
-    if (!this.current) return;
-    const before = this.current;
-    this.current = { ...before, ...change };
+  /** Applies at once and is saved behind it, one change after another. */
+  change(change: Partial<Settings>): Promise<void> {
+    if (!this.current) return Promise.resolve();
+    this.current = { ...this.current, ...change };
     this.#showTheme();
+    return (this.#saving = this.#saving.then(() => this.#save(change)));
+  }
+
+  async #save(change: Partial<Settings>) {
+    const saved = this.#saved;
+    if (!saved) return;
+    const wanted = { ...saved, ...change };
     try {
-      await unwrap(commands.updateSettings(this.current));
+      await unwrap(commands.updateSettings(wanted));
+      this.#saved = wanted;
     } catch (error) {
-      this.current = before;
+      // Only this change goes back, unless a later one has replaced it already.
+      const now = this.current ?? saved;
+      const back = Object.entries(saved).filter(([name]) => {
+        const key = name as keyof Settings;
+        return key in change && now[key] === change[key];
+      });
+      this.current = { ...now, ...Object.fromEntries(back) };
       this.#showTheme();
       sayError(error);
     }

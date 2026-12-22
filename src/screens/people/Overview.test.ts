@@ -16,8 +16,7 @@ test("the groups are read once, and once more after a change", async () => {
   const rest = () => new Promise((done) => setTimeout(done, 300));
   await rest();
   expect(getPeople).toHaveBeenCalledTimes(1);
-  // One is for the numbers in the menu.
   library.changed(false);
   await rest();
-  expect(getPeople).toHaveBeenCalledTimes(3);
+  expect(getPeople).toHaveBeenCalledTimes(2);
 });

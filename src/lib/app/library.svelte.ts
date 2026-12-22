@@ -21,9 +21,6 @@ class Library {
   folders = $state.raw<Folder[] | null>(null);
   tags = $state.raw<Tag[]>([]);
   jobs = $state.raw<JobsOverview | null>(null);
-  /** Unsure photos worth reviewing, and people to name or tell apart, for the menu. */
-  toReview = $state(0);
-  peopleToDo = $state(0);
 
   /**
    * Counts every change of photos, dates, tags or people, so that a screen can load again.
@@ -39,6 +36,7 @@ class Library {
   ownMade = 0;
   /** What kept the summary, the folders or the tags from being read. */
   error = $state.raw<unknown>(null);
+  jobsError = $state.raw<unknown>(null);
 
   /** Changes are being counted together. */
   #gathers = false;
@@ -67,9 +65,9 @@ class Library {
   }
 
   /** Right after starting or resuming a job, not to wait for its first event. */
-  loadJobs() {
+  async loadJobs() {
     const asked = ++this.#jobs;
-    return this.#read(commands.getJobs(), (jobs) => {
+    this.jobsError = await this.#read(commands.getJobs(), (jobs) => {
       // An event or a later answer knows better.
       if (asked === this.#jobs) this.jobs = jobs;
     });
@@ -113,14 +111,6 @@ class Library {
       this.#read(commands.getLibrarySummary(), (summary) => (this.summary = summary)),
       this.#read(commands.listFolders(), (folders) => (this.folders = folders)),
       this.#read(commands.listTags(), (tags) => (this.tags = tags)),
-      this.#read(commands.listReviewGroups(), (groups) => {
-        this.toReview = groups
-          .filter((group) => group.list === "unsure")
-          .reduce((sum, group) => sum + group.photos, 0);
-      }),
-      this.#read(commands.getPeople(), (people) => {
-        this.peopleToDo = people.unnamed.length + people.questions;
-      }),
     ]);
     this.error = summary ?? folders ?? tags;
   }

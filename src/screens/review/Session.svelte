@@ -10,9 +10,10 @@
     type SampleResult,
     type ValueId,
   } from "$lib/api";
-  import { change } from "$lib/app/changes";
+  import { change, changedQuietly } from "$lib/app/changes";
   import { isTyping } from "$lib/app/keys";
   import { attempt, library } from "$lib/app/library.svelte";
+  import LoadProblem from "$lib/app/LoadProblem.svelte";
   import { navigation } from "$lib/app/navigation.svelte";
   import { reviewName, reviewQuestion } from "$lib/app/review-words";
   import { sayError } from "$lib/app/toasts.svelte";
@@ -209,7 +210,7 @@
     if (!outcome) return void (stage = "asking");
     [before, answered] = [now, total];
     if (holds) passed = new Set([...passed, ...photos.filter((photo) => !marks.has(photo))]);
-    library.changed(true);
+    changedQuietly();
     if (undoes) return back();
     if (outcome.sample || outcome.remaining - passed.size <= 0)
       await finish(outcome.sample ?? null);
@@ -237,8 +238,7 @@
   const unfinished = $derived(stage === "asking" && marks.size > 0);
   onDestroy(() => turn++);
   $effect(() => {
-    navigation.asksBeforeLeaving = unfinished ? (go) => (leaving = go) : null;
-    return () => (navigation.asksBeforeLeaving = null);
+    if (unfinished) return navigation.askBeforeLeaving((go) => (leaving = go));
   });
   const leave = () => (unfinished ? (leaving = onleave) : onleave());
 
@@ -415,6 +415,16 @@
       </footer>
     </div>
   {/if}
+{:else}
+  <div class="done">
+    {#if library.error && library.tags.length === 0}
+      <LoadProblem title="태그를 불러오지 못했어요" />
+    {:else}
+      <EmptyState icon={Check} title="이 질문은 이제 없어요">
+        {#snippet actions()}<Button onclick={onleave}>검토함으로</Button>{/snippet}
+      </EmptyState>
+    {/if}
+  </div>
 {/if}
 
 <ConfirmDialog

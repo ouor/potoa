@@ -45,6 +45,7 @@
   $effect(() => {
     if (!photos) return;
     const list = photos;
+    let current = true;
     untrack(() => {
       ({ precision, year, month, day } = remembered);
       includeCaptured = false;
@@ -53,9 +54,10 @@
       touched = false;
     });
     unwrap(commands.describeDates(list)).then(
-      (selection) => (known = selection),
-      (error) => (failure = errorWords(error).title),
+      (selection) => current && (known = selection),
+      (error) => current && (failure = errorWords(error).title),
     );
+    return () => (current = false);
   });
 
   const from = (source: DateSource) =>

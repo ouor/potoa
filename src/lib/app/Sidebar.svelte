@@ -13,8 +13,20 @@
   type Item = { menu: Menu; label: string; icon: typeof Image; todo?: number; unit?: string };
   const items: Item[] = $derived([
     { menu: "photos", label: "사진", icon: Image },
-    { menu: "review", label: "검토", icon: SquareCheck, todo: library.toReview, unit: "장 남음" },
-    { menu: "people", label: "인물", icon: UsersRound, todo: library.peopleToDo, unit: "개 남음" },
+    {
+      menu: "review",
+      label: "검토",
+      icon: SquareCheck,
+      todo: library.summary?.toReview ?? 0,
+      unit: "장 남음",
+    },
+    {
+      menu: "people",
+      label: "인물",
+      icon: UsersRound,
+      todo: library.summary?.peopleToDo ?? 0,
+      unit: "개 남음",
+    },
     { menu: "tags", label: "태그", icon: Tag },
     { menu: "save", label: "저장", icon: FilePen },
     { menu: "settings", label: "설정", icon: Settings },

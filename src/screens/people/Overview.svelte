@@ -33,6 +33,7 @@
   let failure = $state.raw<unknown>(null);
   let limit = $state(FIRST);
   let showsHidden = $state(false);
+  let hiddenLimit = $state(MORE);
   let page = $state<HTMLElement | null>(null);
 
   async function load(isCurrent = () => true) {
@@ -231,7 +232,16 @@
               </Button>
             {/if}
           </div>
-          {#if showsHidden}{@render clusters(hidden)}{/if}
+          {#if showsHidden}
+            {@render clusters(hidden.slice(0, hiddenLimit))}
+            {#if hidden.length > hiddenLimit}
+              <div class="more">
+                <Button size="s" onclick={() => (hiddenLimit += MORE)}>
+                  {count(Math.min(MORE, hidden.length - hiddenLimit))}개 더 보기
+                </Button>
+              </div>
+            {/if}
+          {/if}
         </section>
       {/if}
       {#if people.length > 0}

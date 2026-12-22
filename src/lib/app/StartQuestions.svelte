@@ -1,6 +1,6 @@
 <script lang="ts">
   import { commands, onAppEvent, type Backup, type InterruptedChoice } from "$lib/api";
-  import { count, durationText, momentText, photoCount } from "$lib/text";
+  import { count, leftText, momentText, photoCount } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import Dialog from "$lib/ui/Dialog.svelte";
   import { onMount } from "svelte";
@@ -100,14 +100,24 @@
 
   const shown = $derived.by(() => {
     if (settings.damaged) return "damaged";
+    if (settings.error) return "settings";
     if (closing) return "closing";
     if (unfinished) return "save";
     if (first && !later && !setup.open) return "job";
     return null;
   });
 
-  /** Enter must not end the app. */
+  /** Enter must not end the app, or change files. */
   let stayOpen = $state<HTMLElement | null>(null);
+  let leave = $state<HTMLElement | null>(null);
+  let again = $state<HTMLElement | null>(null);
+
+  // Settings that cannot be read
+
+  async function readSettings() {
+    await settings.load();
+    if (settings.current) setup.begin();
+  }
 </script>
 
 <Dialog open={shown === "damaged"} onclose={stay} title="앱 정보가 손상됐어요">
@@ -150,6 +160,26 @@
 </Dialog>
 
 <Dialog
+  open={shown === "settings"}
+  onclose={stay}
+  focus={() => again}
+  title="설정을 불러오지 못했어요"
+>
+  <p>사진은 그대로예요. 다시 시도해도 안 되면 앱을 껐다 켜 보세요</p>
+  {#snippet actions()}
+    <Button disabled={working} onclick={() => run(() => attempt(commands.quit()))}>종료</Button>
+    <Button
+      variant="primary"
+      bind:ref={again}
+      busy={working && "불러오는 중"}
+      onclick={() => run(readSettings)}
+    >
+      다시 시도
+    </Button>
+  {/snippet}
+</Dialog>
+
+<Dialog
   open={shown === "closing"}
   onclose={() => working || (closing = false)}
   focus={() => stayOpen}
@@ -179,6 +209,7 @@
 <Dialog
   open={shown === "save"}
   onclose={stay}
+  focus={() => leave}
   title={restoring ? "지난번 되돌리기가 중간에 멈췄어요" : "지난번 저장이 중간에 멈췄어요"}
 >
   {#if unfinished}
@@ -207,7 +238,12 @@
           저장한 {count(unfinished.saved)}개 되돌리기
         </Button>
       {/if}
-      <Button variant="ghost" disabled={working} onclick={() => run(() => resolve("leave"))}>
+      <Button
+        variant="ghost"
+        bind:ref={leave}
+        disabled={working}
+        onclick={() => run(() => resolve("leave"))}
+      >
         이대로 두기
       </Button>
     </div>
@@ -224,7 +260,7 @@
       {typeof first.total === "number"
         ? `지난번에 ${count(first.done)} / ${photoCount(first.total)}까지 끝났어요`
         : "지난번에 다 읽기 전에 앱이 꺼졌어요"}{typeof first.secondsLeft === "number"
-        ? `. ${durationText(first.secondsLeft)} ${first.secondsLeft < 60 ? "끝나요" : "남았어요"}`
+        ? `. ${leftText(first.secondsLeft)}`
         : ""}
     </p>
   {/if}

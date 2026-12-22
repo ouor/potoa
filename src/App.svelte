@@ -9,7 +9,6 @@
   import Sidebar from "$lib/app/Sidebar.svelte";
   import StartQuestions from "$lib/app/StartQuestions.svelte";
   import StatusBar from "$lib/app/StatusBar.svelte";
-  import { sayError } from "$lib/app/toasts.svelte";
   import { Tooltip } from "bits-ui";
   import { onMount, tick, type Component } from "svelte";
   import { Toaster } from "svelte-sonner";
@@ -35,10 +34,7 @@
   const Current = $derived(screens[navigation.screen]);
 
   onMount(() => {
-    settings
-      .load()
-      .then(() => settings.damaged || setup.begin())
-      .catch(sayError);
+    void settings.load().then(() => settings.current && setup.begin());
     return library.start();
   });
 

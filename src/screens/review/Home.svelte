@@ -13,6 +13,7 @@
   } from "$lib/api";
   import { errorWords } from "$lib/app/errors";
   import { followLibrary, library } from "$lib/app/library.svelte";
+  import LoadProblem from "$lib/app/LoadProblem.svelte";
   import { reviewQuestion } from "$lib/app/review-words";
   import { count, findValue, photoCount } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
@@ -141,7 +142,9 @@
           {#snippet actions()}<Button onclick={() => load()}>다시 시도</Button>{/snippet}
         </EmptyState>
       {:else if groups}
-        {#if tags.length === 0}
+        {#if library.error && library.tags.length === 0}
+          <LoadProblem title="태그를 불러오지 못했어요" />
+        {:else if tags.length === 0}
           <div class="empty"><EmptyState icon={SquareCheck} {...empty} /></div>
         {:else if list === "sample"}
           <p class="sub intro">
@@ -166,7 +169,7 @@
         {:else}
           {@render questions(tags)}
         {/if}
-        {#if list === "unsure" && rest.length > 0}
+        {#if list === "unsure" && rest.length > 0 && library.tags.length > 0}
           <p class="meta rest">
             ‘해당 없음’이나 ‘모르겠음’으로 보이는 {photoCount(sum(rest))}은 세지 않았어요. 확인하지
             않아도 괜찮아요

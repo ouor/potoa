@@ -4,8 +4,10 @@
   import { attempt, library } from "$lib/app/library.svelte";
   import { settings } from "$lib/app/settings.svelte";
   import { showUndated } from "$lib/app/setup.svelte";
+  import { APP_NAME } from "$lib/app/name";
   import { momentText, photoCount, SOURCE_NAMES } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
+  import LinkButton from "$lib/ui/LinkButton.svelte";
   import Segmented from "$lib/ui/Segmented.svelte";
   import type { Snippet } from "svelte";
   import Faces from "./Faces.svelte";
@@ -17,8 +19,11 @@
   const summary = $derived(library.summary);
 
   let backups = $state.raw<Backup[] | null>(null);
+  /** They could not be read. */
+  let noBackups = $state(false);
   async function loadBackups() {
     const answer = await commands.listBackups();
+    noBackups = answer.status === "error";
     if (answer.status === "ok") backups = answer.data;
   }
   void loadBackups();
@@ -80,7 +85,9 @@
 {#snippet backup()}
   <p>앱이 기억하는 태그, 이름, 날짜를 하루에 한 번, 최근 3개까지 자동으로 보관해요</p>
   <p class="sub">
-    {#if backups?.[0]}
+    {#if noBackups}
+      백업을 불러오지 못했어요. <LinkButton onclick={loadBackups}>다시 시도</LinkButton>
+    {:else if backups?.[0]}
       마지막 백업 {momentText(backups[0].madeAt)}
     {:else if backups}
       아직 백업이 없어요. 다음에 앱을 켤 때 만들어요
@@ -91,7 +98,7 @@
   <div class="line">
     <Button onclick={() => (showsLicenses = true)}>라이선스 보기</Button>
     <Button onclick={() => attempt(commands.openLogFolder())}>기록 폴더 열기</Button>
-    <span class="meta">포토아 {version}</span>
+    <span class="meta">{APP_NAME} {version}</span>
   </div>
 {/snippet}
 

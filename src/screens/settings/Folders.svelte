@@ -5,6 +5,7 @@
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import { commands, type Folder as PhotoFolder } from "$lib/api";
   import { addFolder } from "$lib/app/folders";
+  import LoadProblem from "$lib/app/LoadProblem.svelte";
   import { attempt, library } from "$lib/app/library.svelte";
   import { say } from "$lib/app/toasts.svelte";
   import { photoCount } from "$lib/text";
@@ -35,6 +36,9 @@
   }
 </script>
 
+{#if library.error && !library.folders}
+  <div class="problem"><LoadProblem title="사진 폴더를 불러오지 못했어요" /></div>
+{/if}
 <ul class="list">
   {#each library.folders ?? [] as folder (folder.id)}
     <li>
@@ -89,6 +93,10 @@
 />
 
 <style>
+  .problem {
+    margin-bottom: var(--sp-3);
+  }
+
   .buttons {
     flex-wrap: wrap;
   }

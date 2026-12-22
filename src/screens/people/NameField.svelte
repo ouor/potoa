@@ -1,7 +1,7 @@
 <script lang="ts">
   import { commands, type ClusterCard, type PersonCard, type PersonId } from "$lib/api";
-  import { attempt, library } from "$lib/app/library.svelte";
-  import { say } from "$lib/app/toasts.svelte";
+  import { offerBack } from "$lib/app/changes";
+  import { attempt } from "$lib/app/library.svelte";
   import { calledText, josa, photoCount } from "$lib/text";
   import LinkButton from "$lib/ui/LinkButton.svelte";
   import TextField from "$lib/ui/TextField.svelte";
@@ -39,9 +39,8 @@
     working = false;
     if (!outcome) return;
     if (outcome.type === "taken") return ontaken(outcome.by, field);
-    say(`${calledText(typed)} 이름을 붙였어요`);
     onnamed(field, outcome.person);
-    library.changed(true);
+    offerBack(outcome.change, `${calledText(typed)} 이름을 붙였어요`);
   }
 </script>
 

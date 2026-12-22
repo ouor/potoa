@@ -12,7 +12,7 @@
     type PeopleOverview,
     type PersonId,
   } from "$lib/api";
-  import { change, undo } from "$lib/app/changes";
+  import { change, offerBack, undo } from "$lib/app/changes";
   import { errorWords } from "$lib/app/errors";
   import { isTyping } from "$lib/app/keys";
   import { attempt, followLibrary, library } from "$lib/app/library.svelte";
@@ -109,9 +109,11 @@
     if (!outcome) return;
     if (outcome.type === "taken") return askMerge(outcome.by);
     edits = false;
-    say(name ? `${josa(wanted, "으로/로")} 바꿨어요` : `${calledText(wanted)} 이름을 붙였어요`);
     if (group.type === "cluster") onopen({ type: "person", id: outcome.person });
-    library.changed(true);
+    offerBack(
+      outcome.change,
+      name ? `${josa(wanted, "으로/로")} 바꿨어요` : `${calledText(wanted)} 이름을 붙였어요`,
+    );
   }
 
   async function askMerge(person: PersonId) {

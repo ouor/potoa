@@ -17,8 +17,12 @@ globalThis.document?.addEventListener("focusin", ({ target, relatedTarget }) => 
   before = relatedTarget instanceof HTMLElement ? relatedTarget : null;
 });
 
+type Action = { label: string; run: () => void };
+let offered: Action | undefined;
+
 /** One line at the bottom. A new one replaces the last. */
-export function say(text: string, action?: { label: string; run: () => void }) {
+export function say(text: string, action?: Action) {
+  offered = action;
   toast(text, {
     id: ID,
     duration: action ? 10_000 : 4_000,
@@ -31,6 +35,11 @@ export function say(text: string, action?: { label: string; run: () => void }) {
       },
     },
   });
+}
+
+/** Closes the line if it still offers this. */
+export function withdraw(action: Action) {
+  if (offered === action) toast.dismiss(ID);
 }
 
 export function sayError(error: unknown) {

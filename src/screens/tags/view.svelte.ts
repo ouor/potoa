@@ -10,6 +10,7 @@ class TagsView {
   tag = $state<TagId | null>(null);
   /** A question was changed and not tried: ask before it is lost. */
   #unsaved = $state(false);
+  #stopsAsking: (() => void) | undefined;
   /** Goes on when the user gives the changes up. */
   pending = $state.raw<(() => void) | null>(null);
 
@@ -18,7 +19,10 @@ class TagsView {
   }
   set unsaved(unsaved: boolean) {
     this.#unsaved = unsaved;
-    navigation.asksBeforeLeaving = unsaved ? (go) => (this.pending = go) : null;
+    this.#stopsAsking?.();
+    this.#stopsAsking = unsaved
+      ? navigation.askBeforeLeaving((go) => (this.pending = go))
+      : undefined;
   }
 
   /** Runs `go`, after a question if something would be lost. */

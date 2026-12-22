@@ -13,6 +13,9 @@ type Viewer = {
   onclose?: (photo: PhotoId) => void;
 };
 
+/** Asks the user, and calls `go` to leave anyway. */
+type Ask = (go: () => void) => void;
+
 class Navigation {
   screen = $state<Screen>("photos");
   /** Where the user was before the jobs, which lie outside the menu. */
@@ -25,8 +28,15 @@ class Navigation {
   /** A text for a new tag, typed in the search. */
   newTag = $state<string | null>(null);
 
-  /** Set by a screen with unfinished work: asks the user and calls `go` to leave anyway. */
-  asksBeforeLeaving: ((go: () => void) => void) | null = null;
+  #asks = new Set<Ask>();
+  /**
+   * For a part of a screen with unfinished work: `ask` is called before another screen
+   * opens. Until the returned function is called, or the screen has changed.
+   */
+  askBeforeLeaving(ask: Ask): () => void {
+    this.#asks.add(ask);
+    return () => this.#asks.delete(ask);
+  }
 
   /** The menu leads to the start of a screen. The screen takes this once. */
   toStart = $state(false);
@@ -39,14 +49,15 @@ class Navigation {
       this.#show(screen);
       this.toStart = toStart;
     };
-    if (this.asksBeforeLeaving && screen !== this.screen) this.asksBeforeLeaving(go);
-    else go();
+    if (screen === this.screen) return go();
+    // One after another, each only when the user gave up what the one before asked about.
+    [...this.#asks].reduceRight<() => void>((next, ask) => () => ask(next), go)();
   }
 
   #show(screen: Screen) {
     this.viewer = null;
     if (screen === this.screen) return;
-    this.asksBeforeLeaving = null;
+    this.#asks.clear();
     if (this.screen !== "jobs") this.#before = this.screen;
     this.screen = screen;
   }

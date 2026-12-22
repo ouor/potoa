@@ -1,7 +1,20 @@
 import { commands, type Change, type ChangeId, type Outcome } from "$lib/api";
 import { attempt, library } from "./library.svelte";
 import { photoCount } from "$lib/text";
-import { say } from "./toasts.svelte";
+import { say, withdraw } from "./toasts.svelte";
+
+/** The "취소" on screen, for the last step only. */
+let last: Parameters<typeof withdraw>[0] | null = null;
+
+/**
+ * Call after a step that can be taken back but says nothing, instead of
+ * `library.changed(true)`: an older "취소" on screen would no longer work.
+ */
+export function changedQuietly() {
+  if (last) withdraw(last);
+  last = null;
+  library.changed(true);
+}
 
 /**
  * Runs something the user can take back: shows the result and a toast with "취소".
@@ -15,9 +28,15 @@ export async function change(
   if (!done) return false;
   // Everything was like that already: nothing to say or take back.
   if (done.count === 0) return true;
-  library.changed(true);
-  say(text(done), { label: "취소", run: () => void undo(done.id) });
+  offerBack(done, text(done));
   return true;
+}
+
+/** Says what was done, with a "취소" that takes back only this. */
+export function offerBack({ id }: Change, text: string) {
+  library.changed(true);
+  last = { label: "취소", run: () => void undo(id) };
+  say(text, last);
 }
 
 /** Says what it was: after a save or an analysis it is not what the user did last. */
@@ -52,8 +71,8 @@ export function undoneText({ kind, count }: Pick<Change, "kind" | "count">): str
 
 /** Takes back the last step of any kind, or this one and nothing done after it. */
 export async function undo(change: ChangeId | null = null) {
-  const last = await commands.getLastChange();
-  if (last.status === "ok" && !last.data) return say("취소할 것이 없어요");
+  const newest = await commands.getLastChange();
+  if (newest.status === "ok" && !newest.data) return say("취소할 것이 없어요");
   const undone = await attempt(commands.undo(change));
   if (!undone) return;
   library.changed(true);
