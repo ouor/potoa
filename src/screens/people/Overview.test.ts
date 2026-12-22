@@ -198,3 +198,18 @@ test("a group merged by hand leaves with the name half typed for it", async () =
   await vi.waitFor(() => expect(field.value).toBe(""));
   expect(known.second.id).toBeGreaterThan(0);
 });
+
+test("without unnamed people nobody is counted, and faces of few photos stay in reach", async () => {
+  const { overview, first } = await groups();
+  vi.spyOn(commands, "getPeople").mockResolvedValue({
+    status: "ok",
+    data: { ...overview, unnamed: [], hidden: [first] },
+  });
+  render(Overview, { from: null, onopen: () => {} });
+  const more = await screen.findByRole("button", { name: "몇 장만 나온 얼굴 1개 보기" });
+  expect(screen.queryByText(/이름 없는 사람 0명/)).toBeNull();
+  expect(screen.queryByRole("heading", { name: "누구인가요?" })).toBeNull();
+  await fireEvent.click(more);
+  expect(screen.getByRole("heading", { name: "누구인가요?" })).toBeTruthy();
+  expect(screen.queryByText(/이름 없는 사람 0명/)).toBeNull();
+});

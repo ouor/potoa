@@ -8,7 +8,7 @@
   let { count, onclear, children, what }: Props = $props();
 </script>
 
-<div class="selection" role="toolbar" aria-label="고른 것으로 할 일">
+<div data-bottom-bar class="selection" role="toolbar" aria-label="고른 것으로 할 일">
   <b>{what ?? photoCount(count)} 선택</b>
   <Button size="s" variant="ghost" onclick={onclear}>선택 해제</Button>
   <div class="actions">{@render children()}</div>

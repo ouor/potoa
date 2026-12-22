@@ -246,10 +246,14 @@
       {/if}
       {#if unnamed.length > 0 || hidden.length > 0}
         <section>
-          <div class="title">
-            <h2 bind:this={heading} tabindex="-1">누구인가요?</h2>
-            <span class="sub">이름 없는 사람 {count(unnamed.length)}명</span>
-          </div>
+          {#if unnamed.length > 0 || showsHidden}
+            <div class="title">
+              <h2 bind:this={heading} tabindex="-1">누구인가요?</h2>
+              {#if unnamed.length > 0}
+                <span class="sub">이름 없는 사람 {count(unnamed.length)}명</span>
+              {/if}
+            </div>
+          {/if}
           {@render clusters(unnamed.slice(0, limit))}
           <div class="more">
             {#if unnamed.length > limit}
@@ -306,7 +310,7 @@
   </div>
 
   {#if selecting && chosen.length === 0}
-    <p class="hint">합칠 얼굴을 두 개 이상 누르세요</p>
+    <p class="hint" data-bottom-bar>합칠 얼굴을 두 개 이상 누르세요</p>
   {:else if selecting}
     <SelectionBar
       count={chosen.length}

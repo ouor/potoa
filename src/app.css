@@ -173,7 +173,11 @@ button:not(:disabled) {
   }
 }
 
-/* The one line at the bottom (svelte-sonner) */
+/* The one line at the bottom (svelte-sonner). It goes above a bar that is there already. */
+body:has([data-bottom-bar]) [data-sonner-toaster][data-y-position="bottom"] {
+  bottom: 124px;
+}
+
 .toast {
   display: flex;
   align-items: center;
