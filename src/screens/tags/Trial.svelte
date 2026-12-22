@@ -225,7 +225,7 @@
             ? "태그 만들고 적용하기"
             : applying.length > 0
               ? "적용하기"
-              : "전체 적용"}
+              : "모든 사진에 적용"}
         </Button>
       {:else}
         <Button size="l" onclick={() => navigation.open("photos")}>사진 보기</Button>
