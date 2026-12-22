@@ -158,6 +158,16 @@
     if (file) void attempt(commands.showInExplorer(file.id));
   }
 
+  /**
+   * The second press of a double click on a photo in the list lands here and would mark
+   * the text. Marking it on purpose starts with a press of its own.
+   */
+  let pressed = false;
+  function mousedown(event: MouseEvent) {
+    if (event.detail > 1 && !pressed) event.preventDefault();
+    else pressed = true;
+  }
+
   function keydown(event: KeyboardEvent) {
     if (dating || copies.shown || isTyping(event) || event.defaultPrevented) return;
     const inControl = (event.target as HTMLElement).closest("[role=combobox]");
@@ -174,6 +184,7 @@
 </script>
 
 <svelte:window onkeydown={keydown} />
+<svelte:document onmousedown={mousedown} />
 
 <div class="detail" bind:this={root} tabindex="-1" role="region" aria-label="사진 상세">
   <div class="stage">

@@ -1,11 +1,4 @@
-import {
-  commands,
-  onAppEvent,
-  type AssetId,
-  type DiskShortage,
-  type ErrorCode,
-  type Model,
-} from "$lib/api";
+import { commands, onAppEvent, type AssetId, type Model } from "$lib/api";
 import { attempt } from "$lib/app/library.svelte";
 import { say } from "$lib/app/toasts.svelte";
 import { bytesText } from "$lib/text";
@@ -45,22 +38,6 @@ export class Models {
       return [{ key, does, models, bytes, ready: models.every((m) => m.state.type === "ready") }];
     }),
   );
-  downloading = $derived(this.list?.some((model) => model.state.type === "downloading") ?? false);
-  problem: ErrorCode | null = $derived.by(() => {
-    if (this.downloading) return null;
-    for (const { state } of this.list ?? []) {
-      if (state.type === "stopped" && state.problem) return state.problem;
-    }
-    return null;
-  });
-
-  shortage: DiskShortage | null = $derived.by(() => {
-    for (const { state } of this.list ?? []) {
-      if (state.type === "stopped" && state.shortage) return state.shortage;
-    }
-    return null;
-  });
-
   /** Bytes here already, of the files in `ids`. */
   received(ids: AssetId[]): number {
     return (this.list ?? [])

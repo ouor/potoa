@@ -11,6 +11,7 @@
   import { setup, showUndated } from "$lib/app/setup.svelte";
   import { count, photoCount, SOURCE_NAMES } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
+  import Path from "$lib/ui/Path.svelte";
   import FileList from "$lib/ui/FileList.svelte";
   import LinkButton from "$lib/ui/LinkButton.svelte";
   import Notice from "$lib/ui/Notice.svelte";
@@ -189,7 +190,7 @@
             <FolderX size={18} strokeWidth={1.75} />
           {/if}
           <div class="folder">
-            <b>{folder.path}</b>
+            <b><Path path={folder.path} /></b>
             {#if !folder.connected}
               <span class="meta">연결되지 않았어요. 드라이브를 연결하면 이어서 읽어요</span>
             {:else if reading}

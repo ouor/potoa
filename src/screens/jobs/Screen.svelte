@@ -88,7 +88,7 @@
   const resume = (id: number) => run(() => attempt(commands.resumeJob(id, "normal")));
 
   /** Its photos are all done, so their number says nothing any more. */
-  const grouping = $derived(job?.status === "running" && isGrouping(job));
+  const grouping = $derived(!!job && (isGrouping(job) || job.total === 0));
 
   function explain({ kind, status, position }: Job): string {
     if (status !== "running") return "";

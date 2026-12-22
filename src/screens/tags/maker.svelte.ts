@@ -30,6 +30,8 @@ class Maker {
   request = $state("");
   drafting = $state(false);
   redirect = $state.raw<Redirect | null>(null);
+  /** A draft was wanted, and the AI that writes it was never downloaded. */
+  lacksModel = $state(false);
   /** Why the form is empty. */
   failed = $state(false);
   definition = $state.raw<TagDefinition>(emptyDefinition());
@@ -110,6 +112,7 @@ class Maker {
     this.step = "request";
     this.request = "";
     this.redirect = null;
+    this.lacksModel = false;
     this.failed = false;
     this.definition = emptyDefinition();
     this.refused = {};
@@ -130,12 +133,17 @@ class Maker {
     if (!request || this.drafting) return;
     this.drafting = true;
     this.redirect = null;
+    this.lacksModel = false;
     const answer = await commands.draftTag(request, insist);
     this.drafting = false;
     // Meanwhile the user may have gone on without it.
     if (this.step !== "request" || this.request.trim() !== request) return;
     if (answer.status === "ok" && answer.data.type === "redirect") {
       this.redirect = answer.data;
+      return;
+    }
+    if (answer.status === "error" && answer.error.code === "modelMissing") {
+      this.lacksModel = true;
       return;
     }
     const isDraft = answer.status === "ok" && answer.data.type === "draft";

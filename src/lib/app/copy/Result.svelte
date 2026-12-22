@@ -4,6 +4,7 @@
   import { photoCount } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import FileList from "$lib/ui/FileList.svelte";
+  import Path from "$lib/ui/Path.svelte";
   import { onMount } from "svelte";
   import { copies } from "../copies.svelte";
   import { copyHints, copyReason, copyResult, notCopied, uncopied } from "../copy-words";
@@ -33,7 +34,7 @@
   aria-label="{words.title}. {words.text}"
 >
   <span class="sub">{run.copied > 0 ? "복사한 폴더" : "복사할 폴더"}</span>
-  <p>{run.folder}</p>
+  <p><Path path={run.folder} /></p>
 </div>
 {#if words.text}<p>{words.text}</p>{/if}
 {#if failed.length > 0}
@@ -49,6 +50,9 @@
   <ul class="meta">
     {#each copyHints(failed) as hint (hint)}<li>{hint}</li>{/each}
   </ul>
+{/if}
+{#if run.copied > 0}
+  <p>폴더를 열어 사진을 메신저 창으로 끌어 놓으면 보낼 수 있어요</p>
 {/if}
 <p class="sub">원본은 그대로 있어요</p>
 

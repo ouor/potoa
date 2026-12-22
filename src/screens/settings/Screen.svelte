@@ -78,9 +78,12 @@
 {#snippet faces()}<Faces ondeleted={loadBackups} />{/snippet}
 {#snippet privacy()}
   <p class="private">
-    <Lock size={18} strokeWidth={1.75} /><b>사진은 이 PC 밖으로 나가지 않아요</b>
+    <Lock size={18} strokeWidth={1.75} /><b>포토아는 사진을 이 PC 밖으로 보내지 않아요</b>
   </p>
-  <p class="sub">앱 창을 그리는 Windows 구성요소(WebView2)가 Microsoft에 따로 연결할 수 있어요</p>
+  <p class="sub">
+    이와 별개로, 앱 창을 그리는 Windows 구성요소(WebView2)가 Microsoft에 연결할 수 있어요. 포토아가
+    사진을 보내려고 여는 연결은 아니에요
+  </p>
 {/snippet}
 {#snippet backup()}
   <p>앱이 기억하는 태그, 이름, 날짜를 하루에 한 번, 최근 3개까지 자동으로 보관해요</p>

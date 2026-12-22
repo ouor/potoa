@@ -2,6 +2,7 @@
   import Check from "@lucide/svelte/icons/check";
   import Lock from "@lucide/svelte/icons/lock";
   import { diskFullWords, ERROR_WORDS } from "$lib/app/errors";
+  import { navigation } from "$lib/app/navigation.svelte";
   import { setup } from "$lib/app/setup.svelte";
   import { bytesText, gigabytes, leftText } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
@@ -15,32 +16,32 @@
   import ProgramDetails from "./ProgramDetails.svelte";
   import { Models, sizeOf } from "./programs.svelte";
 
-  /** Step 2: what is downloaded and how large it is; the rest is folded (SET-1). */
+  /**
+   * Step 2: only what the app cannot do without. The AI that drafts new tags is offered
+   * where a draft is wanted and in the settings, and has this screen for itself (SET-1).
+   */
   const models = new Models();
   onMount(() => models.follow());
 
   let agreed = $state(false);
-  /** Without it new tags are written by hand, so it can be left out. */
-  let withDrafts = $state(true);
 
-  const drafts = $derived(models.programs.find((program) => program.key === "drafts"));
-  const needed = $derived(models.programs.filter((program) => program.key !== "drafts"));
-  const ready = $derived(needed.length > 0 && needed.every((program) => program.ready));
-  const complete = $derived(ready && (drafts?.ready ?? true));
-  /** Started before with the drafts: they belong to the same bar. */
-  const draftsStarted = $derived(
-    drafts?.models.some(({ state }) => state.type !== "missing") ?? false,
+  const programs = $derived(
+    models.programs.filter((program) => (program.key === "drafts") === setup.forDrafts),
   );
-  const wanted = $derived(
-    [...needed, ...(drafts && (withDrafts || draftsStarted || ready) ? [drafts] : [])].filter(
-      (program) => !program.ready,
-    ),
+  const ready = $derived(programs.length > 0 && programs.every((program) => program.ready));
+  const wanted = $derived(programs.filter((program) => !program.ready));
+  const files = $derived(wanted.flatMap((program) => program.models));
+  const ids = $derived(files.map((model) => model.info.id));
+  const downloading = $derived(files.some(({ state }) => state.type === "downloading"));
+  const stopped = $derived(
+    downloading
+      ? undefined
+      : files.flatMap(({ state }) => (state.type === "stopped" && state.problem ? [state] : []))[0],
   );
-  const ids = $derived(wanted.flatMap((program) => program.models.map((model) => model.info.id)));
   const bytes = $derived(wanted.reduce((sum, program) => sum + program.bytes, 0));
   const received = $derived(models.received(ids));
   const left = $derived(models.secondsLeft(bytes - received));
-  const started = $derived(received > 0 || models.problem !== null);
+  const started = $derived(received > 0);
 
   /** Name, source and license, which most people pass over. */
   let detailed = $state(false);
@@ -56,30 +57,45 @@
     checksumMismatch: { button: "다시 받기", help: "잘못된 파일은 지웠어요" },
   };
   const problem = $derived.by(() => {
-    const code = models.problem;
+    const code = stopped?.problem;
     if (!code) return null;
     const known = code in PROBLEM_WORDS ? (code as keyof typeof PROBLEM_WORDS) : null;
     const words = known ? PROBLEM_WORDS[known] : PROBLEM_WORDS.downloadFailed;
-    if (code === "diskFull") return { button: "다시 시도", ...diskFullWords(models.shortage) };
+    if (code === "diskFull")
+      return { button: "다시 시도", ...diskFullWords(stopped?.shortage ?? null) };
     return { ...words, title: ERROR_WORDS[code].title };
   });
 
-  const next = () => (setup.reached ? setup.go("tags") : setup.leave("tags"));
+  function next() {
+    if (setup.forDrafts) setup.leave(navigation.screen);
+    else if (setup.reached) setup.go("tags");
+    else setup.leave("tags");
+  }
+
+  const words = $derived(
+    setup.forDrafts
+      ? {
+          title: "새 태그의 초안을 쓰는 AI",
+          why: "말로 적으면 새 태그의 초안을 써 줘요. 없어도 직접 적어 만들 수 있어요",
+          ready: "이제 말로 적으면 새 태그의 초안을 써 줘요",
+        }
+      : {
+          title: "사진을 알아보는 AI",
+          why: "사진에 무엇이 있는지 알아보고 얼굴을 찾는 데 필요한 파일이에요",
+          ready: "이제 인터넷이 없어도 이 PC 안에서 사진을 분석할 수 있어요",
+        },
+  );
 </script>
 
 <header>
-  <h1>
-    {#if ready}
-      사진을 알아보는 AI가 준비됐어요
-    {:else}
-      사진을 알아보는 AI 받기{bytes > 0 ? ` (${bytesText(bytes, 1)})` : ""}
-    {/if}
-  </h1>
-  <p>
-    {ready
-      ? "이제 인터넷이 없어도 이 PC 안에서 사진을 분석할 수 있어요"
-      : "처음 한 번만, 받는 데 돈이 들지 않아요. 받은 뒤에는 인터넷이 없어도 돼요"}
-  </p>
+  <h1>{ready ? `${words.title}가 준비됐어요` : `${words.title} 받기`}</h1>
+  <p>{ready ? words.ready : words.why}</p>
+  {#if !ready && bytes > 0}
+    <p>
+      <b>{bytesText(bytes, 1)}</b>를 처음 한 번만 받아요. 돈이 들지 않고, 받은 뒤에는 인터넷이
+      없어도 돼요
+    </p>
+  {/if}
 </header>
 
 {#if models.error}
@@ -87,8 +103,52 @@
     {#snippet actions()}<Button onclick={() => models.load()}>다시 시도</Button>{/snippet}
   </EmptyState>
 {:else if models.list}
+  {#if downloading}
+    <div class="download">
+      <div class="line">
+        <b>받는 중</b>
+        <span class="sub">
+          {gigabytes(received)} / {bytesText(bytes, 1)}{left === null ? "" : `, ${leftText(left)}`}
+        </span>
+      </div>
+      <ProgressBar value={received} max={bytes} label="{words.title} 받기" />
+      <p class="meta">끊겨도 받은 곳부터 이어서 받아요</p>
+    </div>
+    <div class="buttons">
+      <Button size="l" onclick={() => models.cancel()}>받기 취소</Button>
+    </div>
+  {:else if problem}
+    <Notice tone="danger" title={problem.title} text={problem.help} />
+    <div class="buttons">
+      <Button variant="primary" size="l" onclick={() => models.download(ids)}>
+        {problem.button}
+      </Button>
+    </div>
+  {:else if ready}
+    <div class="buttons">{@render onward()}</div>
+  {:else}
+    <div class="agree">
+      <Checkbox checked={agreed} onchange={(on) => (agreed = on)}>
+        받을 AI의 라이선스를 읽었고 동의해요
+      </Checkbox>
+      <LinkButton onclick={showLicenses}>라이선스 보기</LinkButton>
+    </div>
+    <div class="buttons get">
+      <Button variant="primary" size="l" disabled={!agreed} onclick={() => models.download(ids)}>
+        {started
+          ? `이어받기 (${gigabytes(received)} / ${bytesText(bytes, 1)})`
+          : `${bytesText(bytes, 1)} 받기`}
+      </Button>
+      {#if !agreed}<span class="meta">라이선스에 동의하면 받을 수 있어요</span>{/if}
+    </div>
+    <div class="note">
+      <Lock size={18} strokeWidth={1.75} />
+      <div>사진은 이 PC 밖으로 나가지 않아요</div>
+    </div>
+  {/if}
+
   <ul class="programs">
-    {#each models.programs as program (program.key)}
+    {#each programs as program (program.key)}
       <li>
         <b>{program.does}</b>
         {#if program.ready}
@@ -99,102 +159,20 @@
       </li>
     {/each}
   </ul>
-  <div bind:this={details}><ProgramDetails programs={models.programs} bind:open={detailed} /></div>
-
-  {#if models.downloading}
-    <div class="download">
-      <div class="line">
-        <b>받는 중</b>
-        <span class="sub">
-          {gigabytes(received)} / {bytesText(bytes, 1)}{left === null ? "" : `, ${leftText(left)}`}
-        </span>
-      </div>
-      <ProgressBar value={received} max={bytes} label="사진을 알아보는 AI 받기" />
-      <p class="meta">끊겨도 받은 곳부터 이어서 받아요</p>
-    </div>
-    <div class="buttons">
-      <!-- Only the drafts are left, and they can arrive later. -->
-      {#if ready}{@render onward()}{/if}
-      <Button size="l" onclick={() => models.cancel()}>받기 취소</Button>
-    </div>
-  {:else if problem}
-    <Notice tone="danger" title={problem.title} text={problem.help} />
-    <div class="buttons">
-      {#if ready}{@render onward()}{/if}
-      <Button
-        variant={ready ? "secondary" : "primary"}
-        size="l"
-        onclick={() => models.download(ids)}
-      >
-        {problem.button}
-      </Button>
-      <Button
-        variant="ghost"
-        size="l"
-        disabled={models.choosing}
-        onclick={() => models.chooseFile()}
-      >
+  <div bind:this={details}><ProgramDetails {programs} bind:open={detailed} /></div>
+  {#if !ready && !downloading}
+    <div class="line own">
+      <Button size="s" disabled={models.choosing} onclick={() => models.chooseFile()}>
         미리 받은 파일 고르기
       </Button>
-    </div>
-  {:else if ready}
-    {#if !complete && drafts}
-      <Notice
-        title="새 태그 초안 쓰기는 아직 없어요"
-        text="없어도 새 태그를 직접 적어 만들 수 있어요"
-      >
-        {#snippet actions()}
-          <Button size="s" onclick={() => models.download(ids)}>{bytesText(bytes, 1)} 받기</Button>
-        {/snippet}
-      </Notice>
-    {/if}
-    <div class="buttons">{@render onward()}</div>
-  {:else}
-    <div class="choices">
-      {#if drafts && !drafts.ready && !draftsStarted}
-        <Checkbox
-          checked={withDrafts}
-          onchange={(on) => (withDrafts = on)}
-          help="말로 적으면 새 태그의 초안을 써 줘요. 빼면 직접 적어서 만들어요"
-        >
-          새 태그 초안 쓰기도 받기 ({bytesText(drafts.bytes, 1)})
-        </Checkbox>
-      {/if}
-      <div class="agree">
-        <Checkbox checked={agreed} onchange={(on) => (agreed = on)}>
-          받을 AI의 라이선스를 읽었고 동의해요
-        </Checkbox>
-        <LinkButton onclick={showLicenses}>라이선스 보기</LinkButton>
-      </div>
-    </div>
-    <div class="note">
-      <Lock size={18} strokeWidth={1.75} />
-      <div>사진은 이 PC 밖으로 나가지 않아요</div>
-    </div>
-    <div>
-      <div class="buttons">
-        <Button variant="primary" size="l" disabled={!agreed} onclick={() => models.download(ids)}>
-          {started
-            ? `이어받기 (${gigabytes(received)} / ${bytesText(bytes, 1)})`
-            : `${bytesText(bytes, 1)} 받기`}
-        </Button>
-        <Button
-          variant="ghost"
-          size="l"
-          disabled={models.choosing}
-          onclick={() => models.chooseFile()}
-        >
-          미리 받은 파일 고르기
-        </Button>
-      </div>
-      {#if !agreed}<p class="meta why">라이선스에 동의하면 받을 수 있어요</p>{/if}
+      <span class="meta">다른 PC에서 받은 파일을 쓸 수 있어요</span>
     </div>
   {/if}
 {/if}
 
 {#snippet onward()}
   <Button variant="primary" size="l" onclick={next}>
-    {setup.reached ? "다음" : "태그 화면으로"}
+    {setup.forDrafts ? "돌아가기" : setup.reached ? "다음" : "태그 화면으로"}
   </Button>
 {/snippet}
 
@@ -216,13 +194,14 @@
     justify-content: space-between;
   }
 
-  .choices {
-    display: grid;
-    gap: var(--sp-2);
+  .get {
+    align-items: center;
   }
 
-  .why {
-    margin-top: var(--sp-2);
+  .own {
+    justify-content: flex-start;
+    align-items: center;
+    gap: var(--sp-3);
   }
 
   .programs {

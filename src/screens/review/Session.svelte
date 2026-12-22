@@ -354,7 +354,7 @@
               {photoCount(group.photos)}이에요. 틀린 사진만 눌러 주세요
             {:else}
               틀린 사진만 눌러 주세요. 화면에 보이는 사진만 확정돼요
-            {/if}
+            {/if}. 확인해도 사진 파일은 바뀌지 않아요
           </p>
         </div>
         <span class="meta hint"><Kbd>V</Kbd> 누르고 있으면 크게 보여요</span>

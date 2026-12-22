@@ -3,6 +3,7 @@
   import { leftText, photoCount, count } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import Notice from "$lib/ui/Notice.svelte";
+  import Path from "$lib/ui/Path.svelte";
   import ProgressBar from "$lib/ui/ProgressBar.svelte";
   import { onMount } from "svelte";
   import { copies } from "../copies.svelte";
@@ -44,7 +45,7 @@
   {/if}
 </div>
 <ProgressBar value={job?.done ?? 0} max={total} label="폴더로 복사하는 중" />
-<p class="sub folder">{run.folder}</p>
+<p class="sub folder"><Path path={run.folder} /></p>
 <p class="sub">
   {stopped
     ? "끝난 복사본은 남아 있고, 원본은 그대로 있어요"

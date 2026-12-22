@@ -10,6 +10,7 @@
   import { say } from "$lib/app/toasts.svelte";
   import { photoCount } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
+  import Path from "$lib/ui/Path.svelte";
   import ConfirmDialog from "$lib/ui/ConfirmDialog.svelte";
 
   let removing = $state.raw<PhotoFolder | null>(null);
@@ -48,7 +49,7 @@
         <HardDrive size={18} strokeWidth={1.75} />
       {/if}
       <div class="grow">
-        <b>{folder.path}</b>
+        <b><Path path={folder.path} /></b>
         {#if folder.connected}
           <p class="meta">사진 {photoCount(folder.photos)}</p>
         {:else}

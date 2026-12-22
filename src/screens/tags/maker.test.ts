@@ -65,3 +65,13 @@ test("a stored tag is not kept a second time", async () => {
   vi.runAllTimers();
   expect(keep).not.toHaveBeenCalled();
 });
+
+test("without the AI that drafts, the words stay and it is offered", async () => {
+  const { maker } = await freshMaker(null);
+  const { commands } = await import("$lib/api");
+  const error = { code: "modelMissing" as const, detail: "", field: null, shortage: null };
+  vi.spyOn(commands, "draftTag").mockResolvedValue({ status: "error", error });
+  maker.request = "자전거 타는 사진";
+  await maker.draft();
+  expect(maker).toMatchObject({ step: "request", lacksModel: true, request: "자전거 타는 사진" });
+});

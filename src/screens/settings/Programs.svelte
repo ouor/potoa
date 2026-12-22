@@ -57,7 +57,7 @@
         {:else}
           <span class="sub">아직 없어요</span>
           <!-- Asks for the licenses first. -->
-          <Button size="s" onclick={() => setup.openModels()}>받기</Button>
+          <Button size="s" onclick={() => setup.openModels(program.key === "drafts")}>받기</Button>
         {/if}
       </li>
     {/each}

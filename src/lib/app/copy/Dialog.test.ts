@@ -6,6 +6,7 @@ import { emptyQuery } from "$lib/app/query";
 import { hold } from "$lib/testing/hold";
 import StatusBar from "../StatusBar.svelte";
 import CopyDialog from "./Dialog.svelte";
+import Result from "./Result.svelte";
 
 afterEach(() => {
   copies.shown = null;
@@ -28,7 +29,7 @@ test("a folder that takes no files is explained in place, and another one can be
   await fireEvent.click(start);
   await screen.findByText("이 폴더에는 파일을 만들 수 없어요");
   await fireEvent.click(screen.getByRole("button", { name: "다른 곳 고르기" }));
-  await screen.findByText("E:\\보낼 사진");
+  await screen.findByText("보낼 사진");
   expect(screen.queryByText("이 폴더에는 파일을 만들 수 없어요")).toBeNull();
   await fireEvent.click(start);
   await screen.findByRole("heading", { name: "폴더로 복사하는 중" });
@@ -171,4 +172,17 @@ test("nothing says that photos stay here while the copies go where they are uplo
   expect(promise()).toBeNull();
   copies.runs = copies.runs.map((run) => ({ ...run, isOpen: false }));
   await vi.waitFor(() => expect(promise()).toBeTruthy());
+});
+
+test("the result says how to send the photos, once there are some", async () => {
+  await fireEvent.click(await open());
+  await vi.waitFor(() => expect(copies.run).toBeTruthy());
+  const { run } = copies;
+  if (!run) throw new Error("no run");
+  cleanup();
+  const how = "폴더를 열어 사진을 메신저 창으로 끌어 놓으면 보낼 수 있어요";
+  const { rerender } = render(Result, { run: { ...run, copied: 2 } });
+  expect(screen.getByText(how)).toBeTruthy();
+  await rerender({ run: { ...run, copied: 0 } });
+  expect(screen.queryByText(how)).toBeNull();
 });

@@ -76,3 +76,11 @@ test("the end names the photos with a result, when that is known", () => {
   expect(jobWords(done, null).title).toBe("사진 분석 끝남");
   expect(jobWords({ ...done, photos: 9 }, folders).title).toBe("사진 분석 끝남");
 });
+
+test("a pause with nothing to count tells no numbers", () => {
+  for (const status of ["paused", "interrupted"] as const) {
+    const empty = at({ kind: "faces", total: 0, done: 0, status });
+    expect(words(empty)).toMatchObject({ title: "일시정지됨", action: "resume" });
+    expect(words(empty).progress).toBeUndefined();
+  }
+});

@@ -28,6 +28,8 @@ class Setup {
   viewing = $state<SetupStep>("folder");
   /** `null`: finished. Then only the step for the programs is ever opened. */
   reached = $derived(settings.current?.setupStep ?? null);
+  /** The step for the programs shows the one that drafts new tags, and nothing else. */
+  forDrafts = $state(false);
   /** The user went on while photos were still being read. */
   #tellsWhenRead = $state(false);
 
@@ -37,6 +39,7 @@ class Setup {
   }
 
   resume() {
+    this.forDrafts = false;
     // The last step is one button below the result of the trial.
     this.viewing = this.reached === "apply" ? "trial" : (this.reached ?? "models");
     this.open = true;
@@ -44,6 +47,7 @@ class Setup {
 
   go(step: SetupStep) {
     if (this.viewing === "folder" && this.#isReading()) this.#tellsWhenRead = true;
+    this.forDrafts = false;
     this.viewing = step;
     this.reach(step);
   }
@@ -66,7 +70,8 @@ class Setup {
   }
 
   /** The programs alone, when something else needs them. */
-  openModels() {
+  openModels(forDrafts = false) {
+    this.forDrafts = forDrafts;
     this.viewing = "models";
     this.open = true;
   }

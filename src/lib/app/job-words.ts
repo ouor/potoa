@@ -82,6 +82,8 @@ export function jobWords(overview: JobsOverview, folders: Folders): JobWords {
   const files = job.kind === "save" || job.kind === "restore";
   const unit = files ? "개" : "장";
   const counted = typeof job.total === "number";
+  /** Only faces are grouped, or nothing is left to look at. */
+  const uncounted = isGrouping(job) || job.total === 0;
   const progress = counted
     ? `${count(job.done)} / ${count(job.total ?? 0)}${unit}`
     : `${count(job.done)}${unit} 찾음`;
@@ -99,7 +101,7 @@ export function jobWords(overview: JobsOverview, folders: Folders): JobWords {
       if (job.problem) {
         return {
           title: `멈춤: ${PROBLEMS[job.problem] ?? "문제가 생김"}`,
-          progress: `${progress}까지 ${copies ? "복사됨" : "끝남"}`,
+          progress: uncounted ? undefined : `${progress}까지 ${copies ? "복사됨" : "끝남"}`,
           bar: false,
           look: "problem",
           action: "help",
@@ -108,7 +110,7 @@ export function jobWords(overview: JobsOverview, folders: Folders): JobWords {
       }
       return {
         title: "일시정지됨",
-        progress,
+        progress: uncounted ? undefined : progress,
         bar: false,
         look: "running",
         action: "resume",
@@ -133,7 +135,7 @@ export function jobWords(overview: JobsOverview, folders: Folders): JobWords {
     case "running": {
       const words: JobWords = {
         title: isGrouping(job) ? "비슷한 얼굴을 모으고 있어요" : DOING[job.kind],
-        progress: isGrouping(job) ? undefined : progress,
+        progress: uncounted ? undefined : progress,
         bar: counted && !isGrouping(job),
         look: "running",
         action: "pause",

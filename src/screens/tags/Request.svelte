@@ -1,5 +1,6 @@
 <script lang="ts">
   import Calendar from "@lucide/svelte/icons/calendar";
+  import Download from "@lucide/svelte/icons/download";
   import MapPin from "@lucide/svelte/icons/map-pin";
   import TagIcon from "@lucide/svelte/icons/tag";
   import Users from "@lucide/svelte/icons/users";
@@ -9,7 +10,7 @@
   import { navigation } from "$lib/app/navigation.svelte";
   import { emptyQuery } from "$lib/app/query";
   import { search } from "$lib/app/search.svelte";
-  import { showUndated } from "$lib/app/setup.svelte";
+  import { setup, showUndated } from "$lib/app/setup.svelte";
   import { josa, photoCount, valueName } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import LinkButton from "$lib/ui/LinkButton.svelte";
@@ -56,6 +57,11 @@
     changedQuietly();
     if (redirect.photos > 0 && redirect.query) show(redirect.query);
     else navigation.tag = redirect.tag;
+  }
+
+  function getModel() {
+    maker.lacksModel = false;
+    setup.openModels(true);
   }
 
   const ICONS = {
@@ -141,6 +147,7 @@
       (request) => {
         maker.request = request;
         maker.redirect = null;
+        maker.lacksModel = false;
       }
     }
   />
@@ -201,6 +208,18 @@
         <Button size="s" variant="ghost" onclick={() => maker.draft(true)}>
           {redirect.to === "existingTag" ? "다른 태그 만들기" : "그래도 태그 만들기"}
         </Button>
+      </div>
+    </div>
+  </div>
+{:else if maker.lacksModel}
+  <div class="note" role="status">
+    <Download size={18} strokeWidth={1.75} />
+    <div>
+      <b>초안을 쓰려면 AI를 하나 더 받아야 해요</b>
+      <p class="sub">처음 한 번만 받아요. 받지 않아도 직접 적어 만들 수 있어요</p>
+      <div class="buttons">
+        <Button size="s" variant="primary" onclick={getModel}>받으러 가기</Button>
+        <Button size="s" onclick={() => maker.write(null)}>직접 적기</Button>
       </div>
     </div>
   </div>

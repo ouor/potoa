@@ -10,6 +10,7 @@
   import { photoCount, sizeText } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import Notice from "$lib/ui/Notice.svelte";
+  import Path from "$lib/ui/Path.svelte";
   import TextField from "$lib/ui/TextField.svelte";
   import { onDestroy, onMount } from "svelte";
   import { copies } from "../copies.svelte";
@@ -126,7 +127,7 @@
     <div class="place">
       <span class="label">복사할 곳</span>
       <div class="chosen">
-        <span class="path">{preview?.place ?? ""}</span>
+        <span class="path"><Path path={preview?.place ?? ""} /></span>
         <Button size="s" icon={FolderOpen} onclick={choosePlace}>다른 곳 고르기</Button>
       </div>
     </div>

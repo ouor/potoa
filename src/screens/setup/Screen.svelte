@@ -2,6 +2,7 @@
   import Check from "@lucide/svelte/icons/check";
   import type { SetupStep } from "$lib/api";
   import { APP_NAME } from "$lib/app/name";
+  import { navigation } from "$lib/app/navigation.svelte";
   import { setup, stepIndex, STEPS } from "$lib/app/setup.svelte";
   import Button from "$lib/ui/Button.svelte";
   import type { Component } from "svelte";
@@ -35,7 +36,7 @@
 <div class="setup">
   <aside data-area>
     <div class="brand">{APP_NAME}</div>
-    {#if setup.reached}
+    {#if setup.reached && !setup.forDrafts}
       <ol aria-label="시작하기 단계">
         {#each STEPS as { step, name }, i (step)}
           {const done = $derived(i < reached && i !== viewing)}
@@ -57,9 +58,13 @@
       </ol>
     {/if}
     <div class="leave">
-      <Button variant="ghost" onclick={() => setup.leave()}>
-        {setup.reached ? "나중에 하고 사진 보기" : "사진으로 돌아가기"}
-      </Button>
+      {#if setup.forDrafts}
+        <Button variant="ghost" onclick={() => setup.leave(navigation.screen)}>돌아가기</Button>
+      {:else}
+        <Button variant="ghost" onclick={() => setup.leave()}>
+          {setup.reached ? "나중에 하고 사진 보기" : "사진으로 돌아가기"}
+        </Button>
+      {/if}
     </div>
   </aside>
   <main data-area bind:this={body} tabindex="-1" aria-label={STEPS[viewing]?.name}>
