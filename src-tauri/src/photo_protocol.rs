@@ -31,6 +31,7 @@ fn response(result: AppResult<Vec<u8>>) -> Response<Vec<u8>> {
         Err(error) => match error.code {
             ErrorCode::InvalidInput => (StatusCode::BAD_REQUEST, Vec::new()),
             ErrorCode::NotFound | ErrorCode::FileMissing => (StatusCode::NOT_FOUND, Vec::new()),
+            ErrorCode::Cancelled => (StatusCode::SERVICE_UNAVAILABLE, Vec::new()),
             ErrorCode::NotImplemented => (StatusCode::NOT_IMPLEMENTED, Vec::new()),
             _ => (StatusCode::INTERNAL_SERVER_ERROR, Vec::new()),
         },

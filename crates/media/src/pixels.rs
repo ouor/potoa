@@ -56,7 +56,7 @@ fn fit(width: u32, height: u32, long_side: u32) -> (u32, u32) {
     (scale(width), scale(height))
 }
 
-fn shrink(image: RgbImage, long_side: u32) -> AppResult<RgbImage> {
+pub fn shrink(image: RgbImage, long_side: u32) -> AppResult<RgbImage> {
     let (width, height) = fit(image.width, image.height, long_side);
     if (width, height) == (image.width, image.height) {
         return Ok(image);

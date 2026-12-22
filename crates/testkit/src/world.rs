@@ -68,6 +68,10 @@ impl PhotoDecoder for FakeDecoder {
         })
     }
 
+    fn shrink(&self, image: &RgbImage, _: u32) -> AppResult<RgbImage> {
+        Ok(image.clone())
+    }
+
     fn encode_jpeg(&self, _: &RgbImage, _: u8) -> AppResult<Vec<u8>> {
         Ok(vec![0xFF, 0xD8])
     }

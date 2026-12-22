@@ -13,7 +13,7 @@ use potoa_store::{
 };
 
 use super::Position;
-use crate::Context;
+use crate::{Context, pictures::keep_tile};
 
 pub(super) enum Look {
     Photo(RgbImage),
@@ -29,7 +29,10 @@ pub(super) fn look(context: &Context, photo: PhotoId, long_side: u32) -> AppResu
         return Ok(Look::NotNow(ErrorCode::FileMissing));
     };
     let error = match read(context, &source, long_side) {
-        Ok(image) => return Ok(Look::Photo(image)),
+        Ok(image) => {
+            keep_tile(context, photo, source.orientation, &image)?;
+            return Ok(Look::Photo(image));
+        }
         Err(error) => error,
     };
     match error.code.while_reading() {

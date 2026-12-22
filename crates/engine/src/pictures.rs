@@ -1,15 +1,22 @@
 //! The only way image data reaches the UI: small JPEGs by id, through the photo protocol.
 
 use std::{
+    collections::VecDeque,
     fs,
     path::{Path, PathBuf},
     str::FromStr,
-    sync::{Condvar, Mutex, PoisonError},
+    sync::{
+        Mutex, MutexGuard, PoisonError,
+        mpsc::{self, Sender},
+    },
+    thread,
+    time::{Duration, Instant},
 };
 
 use potoa_core::{
     AppError, AppResult, ErrorCode,
     ids::{FaceId, PhotoId},
+    photo::Orientation,
     ports::{CutOff, FaceBox, RgbImage},
 };
 use potoa_store::pictures::{self, Source, SourceFile};
@@ -24,6 +31,8 @@ const QUALITY: u8 = 85;
 const TILE_VERSION: u32 = 1;
 /// A big photo needs over 100 MB while it is decoded, and the grid asks for dozens.
 const AT_ONCE: usize = 3;
+/// More than any screen shows at once. Each one keeps a thread waiting.
+const MOST_WAITING: usize = 300;
 
 /// The path of `http://photo.localhost/<path>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,13 +92,39 @@ fn tile(context: &Context, source: &Source) -> AppResult<Vec<u8>> {
         return Ok(tile);
     }
     let tile = jpeg(context, &decode(context, source, TILE_SIDE)?)?;
-    if let Some(path) = tile_path(context, source)
-        && let Err(error) = write_whole(&path, &tile)
-    {
+    if let Some(path) = tile_path(context, source) {
+        cache(&path, &tile);
+    }
+    Ok(tile)
+}
+
+fn cache(path: &Path, tile: &[u8]) {
+    if let Err(error) = write_whole(path, tile) {
         // Without a cache everything is slower and nothing is wrong.
         tracing::warn!(code = ?AppError::io(&error).code, "a tile was not cached");
     }
-    Ok(tile)
+}
+
+/// Makes the tile of a photo that a job has decoded anyway, so that it can be seen at once,
+/// and also when its file is gone or edited. `orientation` is that of the decoded file.
+pub(crate) fn keep_tile(
+    context: &Context,
+    photo: PhotoId,
+    orientation: Orientation,
+    image: &RgbImage,
+) -> AppResult<()> {
+    let source = source(context, photo)?;
+    // A copy of the photo that is turned another way does not decide.
+    let is_main = source
+        .files
+        .first()
+        .is_some_and(|file| file.orientation == orientation);
+    let Some(path) = tile_path(context, &source).filter(|path| is_main && !path.exists()) else {
+        return Ok(());
+    };
+    let small = context.ports.decoder.shrink(image, TILE_SIDE)?;
+    cache(&path, &jpeg(context, &small)?);
+    Ok(())
 }
 
 fn cached_tile(context: &Context, source: &Source) -> Option<Vec<u8>> {
@@ -121,7 +156,7 @@ fn write_whole(path: &Path, content: &[u8]) -> std::io::Result<()> {
 /// The first file that can be read decides.
 fn decode(context: &Context, source: &Source, long_side: u32) -> AppResult<RgbImage> {
     let mut result = Err(AppError::new(ErrorCode::FileMissing, "photo without a file"));
-    let _slot = DECODING.enter();
+    let _turn = context.pictures.wait()?;
     for file in &source.files {
         result = decode_file(context, source, file, long_side);
         if result.is_ok() {
@@ -177,35 +212,64 @@ fn square_around(image: &RgbImage, area: &FaceBox) -> RgbImage {
     }
 }
 
-/// Lets a few callers in at a time.
-struct Slots {
-    taken: Mutex<usize>,
-    freed: Condvar,
+/// The way to the decoder. Whoever came last is next: somebody who scrolls wants to see
+/// where they stopped, not what they passed. The window cannot say that it gave up on a
+/// picture, because WebView2 does not tell.
+#[derive(Default)]
+pub(crate) struct Line(Mutex<Waiting>);
+
+#[derive(Default)]
+struct Waiting {
+    decoding: usize,
+    /// The newest last. Dropping one sends it away.
+    waiting: VecDeque<Sender<()>>,
 }
 
-static DECODING: Slots = Slots {
-    taken: Mutex::new(0),
-    freed: Condvar::new(),
-};
+struct Turn<'a>(&'a Line);
 
-struct Slot<'a>(&'a Slots);
+impl Line {
+    fn lock(&self) -> MutexGuard<'_, Waiting> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
-impl Slots {
-    fn enter(&self) -> Slot<'_> {
-        let taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut taken = self
-            .freed
-            .wait_while(taken, |taken| *taken >= AT_ONCE)
-            .unwrap_or_else(PoisonError::into_inner);
-        *taken += 1;
-        Slot(self)
+    /// `Cancelled` when so many came later that this picture is out of sight. The window
+    /// asks again when it needs it after all.
+    fn wait(&self) -> AppResult<Turn<'_>> {
+        let mut state = self.lock();
+        if state.decoding < AT_ONCE {
+            state.decoding += 1;
+            return Ok(Turn(self));
+        }
+        let (sender, turn) = mpsc::channel();
+        state.waiting.push_back(sender);
+        if state.waiting.len() > MOST_WAITING {
+            state.waiting.pop_front();
+        }
+        drop(state);
+        let passed = |_| AppError::new(ErrorCode::Cancelled, "a picture out of sight");
+        turn.recv().map(|()| Turn(self)).map_err(passed)
+    }
+
+    /// For background work that uses the same files and processors. Gives up after a while,
+    /// so that endless scrolling does not stop it.
+    pub fn let_pass(&self) {
+        const LIMIT: Duration = Duration::from_secs(1);
+        let start = Instant::now();
+        while self.lock().decoding > 0 && start.elapsed() < LIMIT {
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 }
 
-impl Drop for Slot<'_> {
+impl Drop for Turn<'_> {
     fn drop(&mut self) {
-        *self.0.taken.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
-        self.0.freed.notify_one();
+        let mut state = self.0.lock();
+        while let Some(next) = state.waiting.pop_back() {
+            if next.send(()).is_ok() {
+                return;
+            }
+        }
+        state.decoding -= 1;
     }
 }
 
@@ -228,6 +292,48 @@ mod tests {
         ] {
             assert!(path.parse::<Picture>().is_err(), "{path}");
         }
+    }
+
+    #[test]
+    fn the_last_picture_asked_for_comes_first_and_old_ones_are_sent_away() {
+        let line = Line::default();
+        let order = Mutex::new(Vec::new());
+        let waiting = || line.lock().waiting.len();
+        thread::scope(|scope| {
+            let busy: Vec<_> = (0..AT_ONCE).map(|_| line.wait().unwrap()).collect();
+            for number in 0..MOST_WAITING + 2 {
+                let before = waiting();
+                let (line, order) = (&line, &order);
+                scope.spawn(move || {
+                    let turn = line.wait();
+                    order.lock().unwrap().push((number, turn.is_ok()));
+                });
+                // One after the other. At the end each new one sends the oldest away.
+                if before < MOST_WAITING {
+                    while waiting() == before {
+                        thread::yield_now();
+                    }
+                } else {
+                    while order.lock().unwrap().len() < number + 1 - MOST_WAITING {
+                        thread::yield_now();
+                    }
+                }
+            }
+            // One place only, so that they come one by one.
+            let mut busy = busy.into_iter();
+            let _others: Vec<_> = busy.by_ref().take(AT_ONCE - 1).collect();
+            drop(busy);
+            while waiting() > 0 {
+                thread::yield_now();
+            }
+        });
+        let order = order.into_inner().unwrap();
+        assert_eq!(order[..2], [(0, false), (1, false)]);
+        assert!(order[2..].iter().all(|(_, came)| *came));
+        // Whoever gets its turn writes its number while the next one may run already.
+        let first: Vec<_> = order[2..12].iter().map(|(number, _)| *number).collect();
+        assert!(first.iter().all(|number| *number > MOST_WAITING / 2), "{first:?}");
+        assert_eq!(line.lock().decoding, 0);
     }
 
     #[test]
@@ -284,6 +390,18 @@ mod tests {
             let shown = image::load_from_memory(&engine.get_picture(picture)?).unwrap();
             AppResult::Ok((shown.width(), shown.height()))
         };
+        // A job that looks at the photo leaves a tile, but not from a copy turned otherwise.
+        let turned = RgbImage {
+            width: 400,
+            height: 800,
+            pixels: vec![90; 800 * 400 * 3],
+        };
+        let keep = |exif| keep_tile(context, PhotoId(1), Orientation::from_exif(exif), &turned).unwrap();
+        let has_tile = || cached_tile(context, &source(context, PhotoId(1)).unwrap()).is_some();
+        keep(1);
+        assert!(!has_tile());
+        keep(6);
+        assert!(has_tile());
         assert_eq!(size(Picture::Tile(PhotoId(1))).unwrap(), (160, 320));
         assert_eq!(size(Picture::Full(PhotoId(1))).unwrap(), (400, 800));
         let (width, height) = size(Picture::Face(FaceId(1))).unwrap();

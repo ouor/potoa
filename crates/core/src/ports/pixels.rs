@@ -34,6 +34,8 @@ pub trait PhotoDecoder: Send + Sync {
         long_side: u32,
         cut_off: CutOff,
     ) -> AppResult<RgbImage>;
+    /// Like `decode` with a smaller `long_side`, from pixels that are there already.
+    fn shrink(&self, image: &RgbImage, long_side: u32) -> AppResult<RgbImage>;
     fn encode_jpeg(&self, image: &RgbImage, quality: u8) -> AppResult<Vec<u8>>;
 }
 

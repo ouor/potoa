@@ -1,6 +1,13 @@
 <script lang="ts">
-  import { commands, pictureUrl, type EditQuestion, type PairAnswer } from "$lib/api";
-  import { count } from "$lib/text";
+  import {
+    commands,
+    pictureUrl,
+    type EditQuestion,
+    type PairAnswer,
+    type PhotoDetail,
+    type PhotoId,
+  } from "$lib/api";
+  import { count, dateText } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import Dialog from "$lib/ui/Dialog.svelte";
   import Kbd from "$lib/ui/Kbd.svelte";
@@ -24,6 +31,25 @@
       else onclose();
     });
   });
+
+  /** What there is to compare when a photo was never seen before its file was replaced. */
+  let details = $state.raw<PhotoDetail[]>([]);
+  let missing = $state.raw<PhotoId[]>([]);
+  $effect(() => {
+    if (!question) return;
+    let current = true;
+    const both = [question.oldPhoto, question.newPhoto];
+    void Promise.all(both.map((photo) => commands.getPhoto(photo))).then((answers) => {
+      if (current) details = answers.flatMap((one) => (one.status === "ok" ? one.data : []));
+    });
+    return () => (current = false);
+  });
+  function facts(photo: PhotoId): string {
+    const detail = details.find(({ id }) => id === photo);
+    if (!detail) return "";
+    const { date, width, height } = detail;
+    return `${date ? dateText(date.value) : "날짜 모름"}, ${count(width)}×${count(height)}`;
+  }
 
   const ANSWERS: { value: PairAnswer; label: string }[] = [
     { value: "same", label: "맞음" },
@@ -69,8 +95,19 @@
     <div class="pair">
       {#each [{ photo: question.oldPhoto, label: "전에 있던 사진" }, { photo: question.newPhoto, label: "지금 있는 사진" }] as side (side.label)}
         <figure>
-          <img src={pictureUrl("tile", side.photo)} alt="" />
-          <figcaption class="sub">{side.label}</figcaption>
+          {#if missing.includes(side.photo)}
+            <p class="missing">그림이 남아 있지 않아요. 날짜와 크기로 비교해 보세요</p>
+          {:else}
+            <img
+              src={pictureUrl("tile", side.photo)}
+              alt=""
+              onerror={() => (missing = [...missing, side.photo])}
+            />
+          {/if}
+          <figcaption>
+            {side.label}
+            <span class="meta">{facts(side.photo)}</span>
+          </figcaption>
         </figure>
       {/each}
     </div>
@@ -96,7 +133,8 @@
     gap: var(--sp-4);
   }
 
-  img {
+  img,
+  .missing {
     display: block;
     width: 100%;
     height: 280px;
@@ -105,11 +143,20 @@
     object-fit: contain;
   }
 
+  .missing {
+    display: grid;
+    place-items: center;
+    padding: var(--sp-4);
+    color: var(--text-2);
+    text-align: center;
+  }
+
   figure {
     margin: 0;
   }
 
   figcaption {
+    display: grid;
     padding-top: var(--sp-2);
     text-align: center;
   }

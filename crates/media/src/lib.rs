@@ -95,6 +95,10 @@ impl PhotoDecoder for Decoder {
         })
     }
 
+    fn shrink(&self, image: &RgbImage, long_side: u32) -> AppResult<RgbImage> {
+        pixels::shrink(image.clone(), long_side)
+    }
+
     fn encode_jpeg(&self, image: &RgbImage, quality: u8) -> AppResult<Vec<u8>> {
         let mut jpeg = Vec::new();
         JpegEncoder::new_with_quality(&mut jpeg, quality)

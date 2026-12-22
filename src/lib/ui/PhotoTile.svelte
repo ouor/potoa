@@ -37,7 +37,16 @@
     ...rest
   }: Props = $props();
 
+  /**
+   * Rust sends a picture away when many others were asked for after it. If this tile is
+   * still there, it asks once more.
+   */
+  let again = $state<PhotoId | null>(null);
   let failed = $state<PhotoId | null>(null);
+  function retry() {
+    if (again === photo) failed = photo;
+    else again = photo;
+  }
   let tile = $state<HTMLDivElement | null>(null);
   /** The buttons are made only for the photo that needs them, and stay while a menu is open. */
   let near = $state(false);
@@ -60,11 +69,11 @@
       <span class="missing"><FileX size={24} strokeWidth={1.75} /></span>
     {:else}
       <img
-        src={pictureUrl("tile", photo)}
+        src="{pictureUrl('tile', photo)}{again === photo ? '?again' : ''}"
         alt=""
         decoding="async"
         draggable="false"
-        onerror={() => (failed = photo)}
+        onerror={retry}
       />
     {/if}
     {#if wrong}

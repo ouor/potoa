@@ -71,6 +71,7 @@ pub(crate) struct Context {
     pub copy_preview: copy::LastPreview,
     /// Small pictures. May be deleted at any time.
     pub cache: PathBuf,
+    pub pictures: pictures::Line,
     pub models: Models,
 }
 
@@ -95,6 +96,7 @@ impl Engine {
             save_preview: save::LastPreview::default(),
             copy_preview: copy::LastPreview::default(),
             cache,
+            pictures: pictures::Line::default(),
             models,
         });
         // First of all: until then a photo may exist only under its backup name, and a scan
