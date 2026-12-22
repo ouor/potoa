@@ -78,6 +78,11 @@ export const commands = {
 	listSaveRuns: (options?: InvokeOptions) => typedError<SaveRun[], AppError>(__TAURI_INVOKE("list_save_runs", undefined, options)),
 	restoreSave: (run: SaveRunId, options?: InvokeOptions) => typedError<JobId, AppError>(__TAURI_INVOKE("restore_save", { run }, options)),
 	resolveInterruptedSave: (run: SaveRunId, choice: InterruptedChoice, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("resolve_interrupted_save", { run, choice }, options)),
+	previewCopy: (target: CopyTarget, place: string | null, name: string | null, options?: InvokeOptions) => typedError<CopyPreview, AppError>(__TAURI_INVOKE("preview_copy", { target, place, name }, options)),
+	startCopy: (preview: CopyPreviewId, options?: InvokeOptions) => typedError<JobId, AppError>(__TAURI_INVOKE("start_copy", { preview }, options)),
+	retryCopy: (run: CopyRunId, options?: InvokeOptions) => typedError<JobId, AppError>(__TAURI_INVOKE("retry_copy", { run }, options)),
+	listCopyRuns: (options?: InvokeOptions) => typedError<CopyRun[], AppError>(__TAURI_INVOKE("list_copy_runs", undefined, options)),
+	openCopyFolder: (run: CopyRunId, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("open_copy_folder", { run }, options)),
 	listModels: (options?: InvokeOptions) => typedError<Model[], AppError>(__TAURI_INVOKE("list_models", undefined, options)),
 	downloadModels: (models: AssetId[], options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("download_models", { models }, options)),
 	cancelDownloads: (options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("cancel_downloads", undefined, options)),
@@ -89,6 +94,8 @@ export const commands = {
 	 * first adds the test photos without asking, see [`dev_photos`].
 	 */
 	chooseFolder: (options?: InvokeOptions) => typedError<FolderId | null, AppError>(__TAURI_INVOKE("choose_folder", undefined, options)),
+	/** Opens the folder dialog at `place`, for `preview_copy`. `None`: the user cancelled. */
+	chooseCopyPlace: (place: string | null, options?: InvokeOptions) => typedError<string | null, AppError>(__TAURI_INVOKE("choose_copy_place", { place }, options)),
 	/** Opens the file dialog and registers a model file the user already has. */
 	chooseModelFile: (options?: InvokeOptions) => typedError<AssetId | null, AppError>(__TAURI_INVOKE("choose_model_file", undefined, options)),
 	getAppVersion: (options?: InvokeOptions) => __TAURI_INVOKE<string>("get_app_version", undefined, options),
@@ -255,6 +262,58 @@ export type ClusterId = number;
 /**  One chip of the query, for "빼고 보기". Values of one tag leave together. */
 export type Condition = { type: "person"; id: PersonId } | { type: "tag"; id: TagId } | { type: "dates" } | { type: "places" } | { type: "accounts" };
 
+export type CopyPreview = {
+	/**  Copying needs this id, so that only what was shown is copied. */
+	id: CopyPreviewId,
+	photos: number,
+	/**  Part of `photos`: shown only because of "애매한 사진도 보기". */
+	unsure: number,
+	/**  Of the photos that can be read now, without the `.xmp` files of RAW photos. */
+	bytes: number,
+	/**  The folder in which the new one will be made. */
+	place: string,
+	/**
+	 *  The name it will get. Not always what was asked for: Windows allows less, and a name
+	 *  that is taken gets " (2)".
+	 */
+	name: string,
+	/**  `None` when that cannot be told now. */
+	freeBytes?: number | null,
+	/**
+	 *  Why it cannot start: `folderInLibrary`, `folderDisconnected`, `folderReadOnly` or
+	 *  `diskFull`.
+	 */
+	problem?: ErrorCode | null,
+};
+
+export type CopyPreviewId = number;
+
+export type CopyRun = {
+	id: CopyRunId,
+	/**  The last job that worked on it. */
+	job?: JobId | null,
+	/**  That job is not over. It can also be paused or interrupted: see its own status. */
+	isOpen: boolean,
+	/**  UTC milliseconds. */
+	startedAt: number,
+	/**  Full path of the new folder. */
+	folder: string,
+	photos: number,
+	copied: number,
+	failed: UncopiedPhoto[],
+	/**  `failed` and those that were not reached. `retry_copy` tries them again. */
+	retryable: number,
+};
+
+export type CopyRunId = number;
+
+export type CopyTarget = {
+	/**  What the screen shows. Names the folder and says which photos are unsure. */
+	query: SearchQuery,
+	/**  Only these. `None`: every photo the query shows, which needs a condition then. */
+	photos?: PhotoId[] | null,
+};
+
 /**
  *  A photo matches a range when its own whole range lies inside. One known only as "2023"
  *  is in 2023 but not in 2023-05; there it is counted as less precise instead.
@@ -328,7 +387,11 @@ export type ErrorCode =
 /**  A save that never ended left the original beside the photo, under another name. */
 "originalLeft" | 
 /**  What the app stored about a file or a save is damaged or from another version. */
-"recordUnreadable" | "folderDisconnected" | "databaseDamaged" | 
+"recordUnreadable" | "folderDisconnected" | 
+/**  The app may not write into the folder. */
+"folderReadOnly" | 
+/**  Copies must not land in a folder whose photos the app shows. */
+"folderInLibrary" | "databaseDamaged" | 
 /**  A newer version of the app made it. */
 "databaseTooNew" | "cancelled";
 
@@ -431,7 +494,9 @@ export type Job = {
 
 export type JobId = number;
 
-export type JobKind = "import" | "trial" | "tags" | "faces" | "save" | "restore";
+export type JobKind = "import" | "trial" | "tags" | "faces" | "save" | "restore" | 
+/**  Photos into a folder outside of the library. */
+"copy";
 
 export type JobStatus = "queued" | 
 /**  The model is starting. This time does not count for estimates. */
@@ -445,7 +510,7 @@ export type JobStatus = "queued" |
 
 /**  The status bar in one value. */
 export type JobsOverview = {
-	/**  Most important first: save, trial, tags, faces, import. The bar shows the first. */
+	/**  Most important first: save, copy, trial, tags, faces, import. The bar shows the first. */
 	jobs: Job[],
 	/**  What to say when nothing runs. */
 	idle: IdleState,
@@ -1014,6 +1079,14 @@ export type TrialTag = {
 	expectedReviews: number,
 	/**  More than 20% unsure: suggest a better question. */
 	warn: boolean,
+};
+
+export type UncopiedPhoto = {
+	photo: PhotoId,
+	/**  For "탐색기에서 보기". */
+	file?: FileId | null,
+	path?: string | null,
+	code: ErrorCode,
 };
 
 /**

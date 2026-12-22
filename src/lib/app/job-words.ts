@@ -20,6 +20,7 @@ const DOING: Record<Job["kind"], string> = {
   faces: "얼굴 찾는 중",
   save: "사진에 저장하는 중",
   restore: "저장 되돌리는 중",
+  copy: "폴더로 복사하는 중",
 };
 
 const PROBLEMS: Partial<Record<ErrorCode, string>> = {
@@ -31,6 +32,7 @@ const PROBLEMS: Partial<Record<ErrorCode, string>> = {
   modelTimeout: "분석 프로그램이 응답하지 않음",
   questionTooLong: "태그의 기준이 너무 긺",
   folderDisconnected: "폴더 연결 끊김",
+  folderReadOnly: "폴더에 쓸 수 없음",
 };
 
 type Folders = Pick<Folder, "connected">[] | null;
@@ -65,6 +67,7 @@ export function jobWords(overview: JobsOverview, folders: Folders): JobWords {
     }
   }
 
+  const copies = job.kind === "copy";
   const files = job.kind === "save" || job.kind === "restore";
   const unit = files ? "개" : "장";
   const counted = typeof job.total === "number";
@@ -85,7 +88,7 @@ export function jobWords(overview: JobsOverview, folders: Folders): JobWords {
       if (job.problem) {
         return {
           title: `멈춤: ${PROBLEMS[job.problem] ?? "문제가 생김"}`,
-          progress: `${progress}까지 저장됨`,
+          progress: `${progress}까지 ${copies ? "복사됨" : "저장됨"}`,
           bar: false,
           look: "problem",
           action: "help",
@@ -106,9 +109,11 @@ export function jobWords(overview: JobsOverview, folders: Folders): JobWords {
       return {
         title: files
           ? "저장 준비 중"
-          : job.kind === "import"
-            ? "사진 읽기 준비 중"
-            : "분석 준비 중",
+          : copies
+            ? "복사 준비 중"
+            : job.kind === "import"
+              ? "사진 읽기 준비 중"
+              : "분석 준비 중",
         bar: false,
         look: "running",
       };

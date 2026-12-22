@@ -86,6 +86,7 @@ pub(crate) fn open(
         )?)),
         JobKind::Faces => Ok(Box::new(FindFaces::open(context.clone(), job, insisted)?)),
         JobKind::Save | JobKind::Restore => Ok(Box::new(FileWork::open(context, kind, read_scope(scope)?)?)),
+        JobKind::Copy => Err(AppError::not_implemented("copy")),
     }
 }
 
@@ -102,6 +103,8 @@ pub enum JobKind {
     Faces,
     Save,
     Restore,
+    /// Photos into a folder outside of the library.
+    Copy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -163,7 +166,7 @@ pub enum Position {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct JobsOverview {
-    /// Most important first: save, trial, tags, faces, import. The bar shows the first.
+    /// Most important first: save, copy, trial, tags, faces, import. The bar shows the first.
     pub jobs: Vec<Job>,
     /// What to say when nothing runs.
     pub idle: IdleState,
@@ -186,13 +189,14 @@ pub enum IdleState {
 }
 
 impl JobKind {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Import,
         Self::Trial,
         Self::Tags,
         Self::Faces,
         Self::Save,
         Self::Restore,
+        Self::Copy,
     ];
 
     /// As in the database.
@@ -204,6 +208,7 @@ impl JobKind {
             Self::Faces => "faces",
             Self::Save => "save",
             Self::Restore => "restore",
+            Self::Copy => "copy",
         }
     }
 

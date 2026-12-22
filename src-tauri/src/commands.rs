@@ -7,8 +7,8 @@ use potoa_core::{
     criteria::TagDefinition,
     date::PartialDate,
     ids::{
-        ChangeId, ClusterId, FaceId, FileId, FolderId, JobId, PersonId, PhotoId, SavePreviewId, SaveRunId,
-        TagId, ValueId,
+        ChangeId, ClusterId, CopyPreviewId, CopyRunId, FaceId, FileId, FolderId, JobId, PersonId, PhotoId,
+        SavePreviewId, SaveRunId, TagId, ValueId,
     },
     ports::AssetId,
     save::SaveOptions,
@@ -17,6 +17,7 @@ use potoa_core::{
 };
 use potoa_engine::{
     Change, Event,
+    copy::{CopyPreview, CopyRun, CopyTarget},
     jobs::{JobsOverview, ResumeMode},
     library::{EditQuestion, Folder, LibrarySummary, PairAnswer, ProblemFile},
     models::Model,
@@ -63,7 +64,7 @@ macro_rules! commands {
                 .disable_serde_phases()
                 .commands(collect_commands![
                     $($name,)*
-                    choose_folder, choose_model_file, get_app_version, list_backups, restore_backup,
+                    choose_folder, choose_copy_place, choose_model_file, get_app_version, list_backups, restore_backup,
                     start_new_library, open_log_folder, quit
                 ])
                 .events(collect_events![AppEvent])
@@ -162,6 +163,13 @@ commands! {
     restore_save(run: SaveRunId) -> JobId;
     resolve_interrupted_save(run: SaveRunId, choice: InterruptedChoice) -> ();
 
+    // copy
+    preview_copy(target: CopyTarget, place: Option<String>, name: Option<String>) -> CopyPreview;
+    start_copy(preview: CopyPreviewId) -> JobId;
+    retry_copy(run: CopyRunId) -> JobId;
+    list_copy_runs() -> Vec<CopyRun>;
+    open_copy_folder(run: CopyRunId) -> ();
+
     // models
     list_models() -> Vec<Model>;
     download_models(models: Vec<AssetId>) -> ();
@@ -194,6 +202,22 @@ async fn choose_folder(app: AppHandle, backend: State<'_, Backend>) -> AppResult
         chosen
             .map(|folder| engine.add_folder(to_path(folder)?))
             .transpose()
+    })
+    .await
+}
+
+/// Opens the folder dialog at `place`, for `preview_copy`. `None`: the user cancelled.
+#[tauri::command]
+async fn choose_copy_place(app: AppHandle, place: Option<String>) -> AppResult<Option<String>> {
+    blocking(move || {
+        let mut dialog = app.dialog().file();
+        if let Some(place) = place {
+            dialog = dialog.set_directory(place);
+        }
+        let chosen = dialog.blocking_pick_folder().map(to_path).transpose()?;
+        let text = |path: PathBuf| path.into_os_string().into_string();
+        let chosen = chosen.map(text).transpose();
+        chosen.map_err(|_| AppError::invalid("place", "not Unicode"))
     })
     .await
 }

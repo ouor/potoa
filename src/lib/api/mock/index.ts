@@ -4,6 +4,7 @@
  * ones; add those your screen needs to the file of its group. Types come from the
  * bindings, so a changed contract breaks `pnpm check` and not the app.
  */
+import { copyAnswers } from "./copy";
 import { fail, type Commands } from "./core";
 import { jobAnswers } from "./jobs";
 import { peopleAnswers } from "./people";
@@ -24,6 +25,7 @@ const answers: Partial<Commands> = {
   ...setupAnswers,
   ...tagAnswers,
   ...saveAnswers,
+  ...copyAnswers,
   ...settingsAnswers,
   ...jobAnswers,
 };

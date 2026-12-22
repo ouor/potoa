@@ -87,6 +87,8 @@
       case "save":
       case "restore":
         return "한 파일씩 확인하며 바꿔요. 중간에 멈춰도 사진은 망가지지 않아요";
+      case "copy":
+        return "원본은 그대로 두고 복사만 해요. 끝난 복사본은 멈춰도 남아요";
       case "tags":
       case "faces": {
         const first = "최근 사진부터 분석해요. 끝난 사진은 바로 찾을 수 있어요";

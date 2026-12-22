@@ -27,6 +27,8 @@ ids! {
     JobId,
     SaveRunId,
     SavePreviewId,
+    CopyRunId,
+    CopyPreviewId,
     /// Never used again, so that an old "취소" cannot mean a newer step.
     ChangeId,
 }

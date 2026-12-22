@@ -5,6 +5,7 @@
 //! types are made from them. They may block, so callers use a worker thread.
 
 mod apply;
+pub mod copy;
 mod draft;
 pub mod events;
 mod import;

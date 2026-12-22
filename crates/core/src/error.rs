@@ -48,6 +48,10 @@ pub enum ErrorCode {
     /// What the app stored about a file or a save is damaged or from another version.
     RecordUnreadable,
     FolderDisconnected,
+    /// The app may not write into the folder.
+    FolderReadOnly,
+    /// Copies must not land in a folder whose photos the app shows.
+    FolderInLibrary,
     DatabaseDamaged,
     /// A newer version of the app made it.
     DatabaseTooNew,

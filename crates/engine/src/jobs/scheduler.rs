@@ -34,7 +34,7 @@ impl JobKind {
     fn lane(self) -> Lane {
         match self {
             Self::Trial | Self::Tags => Lane::Ai,
-            Self::Import | Self::Faces | Self::Save | Self::Restore => Lane::Cpu,
+            Self::Import | Self::Faces | Self::Save | Self::Restore | Self::Copy => Lane::Cpu,
         }
     }
 
@@ -47,10 +47,11 @@ impl JobKind {
     fn rank(self) -> u8 {
         match self {
             Self::Save | Self::Restore => 0,
-            Self::Trial => 1,
-            Self::Tags => 2,
-            Self::Faces => 3,
-            Self::Import => 4,
+            Self::Copy => 1,
+            Self::Trial => 2,
+            Self::Tags => 3,
+            Self::Faces => 4,
+            Self::Import => 5,
         }
     }
 }
@@ -326,6 +327,8 @@ impl State {
         let blocked = match lane {
             Lane::Ai => waiting().any(|other| other.kind.is_exclusive()) || self.exclusive_is_running(),
             Lane::Cpu if job.kind.is_exclusive() => self.running[Lane::Ai as usize].is_some(),
+            // Somebody waits for it, and it needs little of the PC.
+            Lane::Cpu if job.kind == JobKind::Copy => false,
             Lane::Cpu => waiting().any(|other| other.kind == JobKind::Trial),
         };
         (!blocked).then_some(job.id)

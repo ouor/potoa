@@ -96,6 +96,7 @@ export const JOB_SCENES = {
   faces: { label: "얼굴 찾기", kind: "faces", status: "running" },
   save: { label: "저장", kind: "save", status: "running" },
   restore: { label: "저장 되돌리기", kind: "restore", status: "running" },
+  copy: { label: "폴더로 복사", kind: "copy", status: "running" },
   savePaused: { label: "저장 멈춤", kind: "save", status: "paused" },
   saveDisk: { label: "저장 중 공간 부족", kind: "save", status: "paused", problem: "diskFull" },
   saveInterrupted: { label: "저장 중 꺼졌음", kind: "save", status: "interrupted" },

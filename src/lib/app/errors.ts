@@ -57,6 +57,11 @@ export const ERROR_WORDS: Record<ErrorCode, Words> = {
     title: "폴더가 연결되지 않았어요",
     help: "작은 그림으로 계속 볼 수 있어요",
   },
+  folderReadOnly: { title: "이 폴더에는 파일을 만들 수 없어요", help: "다른 폴더를 골라 주세요" },
+  folderInLibrary: {
+    title: "앱에 등록한 사진 폴더 안이에요",
+    help: "다른 폴더를 골라 주세요",
+  },
   databaseDamaged: { title: "앱 정보가 손상됐어요", help: "사진은 그대로예요" },
   databaseTooNew: {
     title: "더 새 버전으로 만든 사진첩이에요",

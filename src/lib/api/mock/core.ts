@@ -56,15 +56,22 @@ const totals = {
   faces: 14_812,
   save: 11_377,
   restore: 11_354,
+  copy: 5_000,
 };
 export let job: Job | null = jobScene.kind
   ? {
       id: 1,
       kind: jobScene.kind,
       status: jobScene.status ?? "running",
-      done: { import: 9_120, trial: 86, tags: 4_318, faces: 9_204, save: 4_210, restore: 2_044 }[
-        jobScene.kind
-      ],
+      done: {
+        import: 9_120,
+        trial: 86,
+        tags: 4_318,
+        faces: 9_204,
+        save: 4_210,
+        restore: 2_044,
+        copy: 1_250,
+      }[jobScene.kind],
       total: totals[jobScene.kind],
       secondsLeft: jobScene.unmeasured || jobScene.counting ? null : 10_200,
       problem: jobScene.problem ?? null,
