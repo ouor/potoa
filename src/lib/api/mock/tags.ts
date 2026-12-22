@@ -10,6 +10,7 @@ import type {
   TagId,
   TagValue,
   TrialComparison,
+  UnfinishedTag,
   ValueRole,
 } from "../bindings";
 import { byId, emit, fail, ok, overview, photos, startJob, type Answers } from "./core";
@@ -31,6 +32,8 @@ import { hasModel } from "./setup";
 /** Seconds for one photo: the built-in questions together, and one question alone. */
 const TOGETHER = 0.97;
 const ALONE = 0.81;
+
+let unfinished: UnfinishedTag | null = null;
 
 const findTag = (id: TagId) => TAGS.find((tag) => tag.id === id);
 /** From 0 to 1, always the same for the same numbers. */
@@ -332,6 +335,11 @@ export const tagAnswers: Answers = {
       ? tagAnswers.updateTag(id, original)
       : fail("invalidInput", "tag");
   },
+  getUnfinishedTag: () => ok(unfinished),
+  keepUnfinishedTag: (tag) => {
+    unfinished = tag;
+    return ok(null);
+  },
   createTag: (definition) => {
     const field = takenField(definition);
     if (field) return fail("invalidInput", field);
@@ -351,6 +359,7 @@ export const tagAnswers: Answers = {
       appliedTo: [],
     };
     TAGS.push(tag);
+    unfinished = null;
     show();
     return ok({ ...tag });
   },

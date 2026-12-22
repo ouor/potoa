@@ -57,9 +57,10 @@
     ...new Map(program.models.map((model) => [model.info.license, model])).values(),
   ];
 
+  /** Rounded up, so that making this much room is enough. */
+  const roomText = (bytes: number) => bytesText(Math.ceil(bytes / 1e8) * 1e8, 1);
   const PROBLEM_WORDS = {
     downloadFailed: { button: "이어받기", help: "받은 곳부터 이어서 받을 수 있어요" },
-    diskFull: { button: "이어받기", help: "드라이브를 비운 뒤 이어받으세요" },
     checksumMismatch: { button: "다시 받기", help: "잘못된 파일은 지웠어요" },
   };
   const problem = $derived.by(() => {
@@ -67,8 +68,13 @@
     if (!code) return null;
     const known = code in PROBLEM_WORDS ? (code as keyof typeof PROBLEM_WORDS) : null;
     const words = known ? PROBLEM_WORDS[known] : PROBLEM_WORDS.downloadFailed;
-    const title = code === "diskFull" ? "저장 공간이 모자라요" : ERROR_WORDS[code].title;
-    return { ...words, title };
+    if (code !== "diskFull") return { ...words, title: ERROR_WORDS[code].title };
+    const { drive, missing } = models.shortage ?? {};
+    return {
+      ...words,
+      title: missing ? `저장 공간이 ${roomText(missing)} 모자라요` : "저장 공간이 모자라요",
+      help: `${drive ? `${drive.replace(":", "")} 드라이브를` : "드라이브를"} 비운 뒤 이어받으세요`,
+    };
   });
 
   let registering = $state(false);

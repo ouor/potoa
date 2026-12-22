@@ -8,6 +8,7 @@
   import { trial } from "$lib/app/trial.svelte";
   import { count, josa, photoCount, valuesText } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
+  import ConfirmDialog from "$lib/ui/ConfirmDialog.svelte";
   import LinkButton from "$lib/ui/LinkButton.svelte";
   import Switch from "$lib/ui/Switch.svelte";
   import ApplyScope from "./ApplyScope.svelte";
@@ -18,6 +19,7 @@
 
   /** S4: all tags on the left, the settings of one on the right. */
   trial.follow();
+  void maker.restore();
 
   const drafts = $derived(library.tags.filter((tag) => tag.draft));
   // Tags in use first, as they were made otherwise.
@@ -72,6 +74,18 @@
     maker.begin();
     tagsView.openNew();
   }
+  function discard() {
+    const bringBack = maker.discard();
+    say("만들던 태그를 지웠어요", { label: "취소", run: bringBack });
+  }
+  let deleting = $state.raw<Tag | null>(null);
+  async function remove() {
+    const tag = deleting;
+    deleting = null;
+    if (!tag || (await attempt(commands.deleteTag(tag.id))) === undefined) return;
+    library.changed(true);
+    say(`‘${tag.name}’${josa.pick(tag.name, "을/를")} 지웠어요`);
+  }
   const leave = (go: () => void) => tagsView.leave(go);
 
   const helpOf = (tag: Tag) => {
@@ -104,7 +118,10 @@
             <b>{maker.definition.name || "이름 없는 태그"}</b>
             <span class="meta">만드는 중인 태그. 아직 시험하지 않았어요</span>
           </div>
-          <Button size="s" onclick={() => leave(() => tagsView.openNew())}>이어서 만들기</Button>
+          <div class="buttons">
+            <Button size="s" variant="ghost" onclick={discard}>지우기</Button>
+            <Button size="s" onclick={() => leave(() => tagsView.openNew())}>이어서 만들기</Button>
+          </div>
         </li>
       {/if}
       {#each drafts as tag (tag.id)}
@@ -115,7 +132,10 @@
               만드는 중인 태그. {trial.has(tag.id) ? "시험이 끝났어요" : "아직 시험하지 않았어요"}
             </span>
           </div>
-          <Button size="s" onclick={() => leave(() => resume(tag))}>이어서 만들기</Button>
+          <div class="buttons">
+            <Button size="s" variant="ghost" onclick={() => (deleting = tag)}>지우기</Button>
+            <Button size="s" onclick={() => leave(() => resume(tag))}>이어서 만들기</Button>
+          </div>
         </li>
       {/each}
       {#each rows as tag (tag.id)}
@@ -189,6 +209,17 @@
   ondone={() => (dialog = false)}
 />
 
+<ConfirmDialog
+  open={deleting !== null}
+  title="만들던 태그를 지울까요?"
+  text="시험하며 직접 답한 것도 사라져요"
+  confirm="지우기"
+  cancel="취소"
+  variant="danger"
+  oncancel={() => (deleting = null)}
+  onconfirm={remove}
+/>
+
 <style>
   .screen {
     display: flex;
@@ -233,6 +264,11 @@
   .draft {
     grid-template-columns: minmax(0, 1fr) auto;
     background: var(--accent-soft);
+  }
+
+  .buttons {
+    display: flex;
+    gap: var(--sp-2);
   }
 
   .on,

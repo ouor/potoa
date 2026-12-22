@@ -34,12 +34,11 @@
   });
   onDestroy(() => (tagsView.unsaved = false));
 
-  /** Only tags that are asked alone have a time of their own. */
+  /** Unknown until something was tried on this PC. */
   let seconds = $state<number | null>(null);
   $effect(() => {
-    const { id, edited, builtin } = tag;
+    const { id } = tag;
     seconds = null;
-    if (builtin && !edited) return;
     void commands.estimateApply(id, { type: "everything" }).then((answer) => {
       if (answer.status === "ok" && id === tag.id) seconds = answer.data.seconds ?? null;
     });
@@ -48,7 +47,6 @@
   async function tryIt() {
     if (!valid) return;
     busy = true;
-    await trial.remember(tag.id);
     const answer = await commands.updateTag(tag.id, definition);
     if (answer.status === "error") {
       busy = false;

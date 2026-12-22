@@ -1,4 +1,11 @@
-import { commands, onAppEvent, type AssetId, type ErrorCode, type Model } from "$lib/api";
+import {
+  commands,
+  onAppEvent,
+  type AssetId,
+  type DiskShortage,
+  type ErrorCode,
+  type Model,
+} from "$lib/api";
 import { attempt } from "$lib/app/library.svelte";
 
 /** Files that are one program to the user. */
@@ -38,6 +45,13 @@ export class Models {
     if (this.downloading) return null;
     for (const { state } of this.list ?? []) {
       if (state.type === "stopped" && state.problem) return state.problem;
+    }
+    return null;
+  });
+
+  shortage: DiskShortage | null = $derived.by(() => {
+    for (const { state } of this.list ?? []) {
+      if (state.type === "stopped" && state.shortage) return state.shortage;
     }
     return null;
   });

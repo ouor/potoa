@@ -69,7 +69,12 @@ if (modelScene !== "ready") {
       ? { type: "missing" }
       : modelScene === "downloading"
         ? { type: "downloading", received }
-        : { type: "stopped", received, problem: PROBLEMS[modelScene] ?? null };
+        : {
+            type: "stopped",
+            received,
+            problem: PROBLEMS[modelScene] ?? null,
+            shortage: modelScene === "full" ? { drive: "C:", missing: 1_150_000_000 } : null,
+          };
   models.forEach((each, i) => (each.state = i === 0 ? first : { type: "missing" }));
 }
 

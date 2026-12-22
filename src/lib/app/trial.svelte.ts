@@ -1,4 +1,4 @@
-import { commands, type PhotoId, type TagId, type TrialOverview, type ValueId } from "$lib/api";
+import { commands, type TagId, type TrialOverview } from "$lib/api";
 import { attempt, library } from "./library.svelte";
 
 /** The trial of 200 photos: the first run, the tags screen and making a tag share it. */
@@ -34,18 +34,6 @@ class Trial {
       seen = count;
       void this.load();
     });
-  }
-
-  /** What a tag said before its question was changed, to show which photos differ now. */
-  before = $state.raw(new Map<TagId, Map<PhotoId, ValueId | null>>());
-
-  /** Call before `updateTag`, whose next trial is compared with this one. */
-  async remember(tag: TagId) {
-    if (!this.has(tag)) return;
-    const answer = await commands.getTrialResult(tag);
-    if (answer.status === "error") return;
-    const values = answer.data.photos.map(({ photo, value }) => [photo, value ?? null] as const);
-    this.before = new Map(this.before).set(tag, new Map(values));
   }
 
   /** `null` tries the built-in tags. Returns whether it has started. */

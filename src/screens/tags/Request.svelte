@@ -6,7 +6,7 @@
   import { commands, type SearchQuery } from "$lib/api";
   import { attempt, library } from "$lib/app/library.svelte";
   import { navigation } from "$lib/app/navigation.svelte";
-  import { conditionsOf, conditionsText, emptyQuery } from "$lib/app/query";
+  import { emptyQuery } from "$lib/app/query";
   import { search } from "$lib/app/search.svelte";
   import { showUndated } from "$lib/app/setup.svelte";
   import { josa, photoCount, valueName } from "$lib/text";
@@ -15,6 +15,7 @@
   import TextField from "$lib/ui/TextField.svelte";
   import { onMount } from "svelte";
   import { maker, type Redirect } from "./maker.svelte";
+  import { queryText } from "./query-text";
 
   /** One sentence. If something else finds the photos already, that is offered instead. */
   const EXAMPLES = ["그림 그리는 모습", "눈 오는 날", "꽃이 핀 풍경"];
@@ -27,14 +28,8 @@
     const { redirect } = maker;
     label = "";
     if (!redirect?.query) return;
-    const { query } = redirect;
-    void commands.describeQuery(query).then((answer) => {
-      if (answer.status === "error" || redirect !== maker.redirect) return;
-      const names = {
-        people: new Map(answer.data.people),
-        places: new Map(answer.data.places),
-      };
-      label = conditionsText(conditionsOf(query, library.tags, names));
+    void queryText(redirect.query).then((text) => {
+      if (redirect === maker.redirect) label = text;
     });
   });
 

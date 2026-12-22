@@ -11,7 +11,6 @@
   } from "$lib/api";
   import X from "@lucide/svelte/icons/x";
   import { attempt, library } from "$lib/app/library.svelte";
-  import { trial } from "$lib/app/trial.svelte";
   import { count, durationText, findValue, josa, photoCount, valueName } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import EmptyState from "$lib/ui/EmptyState.svelte";
@@ -85,20 +84,12 @@
       tabs[0],
   );
 
-  const before = $derived(trial.before.get(tag.id));
   const comparison = $derived(now?.comparison);
   let onlyChanged = $state(false);
+  /** The answers of the user stay, so there is nothing to look at again. */
   const changed = $derived(
     new Set(
-      before
-        ? shown
-            .filter(({ photo, state, value }) => {
-              return (
-                state !== "human" && before.has(photo) && before.get(photo) !== (value ?? null)
-              );
-            })
-            .map(({ photo }) => photo)
-        : [],
+      shown.filter((each) => each.changed && each.state !== "human").map(({ photo }) => photo),
     ),
   );
   const photos = $derived(

@@ -50,6 +50,39 @@ class Maker {
   /** Written, but not in the library yet. */
   unsaved = $derived(this.step === "draft" && this.id === null);
 
+  #restored = false;
+  #timer: ReturnType<typeof setTimeout> | undefined;
+  /** Brings back what was written before the app was closed. */
+  async restore() {
+    if (this.#restored) return;
+    this.#restored = true;
+    const answer = await commands.getUnfinishedTag();
+    if (answer.status === "error" || !answer.data?.definition) return;
+    // Meanwhile another one may have been started.
+    if (this.step !== "request" || this.request || this.drafting) return;
+    this.request = answer.data.request;
+    this.write(answer.data.definition);
+  }
+  /** Keeps the draft for the next start of the app, a moment after the last key. */
+  #keep() {
+    clearTimeout(this.#timer);
+    if (!this.unsaved) return;
+    const { request, definition } = this;
+    this.#timer = setTimeout(() => void commands.keepUnfinishedTag({ request, definition }), 500);
+  }
+  /** Throws the draft away. Returns what brings it back. */
+  discard(): () => void {
+    const { request, definition } = this;
+    this.#clear();
+    clearTimeout(this.#timer);
+    void commands.keepUnfinishedTag(null);
+    return () => {
+      this.#clear();
+      this.request = request;
+      this.write(definition);
+    };
+  }
+
   /** From the beginning, unless something was left unfinished. */
   begin(request?: string) {
     if (request === undefined && this.unsaved) return;
@@ -107,11 +140,13 @@ class Maker {
     this.definition = definition ?? emptyDefinition();
     this.failed = false;
     this.step = "draft";
+    this.#keep();
   }
 
   change(definition: TagDefinition) {
     this.definition = definition;
     this.refused = {};
+    this.#keep();
   }
 
   /** Stores the tag and tries it. */
@@ -120,12 +155,14 @@ class Maker {
     const { tag } = this;
     // Only other words, such as the name: the results stay.
     const isSame = tag !== undefined && sameQuestion(definition, definitionOf(tag));
-    if (this.id !== null && !isSame) await trial.remember(this.id);
+    // Storing the tag forgets the kept draft, which must not come back after that.
+    clearTimeout(this.#timer);
     const answer = await (this.id === null
       ? commands.createTag(definition)
       : commands.updateTag(this.id, definition));
     if (answer.status === "error") {
       this.busy = false;
+      this.#keep();
       this.refused = problemsIn(answer.error) ?? {};
       if (Object.keys(this.refused).length === 0) sayError(new CommandError(answer.error));
       return;

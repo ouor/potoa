@@ -13,6 +13,7 @@
   import ProgressBar from "$lib/ui/ProgressBar.svelte";
   import CriteriaEditor from "./CriteriaEditor.svelte";
   import { maker } from "./maker.svelte";
+  import { queryText } from "./query-text";
   import { isOutdated, isSeparate, progressOf } from "./status";
   import Strictness from "./Strictness.svelte";
   import { tagsView } from "./view.svelte";
@@ -41,11 +42,23 @@
     library.jobs?.jobs.some((job) => job.kind === "tags" && job.status !== "queued") ?? false,
   );
 
-  const places = $derived(
-    tag.applied === "later"
-      ? `시험한 사진 ${photoCount(trial.size)}에만 적용했어요`
-      : "시험한 사진과 그때 고른 검색 결과에만 적용했어요",
-  );
+  /** The searches the tag was applied to, newest first. */
+  let searches = $state.raw<string[]>([]);
+  $effect(() => {
+    const { appliedTo } = tag;
+    let current = true;
+    void Promise.all(appliedTo.map(queryText)).then((texts) => {
+      if (current) searches = texts.filter(Boolean);
+    });
+    return () => (current = false);
+  });
+  const places = $derived.by(() => {
+    if (tag.applied === "later") return `시험한 사진 ${photoCount(trial.size)}에만 적용했어요`;
+    const [newest] = searches;
+    if (!newest) return "시험한 사진과 그때 고른 검색 결과에만 적용했어요";
+    const more = searches.length > 1 ? ` 외 ${count(searches.length - 1)}개` : "";
+    return `‘${newest}’${more} 검색 결과에만 적용했어요`;
+  });
 
   let starting = $state(false);
   async function applyRest() {

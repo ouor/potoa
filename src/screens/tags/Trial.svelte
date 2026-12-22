@@ -113,7 +113,6 @@
   async function redraw() {
     redrawing = false;
     if ((await attempt(commands.redrawTrial())) === undefined) return;
-    trial.before = new Map();
     // The built-in tags first, then what has a question of its own.
     if (!(await trial.start(null))) return;
     for (const tag of waiting) await attempt(commands.startTrial(tag.id));
