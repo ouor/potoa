@@ -48,7 +48,7 @@ pub fn get(db: &Transaction<'_>, photo: PhotoId) -> StoreResult<PhotoRow> {
                 let (width, height): (u32, u32) = (row.get(1)?, row.get(2)?);
                 // Stored as in the file. `ratio` knows whether it is shown turned.
                 let turned = (width > height) != (row.get::<_, f64>(3)? > 1.0) && width != height;
-                let place = [row.get(10)?, row.get(11)?, row.get(12)?];
+                let place: [Option<String>; 3] = [row.get(10)?, row.get(11)?, row.get(12)?];
                 Ok(PhotoRow {
                     format: row.get::<_, Db<_>>(0)?.0,
                     width: if turned { height } else { width },

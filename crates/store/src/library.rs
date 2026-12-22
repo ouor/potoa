@@ -94,10 +94,7 @@ pub fn remove_folder(db: &Transaction<'_>, folder: FolderId, now: DateTime) -> S
 /// Folders on the list may overlap. A file belongs to the innermost one, or stays with
 /// its removed folder when none is left.
 fn assign_folders(db: &Transaction<'_>, key: &str, now: DateTime) -> StoreResult<()> {
-    let active: Vec<(u32, String)> = db
-        .prepare("SELECT id, path_key FROM folder WHERE active = 1 ORDER BY length(path_key) DESC")?
-        .query_map([], |row| Ok((row.get(0)?, inside(&row.get::<_, String>(1)?))))?
-        .collect::<Result<_, _>>()?;
+    let active = innermost_first(db)?;
     let prefix = inside(key);
     let files: Vec<(u32, u32, u32, String)> = db
         .prepare(
@@ -119,6 +116,14 @@ fn assign_folders(db: &Transaction<'_>, key: &str, now: DateTime) -> StoreResult
         photos.insert(PhotoId(photo));
     }
     refresh_photos(db, photos, now)
+}
+
+/// Folders on the list with what the keys inside them start with.
+fn innermost_first(db: &Transaction<'_>) -> StoreResult<Vec<(u32, String)>> {
+    let mut statement =
+        db.prepare_cached("SELECT id, path_key FROM folder WHERE active = 1 ORDER BY length(path_key) DESC")?;
+    let rows = statement.query_map([], |row| Ok((row.get(0)?, inside(&row.get::<_, String>(1)?))))?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -203,13 +208,29 @@ pub struct KnownFile {
     pub id: FileId,
     pub folder: FolderId,
     pub stamp: Stamp,
-    pub present: bool,
+    pub status: FileStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileStatus {
+    Present,
+    Missing,
+    /// There, but broken.
+    Unreadable,
+}
+
+impl Words for FileStatus {
+    const WORDS: &'static [(Self, &'static str)] = &[
+        (Self::Present, "present"),
+        (Self::Missing, "missing"),
+        (Self::Unreadable, "unreadable"),
+    ];
 }
 
 /// All files with a photo, by path key.
 pub fn known_files(db: &Transaction<'_>) -> StoreResult<HashMap<String, KnownFile>> {
     let mut statement =
-        db.prepare("SELECT path_key, id, folder_id, size, modified_ns, status = 'present' FROM photo_file")?;
+        db.prepare("SELECT path_key, id, folder_id, size, modified_ns, status FROM photo_file")?;
     let rows = statement.query_map([], |row| {
         let file = KnownFile {
             id: FileId(row.get(1)?),
@@ -218,7 +239,7 @@ pub fn known_files(db: &Transaction<'_>) -> StoreResult<HashMap<String, KnownFil
                 size: row.get::<_, i64>(3)? as u64,
                 modified_ns: row.get(4)?,
             },
-            present: row.get(5)?,
+            status: row.get::<_, Db<_>>(5)?.0,
         };
         Ok((row.get(0)?, file))
     })?;
@@ -227,13 +248,22 @@ pub fn known_files(db: &Transaction<'_>) -> StoreResult<HashMap<String, KnownFil
 
 /// Files that are there again unchanged, and files that are gone.
 pub fn set_present(db: &Transaction<'_>, files: &[FileId], present: bool, now: DateTime) -> StoreResult<()> {
-    let status = if present { "present" } else { "missing" };
+    let status = Db(if present {
+        FileStatus::Present
+    } else {
+        FileStatus::Missing
+    });
     let mut photos = BTreeSet::new();
     for file in files {
-        let photo = db
-            .prepare_cached("UPDATE photo_file SET status = ?2 WHERE id = ?1 RETURNING photo_id")?
-            .query_row(params![file.0, status], |row| row.get(0))?;
+        let (photo, key): (u32, String) = db
+            .prepare_cached("UPDATE photo_file SET status = ?2 WHERE id = ?1 RETURNING photo_id, path_key")?
+            .query_row(params![file.0, status], |row| Ok((row.get(0)?, row.get(1)?)))?;
         photos.insert(PhotoId(photo));
+        if !present {
+            // Nobody can repair a file that is gone.
+            db.prepare_cached("DELETE FROM file_problem WHERE path_key = ?1")?
+                .execute([key])?;
+        }
     }
     refresh_photos(db, photos, now)
 }
@@ -241,7 +271,6 @@ pub fn set_present(db: &Transaction<'_>, files: &[FileId], present: bool, now: D
 /// A photo file that was found and read.
 #[derive(Debug, Clone)]
 pub struct ReadFile {
-    pub folder: FolderId,
     pub path: String,
     pub stamp: Stamp,
     pub metadata: FileMetadata,
@@ -249,10 +278,14 @@ pub struct ReadFile {
 }
 
 /// Stores a file under its photo. Renamed files are recognized by their content and
-/// edited ones by their path.
-pub fn put_file(db: &Transaction<'_>, file: &ReadFile, names: &NameContext) -> StoreResult<PhotoId> {
-    let (photo, is_new_photo) = put_photo(db, file)?;
+/// edited ones by their path. `None`: its folder was taken off the list meanwhile.
+pub fn put_file(db: &Transaction<'_>, file: &ReadFile, names: &NameContext) -> StoreResult<Option<PhotoId>> {
     let key = path_key(&file.path);
+    let folders = innermost_first(db)?;
+    let Some((folder, _)) = folders.iter().find(|(_, prefix)| key.starts_with(prefix)) else {
+        return Ok(None);
+    };
+    let (photo, is_new_photo) = put_photo(db, file, &key)?;
     let at_this_path = db
         .prepare_cached(
             "SELECT id, photo_id, captured_start, captured_precision, post_id
@@ -279,14 +312,19 @@ pub fn put_file(db: &Transaction<'_>, file: &ReadFile, names: &NameContext) -> S
     };
 
     let row = at_this_path.as_ref().map(|old| old.id).or(moved_from);
-    write_file(db, row, photo, file, &key, &parse(stem(&file.path), names))?;
+    let row = match row {
+        Some(row) => row,
+        None => new_file_row(db, photo, FolderId(*folder), &key)?,
+    };
+    write_file(db, row, photo, FolderId(*folder), file)?;
+    write_name(db, row, stem(&file.path), names)?;
     refresh_photo(db, photo, names.now)?;
     if let Some(old) = at_this_path.filter(|old| old.photo != photo) {
         refresh_photo(db, old.photo, names.now)?;
         replaced(db, &old, photo, file.metadata.captured, is_new_photo)?;
     }
     clear_problem(db, &file.path, ProblemStage::Read)?;
-    Ok(photo)
+    Ok(Some(photo))
 }
 
 struct OldFile {
@@ -325,7 +363,7 @@ fn replaced(
     Ok(())
 }
 
-fn put_photo(db: &Transaction<'_>, file: &ReadFile) -> StoreResult<(PhotoId, bool)> {
+fn put_photo(db: &Transaction<'_>, file: &ReadFile, key: &str) -> StoreResult<(PhotoId, bool)> {
     let metadata = &file.metadata;
     let fingerprint = fingerprint_text(&metadata.fingerprint);
     let known = db
@@ -341,8 +379,7 @@ fn put_photo(db: &Transaction<'_>, file: &ReadFile) -> StoreResult<(PhotoId, boo
                 height,
                 ..
             } = metadata.fingerprint;
-            let key = path_key(&file.path);
-            let (folder, name) = split_path(&key);
+            let (folder, name) = split_path(key);
             db.prepare_cached(
                 "INSERT INTO photo (fingerprint, format, width, height, ratio, main_folder_key, main_name_key, created_at)
                  VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, ?7)",
@@ -377,26 +414,24 @@ fn fingerprint_text(fingerprint: &Fingerprint) -> String {
     format!("{format}:{width}:{height}:{algorithm}:{hash}")
 }
 
+/// A row for [`write_file`] and [`write_name`] to fill.
+fn new_file_row(db: &Transaction<'_>, photo: PhotoId, folder: FolderId, key: &str) -> StoreResult<FileId> {
+    db.prepare_cached(
+        "INSERT INTO photo_file (photo_id, folder_id, path, path_key, size, modified_ns, status, fields,
+             parsed_name, rules_version, origin)
+         VALUES (?1, ?2, ?3, ?3, 0, 0, 'present', '{}', '', 0, 'unknown')",
+    )?
+    .execute(params![photo.0, folder.0, key])?;
+    Ok(FileId(db.last_insert_rowid() as u32))
+}
+
 fn write_file(
     db: &Transaction<'_>,
-    row: Option<FileId>,
+    row: FileId,
     photo: PhotoId,
+    folder: FolderId,
     file: &ReadFile,
-    key: &str,
-    facts: &NameFacts,
 ) -> StoreResult<()> {
-    let id = match row {
-        Some(id) => id,
-        None => {
-            db.prepare_cached(
-                "INSERT INTO photo_file (photo_id, folder_id, path, path_key, size, modified_ns, status, fields,
-                     parsed_name, rules_version, origin)
-                 VALUES (?1, ?2, ?3, ?4, 0, 0, 'present', '{}', '', 0, 'unknown')",
-            )?
-            .execute(params![photo.0, file.folder.0, file.path, key])?;
-            FileId(db.last_insert_rowid() as u32)
-        }
-    };
     let captured = file.metadata.captured.map(DateColumns::from);
     db.prepare_cached(
         "UPDATE photo_file SET photo_id = ?2, folder_id = ?3, path = ?4, path_key = ?5, size = ?6,
@@ -404,11 +439,11 @@ fn write_file(
              captured_precision = ?10, fields = ?11 WHERE id = ?1",
     )?
     .execute(params![
-        id.0,
+        row.0,
         photo.0,
-        file.folder.0,
+        folder.0,
         file.path,
-        key,
+        path_key(&file.path),
         file.stamp.size as i64,
         file.stamp.modified_ns,
         file.metadata.orientation.exif(),
@@ -416,14 +451,19 @@ fn write_file(
         captured.map(|c| c.precision),
         serde_json::to_string(&file.metadata.fields)?,
     ])?;
-    // A new name without a date does not take away what the old one said (PRD IMP-4).
+    Ok(())
+}
+
+/// A new name without a date does not take away what the old one said (PRD IMP-4).
+fn write_name(db: &Transaction<'_>, file: FileId, name: &str, names: &NameContext) -> StoreResult<()> {
+    let facts = parse(name, names);
     let had_date = db
         .prepare_cached("SELECT 1 FROM photo_file WHERE id = ?1 AND name_date_start IS NOT NULL")?
-        .exists([id.0])?;
-    if facts.date.is_some() || !had_date {
-        write_name_facts(db, id, stem(&file.path), facts)?;
+        .exists([file.0])?;
+    if facts.date.is_none() && had_date {
+        return Ok(());
     }
-    Ok(())
+    write_name_facts(db, file, name, &facts)
 }
 
 fn write_name_facts(db: &Transaction<'_>, file: FileId, name: &str, facts: &NameFacts) -> StoreResult<()> {

@@ -20,9 +20,11 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use potoa_core::{AppError, ErrorCode};
-use rusqlite::{Connection, OpenFlags, Transaction};
+use rusqlite::{Connection, OpenFlags};
 
 pub use migrate::MigrateError;
+/// What the closures of [`Store::read`] and [`Store::write`] get.
+pub use rusqlite::Transaction;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {

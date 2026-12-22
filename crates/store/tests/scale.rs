@@ -4,8 +4,12 @@
 
 use std::time::{Duration, Instant};
 
-use potoa_core::file_name::Origin;
-use potoa_store::{Store, StoreResult};
+use potoa_core::{
+    file_name::Origin,
+    ids::{TagId, ValueId},
+    search::{DateCondition, SearchQuery, TagValueRef, UnsureMode},
+};
+use potoa_store::{Store, StoreResult, search};
 use potoa_testkit::{Rng, library};
 use rusqlite::{Transaction, params};
 
@@ -20,44 +24,47 @@ fn typical_searches_stay_within_a_second() {
     let store = Store::open(&folder.path().join("potoa.db")).unwrap();
     store.write(fill).unwrap();
 
+    let value = |tag: u32, value: u32| TagValueRef {
+        tag: TagId(tag),
+        value: ValueId((tag - 1) * VALUES as u32 + value),
+    };
+    let year = DateCondition::Range {
+        from: "2020".parse().unwrap(),
+        to: "2020".parse().unwrap(),
+    };
     let searches = [
-        ("whole library in display order", "SELECT id, ratio FROM photo WHERE visible = 1 ORDER BY {order}"),
+        ("whole library", SearchQuery::default()),
         (
             "two tags, one with two values, with unsure ones",
-            "SELECT id, ratio FROM photo p WHERE visible = 1
-             AND EXISTS (SELECT 1 FROM photo_tag t WHERE t.photo_id = p.id AND t.tag_id = 1
-                 AND (t.value_id IN (1, 2) OR (t.state = 'unsure' AND t.runner_up_id IN (1, 2))))
-             AND EXISTS (SELECT 1 FROM photo_tag t WHERE t.photo_id = p.id AND t.tag_id = 2
-                 AND t.value_id = 13)
-             ORDER BY {order}",
+            SearchQuery {
+                values: vec![value(1, 1), value(1, 2), value(2, 3)],
+                unsure: UnsureMode::Include,
+                ..SearchQuery::default()
+            },
         ),
         (
-            "tag, year and account",
-            "SELECT id, ratio FROM photo p WHERE visible = 1
-             AND date_start >= 1577836800 AND date_end <= 1609459200
-             AND EXISTS (SELECT 1 FROM photo_tag t WHERE t.photo_id = p.id AND t.tag_id = 3 AND t.value_id = 21)
-             AND EXISTS (SELECT 1 FROM photo_file f WHERE f.photo_id = p.id AND f.account LIKE 'account_1%')
-             ORDER BY {order}",
-        ),
-        (
-            "photos of every value within a search, for suggestions",
-            "SELECT o.value_id, count(*) FROM photo_tag t JOIN photo p ON p.id = t.photo_id AND p.visible = 1
-             JOIN photo_tag o ON o.photo_id = t.photo_id AND o.state <> 'unsure'
-             WHERE t.tag_id = 1 AND t.value_id = 1 GROUP BY o.value_id",
+            "tag, year and accounts",
+            SearchQuery {
+                values: vec![value(3, 1), value(3, 2), value(3, 3)],
+                dates: vec![year],
+                accounts: (0..100).map(|n| format!("account_{n}")).collect(),
+                ..SearchQuery::default()
+            },
         ),
     ];
-    for (name, sql) in searches {
-        let sql = sql.replace(
-            "{order}",
-            "date_start DESC, date_precision DESC, main_folder_key, main_name_key, id",
-        );
+    for (name, query) in searches {
         let start = Instant::now();
-        let rows = store.read(|db| count_rows(db, &sql)).unwrap();
+        let hits = store.read(|db| search::find(db, &query)).unwrap();
         let took = start.elapsed();
-        println!("{name}: {rows} rows in {took:?}");
-        assert!(rows > 0, "{name} found nothing, so it measures nothing");
+        let shown = hits.iter().filter(|hit| hit.is_shown(&query)).count();
+        println!("{name}: {shown} photos in {took:?}");
+        assert!(shown > 0, "{name} found nothing, so it measures nothing");
         assert!(took < LIMIT, "{name} took {took:?}");
     }
+    let start = Instant::now();
+    store.read(search::values).unwrap();
+    println!("photos of every value, for suggestions: {:?}", start.elapsed());
+    assert!(start.elapsed() < LIMIT);
 
     // A new strictness rewrites the state of one tag on every photo.
     let start = Instant::now();
@@ -75,18 +82,9 @@ fn typical_searches_stay_within_a_second() {
     assert!(start.elapsed() < LIMIT);
 }
 
-fn count_rows(db: &Transaction<'_>, sql: &str) -> StoreResult<usize> {
-    let mut statement = db.prepare(sql)?;
-    let mut rows = statement.query([])?;
-    let mut count = 0;
-    while let Some(row) = rows.next()? {
-        std::hint::black_box(row.get::<_, i64>(0)?);
-        count += 1;
-    }
-    Ok(count)
-}
-
 fn fill(db: &Transaction<'_>) -> StoreResult<()> {
+    // Twenty tags with known ids instead of the built-in ones.
+    db.execute("DELETE FROM tag", [])?;
     db.execute(
         "INSERT INTO folder (id, path, path_key) VALUES (1, 'C:\\photos', 'c:\\photos')",
         [],

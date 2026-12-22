@@ -2714,11 +2714,13 @@ dependencies = [
 name = "potoa-store"
 version = "0.1.0"
 dependencies = [
+ "jiff",
  "potoa-core",
  "potoa-testkit",
  "rusqlite",
  "rusqlite_migration",
  "serde",
+ "serde_json",
  "specta",
  "specta-typescript",
  "tempfile",
