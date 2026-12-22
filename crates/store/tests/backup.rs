@@ -1,11 +1,29 @@
 #![allow(clippy::unwrap_used)] // Helpers outside #[test] functions.
 
+mod common;
+
 use std::{fs, path::Path};
 
 use potoa_core::ErrorCode;
-use potoa_store::{Store, backup, settings};
+use potoa_store::{Store, backup, edits::Arrivals, library, settings};
+
+fn add_photo(store: &Store) {
+    store
+        .write(|db| {
+            library::add_folder(db, r"C:\photos", common::NOW)?;
+            let file = common::file(r"C:\photos\1.jpg", "1");
+            library::put_file(db, &file, &common::names(), &mut Arrivals::default())
+        })
+        .unwrap();
+}
 
 fn damage(path: &Path) {
+    // The log can hold all of the pages below: move them into the file.
+    let database = rusqlite::Connection::open(path).unwrap();
+    database
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+        .unwrap();
+    drop(database);
     // Pages after the first: the file still looks like a database.
     let mut bytes = fs::read(path).unwrap();
     bytes[8192..40_960].fill(0xAB);
@@ -75,6 +93,9 @@ fn a_damaged_database_is_replaced_by_the_backup_and_kept() {
     let store = Store::open(&path).unwrap();
     store.write(|db| settings::set(db, "answer", &42)).unwrap();
     backup::make_if_due(&store).unwrap();
+    assert!(backup::list(&path).unwrap().is_empty(), "nothing worth a copy");
+    add_photo(&store);
+    backup::make_if_due(&store).unwrap();
     backup::make_if_due(&store).unwrap();
     assert_eq!(backup::list(&path).unwrap().len(), 1, "one a day");
     drop(store);
@@ -101,14 +122,16 @@ fn old_backups_go_and_none_means_nothing_to_restore() {
         ErrorCode::NotFound
     );
     let store = Store::open(&path).unwrap();
+    add_photo(&store);
     fs::create_dir(folder.path().join("backups")).unwrap();
-    for made_at in 1..=4 {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    for made_at in [DAY, 2 * DAY, 3 * DAY, 4 * DAY] {
         fs::write(folder.path().join(format!("backups/potoa-{made_at}.db")), "").unwrap();
     }
     backup::make_if_due(&store).unwrap();
     let kept = backup::list(&path).unwrap();
     assert_eq!(kept.len(), 3);
-    assert_eq!((kept[1].made_at, kept[2].made_at), (4, 3));
+    assert_eq!((kept[1].made_at, kept[2].made_at), (4 * DAY, 3 * DAY));
 }
 
 /// A library with one of each copy the app makes, all with logs.
@@ -186,4 +209,34 @@ fn a_copy_that_is_in_use_is_named_and_goes_the_next_time() {
     drop(open);
     assert!(backup::make_only(&store).unwrap().is_empty());
     assert!(!held.exists());
+}
+
+#[test]
+fn copies_after_saves_do_not_push_out_older_days() {
+    const HOUR: i64 = 60 * 60 * 1000;
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("potoa.db");
+    let store = Store::open(&path).unwrap();
+    backup::make_now(&store).unwrap();
+    let now = backup::list(&path).unwrap()[0].made_at;
+    let copy = |hours: i64| {
+        folder
+            .path()
+            .join(format!("backups/potoa-{}.db", now - hours * HOUR))
+    };
+    // The last two are of one day, whatever the hour is now.
+    let since_midnight = now % (24 * HOUR) / HOUR;
+    let older = [since_midnight + 49, since_midnight + 2, since_midnight + 1];
+    for hours in older {
+        fs::copy(copy(0), copy(hours)).unwrap();
+    }
+    fs::remove_file(copy(0)).unwrap();
+    for _ in 0..3 {
+        // Two copies in one millisecond would be one.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        backup::make_now(&store).unwrap();
+    }
+    let ages: Vec<_> = backup::list(&path).unwrap();
+    let ages: Vec<_> = ages.iter().map(|copy| (now - copy.made_at) / HOUR).collect();
+    assert_eq!(ages, [0, older[2], older[0]]);
 }

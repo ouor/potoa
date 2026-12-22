@@ -48,7 +48,14 @@ fn an_import_reads_photos_and_a_second_look_reads_nothing() {
     app.file(".potoa-1-2.tmp.jpg", "hash=c");
     app.file("away.jpg", "hash=d\ncloud");
     app.file("broken.jpg", "error=fileCorrupt");
+    app.engine.back_up().unwrap();
+    assert!(
+        !app.folder.path().join("backups").exists(),
+        "nothing worth a copy"
+    );
     assert_eq!(app.add(&app.photos()), 4);
+    let backups = fs::read_dir(app.folder.path().join("backups"));
+    assert_eq!(backups.unwrap().count(), 1, "the first import is worth one");
 
     let folder = &app.engine.list_folders().unwrap()[0];
     assert_eq!((folder.photos, folder.missing, folder.cloud_only), (2, 0, 1));

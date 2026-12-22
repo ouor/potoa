@@ -16,8 +16,9 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use specta_typescript::Number;
 
-use crate::{Store, StoreError, lock, now_ms, open_reader};
+use crate::{Store, StoreError, library, lock, now_ms, open_reader};
 
+/// Of different days.
 const KEEP: usize = 3;
 /// Followed by the moment.
 const DAMAGED: &str = ".damaged-";
@@ -46,7 +47,7 @@ pub fn list(database: &Path) -> AppResult<Vec<Backup>> {
 }
 
 /// Makes the copy of the day when the last one is older, and deletes the oldest. A
-/// damaged database never replaces a good copy.
+/// damaged database never replaces a good copy, and neither does a library without photos.
 pub fn make_if_due(store: &Store) -> AppResult<()> {
     let _alone = lock(&store.copying);
     let backups = list(&store.path)?;
@@ -58,8 +59,29 @@ pub fn make_if_due(store: &Store) -> AppResult<()> {
     {
         return Ok(());
     }
+    if !store.read(library::has_photos).map_err(AppError::from)? {
+        return Ok(());
+    }
     make(store)?;
-    for old in list(&store.path)?.into_iter().skip(KEEP) {
+    delete_old(store)
+}
+
+/// After a save or a restore. An older copy would not know which words in the files are
+/// the app's, and could not take the save back. Takes about a second for every 100 MB.
+pub fn make_now(store: &Store) -> AppResult<()> {
+    let _alone = lock(&store.copying);
+    make(store)?;
+    delete_old(store)
+}
+
+/// Keeps the newest copy of each day, so that many saves on one day do not push out the
+/// days before.
+fn delete_old(store: &Store) -> AppResult<()> {
+    let all = list(&store.path)?;
+    let mut kept = all.clone();
+    kept.dedup_by_key(|backup| backup.made_at / DAY_MS);
+    kept.truncate(KEEP);
+    for old in all.into_iter().filter(|backup| !kept.contains(backup)) {
         remove(&file(&store.path, old))?;
     }
     Ok(())

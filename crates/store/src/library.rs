@@ -563,6 +563,11 @@ fn refresh_photo(db: &Transaction<'_>, photo: PhotoId, now: DateTime) -> StoreRe
     Ok(())
 }
 
+/// Also hidden ones and those of a folder that was taken off the list.
+pub fn has_photos(db: &Transaction<'_>) -> StoreResult<bool> {
+    Ok(db.query_row("SELECT EXISTS (SELECT 1 FROM photo)", [], |row| row.get(0))?)
+}
+
 pub fn count_photos(db: &Transaction<'_>) -> StoreResult<u32> {
     Ok(
         db.query_row("SELECT count(*) FROM photo WHERE visible = 1", [], |row| {

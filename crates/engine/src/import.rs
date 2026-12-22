@@ -19,6 +19,7 @@ use potoa_core::{
     save::{file_of_work_name, is_work_name},
 };
 use potoa_store::{
+    backup,
     edits::{self, Arrivals},
     library::{self, FileStatus, KnownFile, ProblemStage, ReadFile, SkipReason, Skipped, Stamp, path_key},
 };
@@ -75,6 +76,10 @@ impl Work for Import {
             return Ok(Step::More);
         }
         self.context.store.write(|db| edits::settle(db, &scan.arrivals))?;
+        // The first import makes the first backup: at the start there was nothing to copy.
+        if let Err(error) = backup::make_if_due(&self.context.store) {
+            tracing::warn!(%error, "no backup after an import");
+        }
         Ok(Step::Finished)
     }
 
