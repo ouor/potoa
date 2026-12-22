@@ -29,7 +29,12 @@ function type(text: string) {
   input().dispatchEvent(new InputEvent("input", { bubbles: true }));
   flushSync();
 }
-const settle = () => new Promise((done) => setTimeout(done, 30));
+/** Waits for what bits-ui does after a frame, however busy the machine is. */
+const showsFirst = (text: string) =>
+  vi.waitFor(() => {
+    expect(highlighted()).toHaveLength(1);
+    expect(highlighted()[0]?.textContent).toContain(text);
+  });
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -58,9 +63,7 @@ test("Enter adds the best match, which is highlighted whatever its kind", async 
     data: { items, noPlaces: false },
   });
   type("바다");
-  await settle();
-  expect(highlighted()).toHaveLength(1);
-  expect(highlighted()[0]?.textContent).toContain("12장");
+  await showsFirst("12장");
   press("Enter");
   expect(search.query).toMatchObject({ values: [{ tag: 5, value: 53 }], people: [], dates: [] });
 });
@@ -71,10 +74,9 @@ test("the arrows move what Enter adds", async () => {
     data: { items: [sea, person], noPlaces: false },
   });
   type("바다");
-  await settle();
+  await showsFirst("12장");
   press("ArrowDown");
-  await settle();
-  expect(highlighted()[0]?.textContent).toContain("바다빛");
+  await showsFirst("바다빛");
   press("Enter");
   expect(search.query).toMatchObject({ values: [], people: [1] });
 });
@@ -83,12 +85,13 @@ test("an early Enter waits for the new text and nothing old is highlighted", asy
   const suggest = vi.spyOn(commands, "suggest");
   suggest.mockResolvedValue({ status: "ok", data: { items: [person], noPlaces: false } });
   type("바");
-  await settle();
+  await showsFirst("바다빛");
   suggest.mockResolvedValue({ status: "ok", data: { items: [sea, person], noPlaces: false } });
   type("바다");
   expect(highlighted()).toHaveLength(0);
   press("Enter");
   expect(search.query).toEqual(emptyQuery);
-  await settle();
-  expect(search.query).toMatchObject({ values: [{ tag: 5, value: 53 }], people: [] });
+  await vi.waitFor(() => {
+    expect(search.query).toMatchObject({ values: [{ tag: 5, value: 53 }], people: [] });
+  });
 });
