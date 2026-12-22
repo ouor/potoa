@@ -3,13 +3,13 @@
   import type { Snippet } from "svelte";
   import Button from "./Button.svelte";
 
-  /** Floats at the bottom of its container while something is chosen. */
-  type Props = { count: number; onclear: () => void; children: Snippet; unit?: string };
-  let { count, onclear, children, unit }: Props = $props();
+  /** Floats at the bottom of its container while something is chosen; `what` when not photos. */
+  type Props = { count: number; onclear: () => void; children: Snippet; what?: string };
+  let { count, onclear, children, what }: Props = $props();
 </script>
 
-<div class="selection" role="toolbar" aria-label="고른 사진으로 할 일">
-  <b>{unit ? `${count}${unit}` : photoCount(count)} 선택</b>
+<div class="selection" role="toolbar" aria-label="고른 것으로 할 일">
+  <b>{what ?? photoCount(count)} 선택</b>
   <Button size="s" variant="ghost" onclick={onclear}>선택 해제</Button>
   <div class="actions">{@render children()}</div>
 </div>

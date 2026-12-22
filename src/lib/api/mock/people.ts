@@ -1,34 +1,244 @@
 /** The people screen, and naming faces elsewhere. */
-import { changed, fail, find, ok, photos, type Answers } from "./core";
-import { PEOPLE } from "./library";
-import { scene } from "./scenes";
+import type {
+  ChangeKind,
+  ClusterCard,
+  ClusterId,
+  DateSpan,
+  FaceId,
+  Group,
+  PairSide,
+  FaceStage,
+  PersonId,
+} from "../bindings";
+import { byId, changed, fail, ok, photos, startJob, type Answers } from "./core";
+import { dateOf, PEOPLE, type Photo } from "./library";
+import { jobScene, scene } from "./scenes";
+
+/** Groups of faces without a name. Faces of named people follow from `photo.people`. */
+let clusters = new Map<ClusterId, FaceId[]>();
+const names = PEOPLE;
+let nextId = 1000;
+/** Groups whose question was answered. */
+let asked = new Set<ClusterId>();
+let stage: FaceStage =
+  scene.faces === "off"
+    ? "off"
+    : scene.analyzed === 0
+      ? "notStarted"
+      : jobScene.kind === "faces"
+        ? "running"
+        : "done";
+
+const photoOf = (face: FaceId) => byId.get(Math.floor(face / 10)) as Photo;
+/** Like the detail view: the first faces belong to the people of the photo, in order. */
+const known = (photo: Photo) =>
+  [...photo.people].filter(([, state]) => state !== "unsure").map(([id]) => id);
+
+if (scene.analyzed > 0 && !scene.faces) {
+  const strangers = photos.flatMap((photo) =>
+    photo.picture.faces.slice(known(photo).length).map((_, i) => {
+      return photo.id * 10 + known(photo).length + i;
+    }),
+  );
+  let at = 0;
+  for (let i = 0; i < 91; i++) {
+    const size = i < 27 ? Math.round(286 / (1 + i * 0.35)) : 1 + (i % 2);
+    const faces = strangers.slice(at, at + size);
+    if (faces.length > 0) clusters.set(100 + i, faces);
+    at += size;
+  }
+}
+
+function facesOf(group: Group): FaceId[] {
+  if (group.type === "cluster") return clusters.get(group.id) ?? [];
+  return photos.flatMap((photo) => {
+    const index = known(photo).indexOf(group.id);
+    return index >= 0 && index < photo.picture.faces.length ? [photo.id * 10 + index] : [];
+  });
+}
+
+/** Changes people and groups together, so that one undo takes back both. */
+function regroup(kind: ChangeKind, count: number, touched: Photo[], apply: () => void) {
+  const before = { clusters: new Map(clusters), names: new Map(names), asked };
+  let applied = false;
+  return changed(
+    kind,
+    touched,
+    () => {
+      if (!applied) apply();
+      applied = true;
+    },
+    {
+      count,
+      back: () => {
+        ({ clusters, asked } = before);
+        names.clear();
+        before.names.forEach((name, id) => names.set(id, name));
+      },
+    },
+  );
+}
+
+/** Moves faces out of wherever they are, to a person or a new group. */
+function move(faces: FaceId[], person: PersonId | null, from?: Group) {
+  const moved = new Set(faces);
+  clusters = new Map(
+    [...clusters]
+      .map(([id, some]): [ClusterId, FaceId[]] => [id, some.filter((face) => !moved.has(face))])
+      .filter(([, some]) => some.length > 0),
+  );
+  for (const face of faces) {
+    const photo = photoOf(face);
+    const old = from?.type === "person" ? from.id : known(photo)[face % 10];
+    if (old !== undefined) photo.people.delete(old);
+    if (person !== null) photo.people.set(person, "yes");
+  }
+  if (person === null) clusters.set(nextId++, faces);
+}
+
+const card = ([id, faces]: [ClusterId, FaceId[]]): ClusterCard => ({
+  id,
+  photos: faces.length,
+  cover: faces[0] ?? 0,
+});
+
+const questions = () => [...clusters].filter(([id]) => id < 112 && !asked.has(id));
+
+function span(faces: FaceId[]): DateSpan | null {
+  const dates = faces.flatMap((face) => dateOf(photoOf(face)) ?? []);
+  const source = (["human", "capture", "fileName", "post"] as const).find((name) =>
+    dates.some((date) => date.source === name),
+  );
+  const values = dates.filter((date) => date.source === source).map((d) => d.value.slice(0, 7));
+  values.sort();
+  const [from, to] = [values[0], values.at(-1)];
+  return source && from && to ? { from: { value: from, source }, to } : null;
+}
 
 export const peopleAnswers: Answers = {
-  moveFaces: (faces, target) => {
-    if (target.type !== "person") return fail("notImplemented");
-    const ids = faces.map((face) => Math.floor(face / 10));
-    return changed("people", find(ids), (photo) => photo.people.set(target.id, "yes"));
+  getPeople: () => {
+    const counts = new Map<PersonId, { photos: number; cover: FaceId | null }>();
+    for (const photo of photos) {
+      known(photo).forEach((id, index) => {
+        const entry = counts.get(id) ?? { photos: 0, cover: null };
+        entry.photos++;
+        if (index < photo.picture.faces.length) entry.cover ??= photo.id * 10 + index;
+        counts.set(id, entry);
+      });
+    }
+    const people = [...names].map(([id, name]) => ({
+      id,
+      name,
+      ...(counts.get(id) ?? { photos: 0, cover: null }),
+    }));
+    const cards = [...clusters].map(card).sort((a, b) => b.photos - a.photos);
+    return ok({
+      stage,
+      people: stage === "done" && !scene.faces ? people.sort((a, b) => b.photos - a.photos) : [],
+      unnamed: stage === "done" ? cards.filter((c) => c.photos >= 3) : [],
+      hidden: stage === "done" ? cards.filter((c) => c.photos < 3) : [],
+      questions: stage === "done" ? questions().length : 0,
+    });
+  },
+  startFaces: () => {
+    stage = "running";
+    return startJob("faces", 40, { done: () => (stage = "done") });
+  },
+  getGroup: (group) => {
+    const name = group.type === "person" ? (names.get(group.id) ?? null) : null;
+    if (group.type === "person" ? name === null : !clusters.has(group.id)) return fail("notFound");
+    return ok({
+      name,
+      faces: facesOf(group)
+        .map((face) => ({ face, photo: photoOf(face).id, date: dateOf(photoOf(face)) }))
+        .sort((a, b) => (b.date?.value ?? "").localeCompare(a.date?.value ?? "")),
+    });
+  },
+  nameGroup: (group, name) => {
+    const taken = [...names].find(([id, other]) => {
+      return other === name && !(group.type === "person" && group.id === id);
+    });
+    if (taken) return ok({ type: "taken", by: taken[0] });
+    if (group.type === "person") {
+      names.set(group.id, name);
+      return ok({ type: "named", person: group.id });
+    }
+    const id = Math.max(0, ...names.keys()) + 1;
+    names.set(id, name);
+    move(facesOf(group), id);
+    return ok({ type: "named", person: id });
+  },
+  removeName: (id) => {
+    const faces = facesOf({ type: "person", id });
+    names.delete(id);
+    if (faces.length > 0) move(faces, null, { type: "person", id });
+    for (const photo of photos) photo.people.delete(id);
+    return ok(null);
   },
   createPerson: (name) => {
-    if ([...PEOPLE.values()].includes(name)) return fail("invalidInput", "name");
-    const id = PEOPLE.size + 1;
-    PEOPLE.set(id, name);
+    if ([...names.values()].includes(name)) return fail("invalidInput", "name");
+    const id = Math.max(0, ...names.keys()) + 1;
+    names.set(id, name);
     return ok(id);
   },
-  getPeople: () => {
-    const inPhotos = (id: number) => photos.filter((p) => p.people.has(id));
-    const people = [...PEOPLE].map(([id, name]) => {
-      const found = inPhotos(id);
-      const cover = found.find((p) => p.picture.faces.length > 0);
-      return { id, name, photos: found.length, cover: cover ? cover.id * 10 : null };
+  mergeGroups: (groups, keep) => {
+    const people = groups.flatMap((group) => (group.type === "person" ? [group.id] : []));
+    const target = keep ?? people[0] ?? null;
+    const faces = groups.flatMap(facesOf);
+    const touched = photos.filter((p) => people.some((id) => p.people.has(id)));
+    const all = [...new Set([...touched, ...faces.map(photoOf)])];
+    return regroup("merge", groups.length, all, () => {
+      move(
+        groups
+          .filter((group) => target === null || group.type === "cluster")
+          .flatMap((group) => facesOf(group)),
+        target,
+      );
+      if (target === null) return;
+      for (const id of people.filter((other) => other !== target)) {
+        for (const photo of touched) {
+          if (photo.people.delete(id)) photo.people.set(target, "yes");
+        }
+        names.delete(id);
+      }
     });
-    const strangers = photos.filter((p) => p.picture.faces.length > 0).slice(0, 27);
-    return ok({
-      stage: scene.analyzed > 0 ? "done" : "notStarted",
-      people: people.sort((a, b) => b.photos - a.photos),
-      unnamed: strangers.map((p, i) => ({ id: 200 + i, photos: 80 - i * 2, cover: p.id * 10 })),
-      hidden: [],
-      questions: strangers.length > 0 ? 4 : 0,
+  },
+  moveFaces: (faces, target) => {
+    const touched = [...new Set(faces.map(photoOf))];
+    return regroup("split", faces.length, touched, () => {
+      let person = target.type === "person" ? target.id : null;
+      if (target.type === "newPerson") {
+        person = Math.max(0, ...names.keys()) + 1;
+        names.set(person, target.name);
+      }
+      move(faces, person);
     });
+  },
+  nextPairQuestion: () => {
+    const [found] = questions();
+    const [person] = [...names].filter(([id]) => facesOf({ type: "person", id }).length > 0);
+    if (!found || !person) return ok(null);
+    const side = (cluster: ClusterId, name: string | null, faces: FaceId[]): PairSide => ({
+      cluster,
+      name,
+      photos: faces.length,
+      faces: faces.slice(0, 4),
+      dates: span(faces),
+    });
+    const sides: [PairSide, PairSide] = [
+      side(1, person[1], facesOf({ type: "person", id: person[0] })),
+      side(found[0], null, found[1]),
+    ];
+    const strong = sides.every((s) => s.dates && s.dates.from.source !== "post");
+    return ok({ sides, yearsApart: strong && found[0] % 2 === 0 ? 3 : null });
+  },
+  answerPairQuestion: ([, cluster], answer) => {
+    const faces = clusters.get(cluster) ?? [];
+    const [person] = names.keys();
+    const outcome = regroup("pairAnswer", 1, faces.map(photoOf), () => {
+      if (answer === "same" && person !== undefined) move(faces, person);
+    });
+    asked = new Set([...asked, cluster]);
+    return outcome;
   },
 };

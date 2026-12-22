@@ -16,6 +16,8 @@ export type LibraryScene = {
   editQuestions?: number;
   /** The second folder is on a drive that is not there. */
   disconnected?: boolean;
+  /** Grouping faces is off, or no photo has a face. */
+  faces?: "off" | "none";
   /** `searchPhotos` fails. */
   broken?: boolean;
 };
@@ -39,6 +41,8 @@ export const LIBRARY_SCENES = {
   notices: { ...usual, label: "연결 끊김, 편집 질문", disconnected: true, editQuestions: 6 },
   fresh: { ...usual, label: "아직 분석 안 함", analyzed: 0 },
   few: { ...usual, label: "사진 40장", photos: 40 },
+  facesoff: { ...usual, label: "사람 묶기 꺼짐", faces: "off" },
+  nofaces: { ...usual, label: "얼굴 없음", faces: "none" },
   broken: { ...usual, label: "불러오기 오류", broken: true },
 } satisfies Record<string, LibraryScene>;
 

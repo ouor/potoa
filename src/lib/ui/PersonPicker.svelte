@@ -16,6 +16,8 @@
     /** People not to offer. */
     without?: PersonId[];
     onpick: (person: { id: PersonId; name: string }) => void;
+    /** Makes the new person together with the change, so that one undo takes back both. */
+    oncreate?: (name: string) => void;
     trigger: Snippet<[props: Record<string, unknown>]>;
   };
   let {
@@ -24,6 +26,7 @@
     creates = true,
     without = [],
     onpick,
+    oncreate,
     trigger,
   }: Props = $props();
 
@@ -50,6 +53,10 @@
 
   async function create() {
     const wanted = name;
+    if (oncreate) {
+      open = false;
+      return oncreate(wanted);
+    }
     const id = await attempt(commands.createPerson(wanted));
     if (id !== undefined) pick({ id, name: wanted });
   }
