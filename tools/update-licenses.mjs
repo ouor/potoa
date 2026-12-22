@@ -1,17 +1,25 @@
 // Writes crates/engine/src/licenses.json: the license texts of all Rust crates and npm
 // packages inside the app, and of the programs and models in .local (tools/dev-assets.ps1).
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 const VENDOR = "target/license-sources";
+const OWN_COPIES = "crates/assets/licenses";
 const ASSETS = process.env.POTOA_DEV_ASSETS ?? ".local";
-/** Asset names as in crates/assets/assets.json. The others only name their web page. */
-const ASSET_FILES = {
-  ExifTool: "bin/exiftool/exiftool-13.70_64/exiftool_files/LICENSE",
-  "ONNX Runtime": "bin/onnxruntime/LICENSE",
+const LIST = JSON.parse(readFileSync("crates/assets/assets.json", "utf8"));
+/** Where the license text of a program or model is. The others only name their web page. */
+const ASSET_TEXTS = {
+  // Its own and those of the libraries inside, as the program itself lists them.
+  llamaServer: (path) =>
+    execFileSync(join(dirname(path), "llama.exe"), ["licenses"], { encoding: "utf8" }),
+  exifTool: (path) => readFileSync(join(dirname(path), "exiftool_files/LICENSE"), "utf8"),
+  onnxRuntime: (path) =>
+    ["LICENSE", "ThirdPartyNotices.txt"]
+      .map((file) => readFileSync(join(dirname(path), file), "utf8").trim())
+      .join("\n\n---\n\n"),
+  faceDetector: () => ownCopy("yunet"),
 };
-const APACHE_ASSETS = ["SFace", "Qwen3.5-2B Q4_K_M"];
 
 const texts = [];
 const packages = [];
@@ -31,8 +39,14 @@ function licenseText(folder) {
   return files.join("\n\n---\n\n");
 }
 
+/** For those that must come with their text but whose package lacks it. */
+function ownCopy(name) {
+  const file = join(OWN_COPIES, `${name}.txt`);
+  return existsSync(file) ? readFileSync(file, "utf8") : "";
+}
+
 function addPackage(name, version, license, folder) {
-  const text = licenseText(folder);
+  const text = licenseText(folder) || ownCopy(name);
   if (!text) withoutText.push(`${name} ${version} (${license})`);
   add(name, version, license, text || license);
 }
@@ -81,15 +95,18 @@ function addNpmPackages() {
 }
 
 function addAssets() {
-  for (const [name, file] of Object.entries(ASSET_FILES)) {
-    const path = join(ASSETS, file);
-    if (!existsSync(path)) throw new Error(`${name} is not installed`);
-    add(name, "", "", readFileSync(path, "utf8"));
-  }
   const apache = texts.find(
     (text) => /^Apache License\s+Version 2\.0/.test(text) && !text.includes("\n---\n"),
   );
-  for (const name of APACHE_ASSETS) add(name, "", "", apache);
+  for (const { id, name, license, path } of LIST) {
+    const file = join(ASSETS, path);
+    if (ASSET_TEXTS[id]) {
+      if (!existsSync(file)) throw new Error(`${name} is not installed: tools/dev-assets.ps1`);
+      add(name, "", "", ASSET_TEXTS[id](file));
+    } else if (license === "Apache-2.0") {
+      add(name, "", "", apache);
+    }
+  }
 }
 
 addCrates();
