@@ -1,7 +1,7 @@
 //! The log file. Two runs are kept: `potoa.log` and `potoa.previous.log`.
 //!
 //! Never log paths, file names, tag values, people, accounts, places or searches: ids,
-//! counts, codes and durations are enough (PRD 2, privacy).
+//! counts, codes and durations are enough (PRD SET-7).
 
 use std::{
     fs, io,

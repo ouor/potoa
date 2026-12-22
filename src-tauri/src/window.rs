@@ -13,7 +13,7 @@ const LABEL: &str = "main";
 
 /// The first line repeats wry's defaults, which are lost when arguments are given. The
 /// rest keeps the browser engine off the internet: the app loads nothing from outside.
-/// Edge's account component ignores it, see ARCHITECTURE.md 10.
+/// Edge's account component ignores it, see ARCHITECTURE.md 7.
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
     --disable-background-networking --disable-component-update --disable-domain-reliability --no-pings \
     --proxy-server=http://127.0.0.1:9 --proxy-bypass-list=localhost;*.localhost";

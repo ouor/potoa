@@ -65,7 +65,7 @@ impl Embedding {
     }
 }
 
-/// Cosine similarities, chosen with children of COCO and adults of LFW (docs/dev/core/people.md).
+/// Cosine similarities, chosen with children of COCO and adults of LFW (tools/model-bench/face_bench.py).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GroupingScores {
     pub join: f32,
