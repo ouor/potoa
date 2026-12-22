@@ -587,3 +587,74 @@ fn advance(shared: &Shared, lane: Lane, opened: &mut Option<Opened>, chosen: &Ch
     shared.set_progress(job, current.work.progress())?;
     Ok(step)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(kinds: &[JobKind]) -> State {
+        let jobs = kinds.iter().enumerate().map(|(index, &kind)| Entry {
+            id: JobId(index as u32),
+            kind,
+            scope: String::new(),
+            wish: Wish::Run,
+            mode: ResumeMode::Normal,
+            started: false,
+            total: None,
+            progress: Progress::default(),
+            problem: None,
+        });
+        State {
+            jobs: jobs.collect(),
+            running: [None; 2],
+            requests: VecDeque::new(),
+            closing: false,
+            model_used: false,
+            jobs_event: None,
+            library_event: None,
+        }
+    }
+
+    /// The kinds that the AI and the CPU lane would work on.
+    fn chosen(state: &State) -> [Option<JobKind>; 2] {
+        LANES.map(|lane| {
+            let job = state.choose(lane)?;
+            state
+                .jobs
+                .iter()
+                .find(|entry| entry.id == job)
+                .map(|entry| entry.kind)
+        })
+    }
+
+    fn run(state: &mut State, lane: Lane, job: u32) {
+        state.running[lane as usize] = Some(Running {
+            job: JobId(job),
+            preparing: false,
+        });
+    }
+
+    #[test]
+    fn faces_and_imports_wait_for_a_trial_but_not_for_tags() {
+        use JobKind::*;
+        assert_eq!(chosen(&state(&[Import, Faces, Tags])), [Some(Tags), Some(Faces)]);
+        assert_eq!(chosen(&state(&[Import, Faces, Tags, Trial])), [Some(Trial), None]);
+        let mut paused = state(&[Faces, Trial]);
+        paused.jobs[1].wish = Wish::Pause;
+        assert_eq!(chosen(&paused), [None, Some(Faces)]);
+    }
+
+    #[test]
+    fn a_save_waits_for_the_step_of_the_ai_and_then_runs_alone() {
+        use JobKind::*;
+        let mut state = state(&[Tags, Import, Save]);
+        run(&mut state, Lane::Ai, 0);
+        assert_eq!(chosen(&state), [None, None]);
+        state.running[Lane::Ai as usize] = None;
+        assert_eq!(chosen(&state), [None, Some(Save)]);
+        // Cancelled, but still at its last file.
+        run(&mut state, Lane::Cpu, 2);
+        state.jobs.pop();
+        assert_eq!(chosen(&state), [None, Some(Import)]);
+    }
+}
