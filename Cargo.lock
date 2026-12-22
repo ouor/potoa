@@ -2955,6 +2955,7 @@ name = "potoa-testkit"
 version = "0.1.0"
 dependencies = [
  "potoa-core",
+ "serde_json",
 ]
 
 [[package]]

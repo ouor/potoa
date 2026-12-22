@@ -7,9 +7,10 @@ use potoa_core::{
     date::{DatePrecision, PartialDate},
     photo::{ContentHash, Coordinates, Fingerprint, Orientation, PhotoFormat},
     ports::FileMetadata,
+    save::JpegBlocks,
 };
 
-use crate::tags::{CAPTION, DESCRIPTION, KEYWORDS, SUBJECT, Tags, XP_KEYWORDS};
+use crate::tags::{CAPTION, DESCRIPTION, DIGEST, IPTC, KEYWORDS, SUBJECT, Tags, XP_KEYWORDS};
 
 const HASH: &str = "File:ImageDataHash";
 const SIZE: &str = "Composite:ImageSize";
@@ -49,6 +50,30 @@ pub fn arguments() -> impl Iterator<Item = String> {
         .chain(CAPTURED)
         .map(|tag| format!("-{tag}"));
     options.into_iter().chain(field_arguments()).chain(tags)
+}
+
+/// The IPTC block with everything in it, and what Photoshop noted about it.
+pub fn iptc_arguments() -> impl Iterator<Item = String> {
+    [
+        "-b",
+        "-IPTC:All",
+        "-IPTC",
+        "-Photoshop:IPTCDigest",
+        "-File:CurrentIPTCDigest",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+}
+
+/// From tags that were read with [`iptc_arguments`].
+pub fn iptc_block(tags: &Tags) -> JpegBlocks {
+    let text = |name| tags.text(name).map(str::to_owned);
+    JpegBlocks {
+        // Some files have an empty block, which ExifTool cannot write.
+        iptc: text(IPTC).filter(|block| !block.is_empty()),
+        iptc_digest: text(DIGEST),
+        has_broken_xmp: false,
+    }
 }
 
 pub fn metadata(path: &Path, tags: &Tags) -> AppResult<FileMetadata> {
@@ -166,7 +191,8 @@ mod tests {
     fn places_without_a_fix_are_no_places() {
         let at = |latitude: &str, longitude: &str| {
             let json = format!(r#"[{{"a": "{latitude}", "b": "{longitude}"}}]"#);
-            coordinates(&Tags::parse(json.as_bytes()).unwrap(), ["a", "b"])
+            let [tags] = Tags::parse(json.as_bytes()).unwrap();
+            coordinates(&tags, ["a", "b"])
         };
         assert!(at("37.5", "-127").is_some());
         assert!(at("0", "0").is_none());

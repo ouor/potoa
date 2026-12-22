@@ -4,7 +4,7 @@ use potoa_core::{ErrorCode, ports::FileSystem};
 use potoa_platform::WindowsFiles;
 
 #[test]
-fn replacing_keeps_the_creation_time_and_leaves_no_files() {
+fn replacing_keeps_the_creation_time_and_the_old_file() {
     let folder = tempfile::tempdir().unwrap();
     // Longer than MAX_PATH, with Korean names.
     let deep = folder.path().join("가".repeat(120)).join("나".repeat(120));
@@ -19,7 +19,8 @@ fn replacing_keeps_the_creation_time_and_leaves_no_files() {
 
     assert_eq!(fs::read_to_string(&original).unwrap(), "new");
     assert_eq!(fs::metadata(&original).unwrap().created().unwrap(), created);
-    assert_eq!(fs::read_dir(&deep).unwrap().count(), 1);
+    assert_eq!(fs::read_to_string(&backup).unwrap(), "old");
+    assert_eq!(fs::read_dir(&deep).unwrap().count(), 2);
 }
 
 #[test]

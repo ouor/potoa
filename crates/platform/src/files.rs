@@ -53,8 +53,7 @@ impl FileSystem for WindowsFiles {
                 ptr::null(),
             )
         };
-        check(ok)?;
-        fs::remove_file(backup).map_err(|e| AppError::io(&e))
+        check(ok)
     }
 
     fn move_new(&self, from: &Path, to: &Path) -> AppResult<()> {

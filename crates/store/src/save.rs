@@ -6,7 +6,7 @@ use potoa_core::{
     ErrorCode,
     ids::{FileId, JobId, PhotoId, SaveRunId},
     photo::PhotoFormat,
-    save::{SaveOptions, WritableFields},
+    save::{JpegBlocks, SaveOptions, WritableFields},
 };
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -208,6 +208,7 @@ impl Words for Step {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Before {
     pub fields: WritableFields,
+    pub blocks: Option<JpegBlocks>,
     pub written: BTreeSet<String>,
     /// `None`: a sidecar that did not exist.
     pub hash: Option<String>,
@@ -334,12 +335,16 @@ pub fn open_job(db: &Transaction<'_>, run: SaveRunId) -> StoreResult<Option<JobI
         .optional()?)
 }
 
-/// Files that failed or could not be written get another chance.
+/// About the file itself, so that every other try ends the same way.
+const FINAL: [ErrorCode; 2] = [ErrorCode::FormatUnsupported, ErrorCode::FileCorrupt];
+
+/// Files that failed or could not be written get another chance if it can help.
 pub fn plan_again(db: &Transaction<'_>, run: SaveRunId) -> StoreResult<usize> {
+    let [one, other] = FINAL.map(ErrorCode::name);
     Ok(db.execute(
         "UPDATE save_item SET step = 'planned', code = NULL
-         WHERE run_id = ?1 AND (step = 'failed' OR step = 'skipped' AND code IS NOT NULL)",
-        [run.0],
+         WHERE run_id = ?1 AND step IN ('failed', 'skipped') AND code NOT IN (?2, ?3)",
+        params![run.0, one, other],
     )?)
 }
 
@@ -371,13 +376,19 @@ fn read_item(row: &Row<'_>) -> StoreResult<Item> {
     })
 }
 
-/// The next file of the run in this step, after the file `after`.
-pub fn next(db: &Transaction<'_>, run: SaveRunId, step: Step, after: FileId) -> StoreResult<Option<Item>> {
+/// The next files of the run in this step, after the file `after`.
+pub fn next(
+    db: &Transaction<'_>,
+    run: SaveRunId,
+    step: Step,
+    after: FileId,
+    most: usize,
+) -> StoreResult<Vec<Item>> {
     let sql =
-        format!("{ITEM} WHERE i.run_id = ?1 AND i.file_id > ?2 AND i.step = ?3 ORDER BY i.file_id LIMIT 1");
+        format!("{ITEM} WHERE i.run_id = ?1 AND i.file_id > ?2 AND i.step = ?3 ORDER BY i.file_id LIMIT ?4");
     let mut statement = db.prepare_cached(&sql)?;
-    let mut rows = statement.query(params![run.0, after.0, Db(step)])?;
-    rows.next()?.map(read_item).transpose()
+    let rows = statement.query_and_then(params![run.0, after.0, Db(step), most as i64], read_item)?;
+    rows.collect()
 }
 
 pub fn count(db: &Transaction<'_>, run: SaveRunId, step: Step) -> StoreResult<u32> {
@@ -507,7 +518,20 @@ pub struct RunRow {
     /// Files of the run that still are as it left them.
     pub in_effect: u32,
     pub captions_too_long: u32,
+    /// Files the run did not come to.
+    pub not_reached: u32,
     pub problems: Vec<Problem>,
+}
+
+impl RunRow {
+    /// Files that [`plan_again`] and the job after it would try.
+    pub fn retryable(&self) -> u32 {
+        let again = |problem: &&Problem| {
+            let is_open = matches!(problem.step, Step::Failed | Step::Skipped | Step::Replacing);
+            is_open && !FINAL.contains(&problem.code)
+        };
+        self.not_reached + self.problems.iter().filter(again).count() as u32
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -526,7 +550,7 @@ pub fn runs(db: &Transaction<'_>) -> StoreResult<Vec<RunRow>> {
                  OR i.step = 'skipped' AND i.code IS NULL),
              total(i.step = 'restored'), total(i.step IN ('saved', 'restoring')),
              total(i.step = 'saved' AND json_extract(i.after, '$.caption_too_long')),
-             r.ended_at
+             r.ended_at, total(i.step = 'planned')
          FROM save_run r LEFT JOIN save_item i ON i.run_id = r.id
          GROUP BY r.id ORDER BY r.id DESC",
     )?;
@@ -557,6 +581,7 @@ pub fn runs(db: &Transaction<'_>) -> StoreResult<Vec<RunRow>> {
             restored: count(7)?,
             in_effect: count(8)?,
             captions_too_long: count(9)?,
+            not_reached: count(11)?,
             problems: problems.collect::<Result<_, _>>()?,
         })
     })?;

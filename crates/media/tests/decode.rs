@@ -7,7 +7,7 @@ use potoa_core::{
     AppError, AppResult, ErrorCode,
     photo::{Orientation, PhotoFormat},
     ports::{FileMetadata, MetadataTool, PhotoDecoder, RgbImage},
-    save::WritableFields,
+    save::{JpegBlocks, WritableFields},
 };
 use potoa_media::{Decoder, heic_decoders};
 
@@ -21,10 +21,14 @@ impl MetadataTool for Previews {
     fn read_fields(&self, _: &Path) -> AppResult<WritableFields> {
         Err(AppError::not_implemented("test"))
     }
-    fn write_copy(&self, _: &Path, _: &Path, _: &WritableFields) -> AppResult<()> {
+    fn read_original(&self, _: &Path) -> AppResult<(WritableFields, Option<JpegBlocks>)> {
         Err(AppError::not_implemented("test"))
     }
-    fn verify_copy(&self, _: &Path, _: &Path, _: &WritableFields) -> AppResult<()> {
+
+    fn write_copy(&self, _: &Path, _: &Path, _: &WritableFields, _: Option<&JpegBlocks>) -> AppResult<()> {
+        Err(AppError::not_implemented("test"))
+    }
+    fn verify_copy(&self, _: &Path, _: &Path, _: &WritableFields, _: Option<&JpegBlocks>) -> AppResult<()> {
         Err(AppError::not_implemented("test"))
     }
     fn create_sidecar(&self, _: &Path, _: &WritableFields) -> AppResult<()> {

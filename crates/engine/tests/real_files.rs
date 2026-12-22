@@ -301,7 +301,7 @@ fn real_photos_come_in_once_and_keep_their_identity() {
         ..WritableFields::default()
     };
     let copy = app.folder.path().join("copy.jpg");
-    tool.write_copy(&tagged, &copy, &fields).unwrap();
+    tool.write_copy(&tagged, &copy, &fields, None).unwrap();
     fs::rename(&copy, &tagged).unwrap();
     fs::rename(&renamed, app.photos().join("다른 이름.jpg")).unwrap();
     time("two changes", &|| {

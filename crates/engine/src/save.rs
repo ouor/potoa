@@ -88,6 +88,9 @@ pub struct SaveRun {
     pub saved: u32,
     pub skipped: Vec<BlockedFile>,
     pub failed: Vec<BlockedFile>,
+    /// Files that `retry_save` would try: not reached, or stopped by something that can
+    /// pass. 0 when this run cannot be tried again.
+    pub retryable: u32,
     /// JPEGs whose description is too long for IPTC, so that only XMP has the new one.
     pub long_descriptions: u32,
     pub restored: u32,
@@ -201,11 +204,11 @@ impl Engine {
             })
     }
 
-    /// Tries the files again that failed, were skipped or were not reached. Only for the
-    /// newest run: an older one would undo what came after it.
+    /// Tries the `retryable` files again. Only for the newest run: an older one would undo
+    /// what came after it.
     pub fn retry_save(&self, run: SaveRunId) -> AppResult<JobId> {
         let newest = self.runs()?.into_iter().next().ok_or_else(changed)?;
-        if newest.id != run || newest.status != RunStatus::Done {
+        if newest.id != run || newest.status != RunStatus::Done || newest.retryable() == 0 {
             return Err(changed());
         }
         self.context.store.write(|db| {
@@ -219,10 +222,12 @@ impl Engine {
     pub fn list_save_runs(&self) -> AppResult<Vec<SaveRun>> {
         let runs = self.runs()?;
         let restorable = restorable(&runs);
+        let newest = runs.first().map(|run| run.id);
         runs.into_iter()
             .map(|run| {
                 let can_restore = Some(run.id) == restorable;
-                describe(run, can_restore)
+                let can_retry = Some(run.id) == newest && run.status == RunStatus::Done;
+                describe(run, can_restore, can_retry)
             })
             .collect()
     }
@@ -321,7 +326,7 @@ fn restorable(runs: &[RunRow]) -> Option<SaveRunId> {
     (newest.status == RunStatus::Done).then_some(newest.id)
 }
 
-fn describe(run: RunRow, can_restore: bool) -> AppResult<SaveRun> {
+fn describe(run: RunRow, can_restore: bool, can_retry: bool) -> AppResult<SaveRun> {
     let problems = |wanted: fn(Step) -> bool| -> Vec<BlockedFile> {
         let fitting = run.problems.iter().filter(|problem| wanted(problem.step));
         fitting
@@ -349,6 +354,7 @@ fn describe(run: RunRow, can_restore: bool) -> AppResult<SaveRun> {
         saved: run.saved,
         skipped: problems(|step| step == Step::Skipped),
         failed: problems(|step| matches!(step, Step::Failed | Step::Replacing)),
+        retryable: if can_retry { run.retryable() } else { 0 },
         long_descriptions: run.captions_too_long,
         restored: run.restored,
         restored_at: run.ended_at.filter(|_| run.status == RunStatus::Restored),

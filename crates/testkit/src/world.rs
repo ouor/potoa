@@ -16,7 +16,7 @@ use potoa_core::{
         AssetId, AssetInfo, AssetStore, DetectedFace, FaceAnalyzer, FaceBox, FileMetadata, FileStat,
         FileSystem, MetadataTool, PhotoDecoder, Power, RgbImage,
     },
-    save::WritableFields,
+    save::{JpegBlocks, WritableFields},
 };
 
 /// Decodes `<number>.jpg` to one pixel that holds the number, unless told to fail.
@@ -200,11 +200,15 @@ impl MetadataTool for FakeWorld {
         unused()
     }
 
-    fn write_copy(&self, _: &Path, _: &Path, _: &WritableFields) -> AppResult<()> {
+    fn read_original(&self, _: &Path) -> AppResult<(WritableFields, Option<JpegBlocks>)> {
         unused()
     }
 
-    fn verify_copy(&self, _: &Path, _: &Path, _: &WritableFields) -> AppResult<()> {
+    fn write_copy(&self, _: &Path, _: &Path, _: &WritableFields, _: Option<&JpegBlocks>) -> AppResult<()> {
+        unused()
+    }
+
+    fn verify_copy(&self, _: &Path, _: &Path, _: &WritableFields, _: Option<&JpegBlocks>) -> AppResult<()> {
         unused()
     }
 

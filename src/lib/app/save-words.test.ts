@@ -14,6 +14,7 @@ const run = (change: Partial<SaveRun>): SaveRun => ({
   saved: 100,
   skipped: [],
   failed: [],
+  retryable: 0,
   longDescriptions: 0,
   restored: 0,
   restoredAt: null,

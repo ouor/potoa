@@ -1,4 +1,5 @@
-//! Changing files one by one, and putting them right after a crash.
+//! Changing files a few at a time, and putting them right after a crash. The files do not
+//! share anything: each goes through all steps in order on its own thread.
 //!
 //! The database always knows more than the disk: a file is marked as being replaced, with
 //! the hashes of its old and its new content, before it is. So whatever is found after a
@@ -6,8 +7,9 @@
 
 use std::{
     fs, io,
+    panic::resume_unwind,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
     thread,
     time::{Duration, Instant},
 };
@@ -33,6 +35,12 @@ pub(crate) struct Scope {
     pub run: SaveRunId,
 }
 
+/// Most of the time goes into ExifTool, one process for each. More than three files at a
+/// time would take the PC away from its user.
+const AT_ONCE: usize = 3;
+/// Enough to keep all threads busy, and few enough to pause soon.
+const PER_STEP: usize = 12;
+
 pub(crate) struct FileWork {
     context: Arc<Context>,
     run: SaveRunId,
@@ -42,6 +50,7 @@ pub(crate) struct FileWork {
     last: FileId,
     left: u32,
     done: u32,
+    pub per_step: usize,
     started: Instant,
 }
 
@@ -61,6 +70,7 @@ impl FileWork {
             last: FileId(0),
             left,
             done: 0,
+            per_step: PER_STEP,
             started: Instant::now(),
         })
     }
@@ -91,8 +101,11 @@ impl Work for FileWork {
 
     fn step(&mut self) -> AppResult<jobs::Step> {
         let (run, step, last) = (self.run, from(self.restoring), self.last);
-        let next = self.context.store.read(|db| rows::next(db, run, step, last))?;
-        let Some(mut item) = next else {
+        let items = self
+            .context
+            .store
+            .read(|db| rows::next(db, run, step, last, self.per_step))?;
+        let Some(new_last) = items.last().map(|item| item.file) else {
             self.set_status(if self.restoring {
                 RunStatus::Restored
             } else {
@@ -101,14 +114,31 @@ impl Work for FileWork {
             self.context.events.emit(Event::LibraryChanged);
             return Ok(jobs::Step::Finished);
         };
-        if self.restoring {
-            restore(&self.context, &mut item)?;
-        } else {
-            save(&self.context, &mut item, self.options)?;
-        }
-        self.last = item.file;
-        self.left = self.left.saturating_sub(1);
-        self.done += 1;
+        let (context, options, restoring) = (&*self.context, self.options, self.restoring);
+        let change = |item: &mut Item| {
+            if restoring {
+                restore(context, item)
+            } else {
+                save(context, item, options)
+            }
+        };
+        let count = items.len() as u32;
+        let waiting = Mutex::new(items);
+        let next = || waiting.lock().unwrap_or_else(PoisonError::into_inner).pop();
+        let work = || {
+            while let Some(mut item) = next() {
+                change(&mut item).inspect_err(|_| while next().is_some() {})?;
+            }
+            Ok(())
+        };
+        thread::scope(|scope| {
+            let threads = [(); AT_ONCE].map(|()| scope.spawn(work));
+            let ends = threads.map(|thread| thread.join().unwrap_or_else(|panic| resume_unwind(panic)));
+            ends.into_iter().collect::<AppResult<()>>()
+        })?;
+        self.last = new_last;
+        self.left = self.left.saturating_sub(count);
+        self.done += count;
         Ok(jobs::Step::More)
     }
 
@@ -161,12 +191,12 @@ fn save(context: &Context, item: &mut Item, options: SaveOptions) -> AppResult<(
 fn write_words(context: &Context, item: &mut Item, options: SaveOptions) -> AppResult<()> {
     let path = PathBuf::from(&item.path);
     let written = context.store.read(|db| rows::written(db, item.file))?;
-    let (before, fields) = look(context, item, &path)?;
+    let before = look(context, item, &path)?;
     // Planned again, because other programs may have changed the file since the preview.
     // The words stay those the user saw.
     let plan = plan(&SaveInput {
         format: item.format,
-        current: &fields,
+        current: &before.fields,
         written_by_app: &written,
         wanted: &item.after.wanted,
         google_description: options.google_description,
@@ -179,11 +209,8 @@ fn write_words(context: &Context, item: &mut Item, options: SaveOptions) -> AppR
             rows::put(db, item)
         })?);
     };
-    item.before = Before {
-        written,
-        fields,
-        ..before
-    };
+    refuse_backup(item)?;
+    item.before = Before { written, ..before };
     item.after = After {
         wanted: std::mem::take(&mut item.after.wanted),
         fields: plan.target,
@@ -195,27 +222,15 @@ fn write_words(context: &Context, item: &mut Item, options: SaveOptions) -> AppR
     put(context, item)?;
 
     let temp = temp_path(item);
-    if item.is_new_file() {
-        let metadata = &context.ports.metadata;
-        metadata.create_sidecar(&temp, &item.after.fields)?;
-        if metadata.read_fields(&temp)? != item.after.fields {
-            return Err(AppError::new(
-                ErrorCode::FormatUnsupported,
-                "the sidecar is wrong",
-            ));
-        }
-    } else {
-        make_copy(context, item, &path, &temp, &item.after.fields)?;
-    }
-    item.saved_hash = Some(finished_hash(context, &temp)?);
+    item.saved_hash = Some(finish_new_file(context, item, &path, &temp)?);
     put(context, item)?;
     let old = item.before.hash.clone();
-    replace(context, item, &path, &temp, old.as_deref())?;
-    complete(context, item)
+    swap(context, item, old.as_deref(), Some(&temp))?;
+    settle(context, item)
 }
 
 /// The file as it is, before anything is done to it.
-fn look(context: &Context, item: &Item, path: &Path) -> AppResult<(Before, WritableFields)> {
+fn look(context: &Context, item: &Item, path: &Path) -> AppResult<Before> {
     let files = &context.ports.files;
     if !has_folder(path) {
         return Err(AppError::new(ErrorCode::FolderDisconnected, "no folder"));
@@ -226,12 +241,15 @@ fn look(context: &Context, item: &Item, path: &Path) -> AppResult<(Before, Writa
         }
         found => writable(found?)?,
     };
-    let before = Before {
-        hash: Some(files.sha256(path)?),
+    let hash = files.sha256(path)?;
+    let (fields, blocks) = context.ports.metadata.read_original(path)?;
+    Ok(Before {
+        fields,
+        blocks,
+        hash: Some(hash),
         modified_ns: stamp(&found).modified_ns,
         ..Default::default()
-    };
-    Ok((before, context.ports.metadata.read_fields(path)?))
+    })
 }
 
 // Restoring -----------------------------------------------------------------
@@ -271,39 +289,72 @@ fn take_back(context: &Context, item: &mut Item) -> AppResult<()> {
     if Some(files.sha256(&path)?) != saved {
         return Err(AppError::new(ErrorCode::FileChanged, "by another program"));
     }
+    refuse_backup(item)?;
     item.restored_hash = None;
     item.step = Step::Restoring;
     put(context, item)?;
-    if item.is_new_file() {
-        remove(&path)?;
-        return complete(context, item);
+    let temp = (!item.is_new_file()).then(|| temp_path(item));
+    if let Some(temp) = &temp {
+        item.restored_hash = Some(finish_new_file(context, item, &path, temp)?);
+        put(context, item)?;
     }
-    let temp = temp_path(item);
-    make_copy(context, item, &path, &temp, &item.before.fields)?;
-    item.restored_hash = Some(finished_hash(context, &temp)?);
-    put(context, item)?;
-    replace(context, item, &path, &temp, saved.as_deref())?;
-    complete(context, item)
+    swap(context, item, saved.as_deref(), temp.as_deref())?;
+    settle(context, item)
 }
 
 // Both ----------------------------------------------------------------------
 
-/// A verified copy of `path` with other fields and the same dates.
-fn make_copy(
-    context: &Context,
-    item: &Item,
-    path: &Path,
-    temp: &Path,
-    fields: &WritableFields,
-) -> AppResult<()> {
+/// Makes the file that takes the place of `path`, checks it and writes it through to the
+/// disk. Returns its hash.
+fn finish_new_file(context: &Context, item: &Item, path: &Path, temp: &Path) -> AppResult<String> {
+    let make = || {
+        if item.is_new_file() {
+            make_sidecar(context, temp, &item.after.fields)?;
+        } else {
+            make_copy(context, item, path, temp)?;
+        }
+        patiently(HELD, || context.ports.files.flush(temp))?;
+        context.ports.files.sha256(temp)
+    };
     check_space(context, path)?;
+    make().map_err(|error| match error.code {
+        ErrorCode::DiskFull => {
+            let folder = path.parent().unwrap_or(path);
+            AppError::disk_full(DiskShortage::at(folder, None), error.detail)
+        }
+        // ExifTool does not tell a full drive from a damaged photo.
+        ErrorCode::FileCorrupt => check_space(context, path).err().unwrap_or(error),
+        _ => error,
+    })
+}
+
+fn make_sidecar(context: &Context, temp: &Path, fields: &WritableFields) -> AppResult<()> {
+    let metadata = &context.ports.metadata;
+    metadata.create_sidecar(temp, fields)?;
+    if metadata.read_fields(temp)? != *fields {
+        return Err(AppError::new(
+            ErrorCode::FormatUnsupported,
+            "the sidecar is wrong",
+        ));
+    }
+    Ok(())
+}
+
+/// A verified copy of `path` with the fields of before or after the save and the same
+/// dates.
+fn make_copy(context: &Context, item: &Item, path: &Path, temp: &Path) -> AppResult<()> {
+    let (fields, blocks) = if item.step == Step::Restoring {
+        (&item.before.fields, item.before.blocks.as_ref())
+    } else {
+        (&item.after.fields, None)
+    };
     let metadata = &context.ports.metadata;
     // `Internal`: ExifTool itself died.
     patiently(&[ErrorCode::FileInUse, ErrorCode::Internal], || {
         remove_leftovers(temp)?;
-        metadata.write_copy(path, temp, fields)
+        metadata.write_copy(path, temp, fields, blocks)
     })?;
-    metadata.verify_copy(path, temp, fields)?;
+    metadata.verify_copy(path, temp, fields, blocks)?;
     let set_time = || {
         let file = fs::OpenOptions::new().write(true).open(temp)?;
         file.set_modified(from_ns(item.before.modified_ns))
@@ -311,22 +362,23 @@ fn make_copy(
     patiently(HELD, || set_time().map_err(|e| AppError::io(&e)))
 }
 
-/// ExifTool does not tell a full drive from a damaged photo.
+/// Whether another version of `path` fits next to it.
 fn check_space(context: &Context, path: &Path) -> AppResult<()> {
-    const SPARE: u64 = 1 << 20;
+    /// For the other files that are written at the same time.
+    const SPARE: u64 = 64 << 20;
     let files = &context.ports.files;
     let folder = path.parent().unwrap_or(path);
-    let (needed, free) = (files.stat(path)?.size + SPARE, files.free_space(folder)?);
+    let size = match files.stat(path) {
+        // A sidecar that is not there yet.
+        Err(error) if error.code == ErrorCode::FileMissing => 0,
+        found => found?.size,
+    };
+    let (needed, free) = (size + SPARE, files.free_space(folder)?);
     if needed > free {
         let shortage = DiskShortage::at(folder, Some(needed - free));
         return Err(AppError::disk_full(shortage, "for the copy of a photo"));
     }
     Ok(())
-}
-
-fn finished_hash(context: &Context, temp: &Path) -> AppResult<String> {
-    patiently(HELD, || context.ports.files.flush(temp))?;
-    context.ports.files.sha256(temp)
 }
 
 /// What Windows says about a file that another program has open.
@@ -335,7 +387,7 @@ const HELD: &[ErrorCode] = &[ErrorCode::FileInUse, ErrorCode::FileReadOnly];
 /// Virus scanners and search indexes look at every new file and hold it for a moment.
 /// That is no reason to give up on a photo.
 fn patiently<T>(codes: &[ErrorCode], mut attempt: impl FnMut() -> AppResult<T>) -> AppResult<T> {
-    for pause in [50, 100, 200, 400, 800] {
+    for pause in [5, 10, 20, 50, 100, 200, 400, 800] {
         match attempt() {
             Err(error) if codes.contains(&error.code) => thread::sleep(Duration::from_millis(pause)),
             result => return result,
@@ -344,16 +396,32 @@ fn patiently<T>(codes: &[ErrorCode], mut attempt: impl FnMut() -> AppResult<T>) 
     attempt()
 }
 
-/// Puts the finished file in place, unless `path` changed meanwhile.
-fn replace(context: &Context, item: &Item, path: &Path, temp: &Path, old: Option<&str>) -> AppResult<()> {
+/// Puts the finished file in place, or nothing, and keeps what was there as the backup.
+/// Another program can still change the file between the look and the swap: [`settle`]
+/// decides with the backup.
+fn swap(context: &Context, item: &Item, old: Option<&str>, temp: Option<&Path>) -> AppResult<()> {
     let files = &context.ports.files;
-    if hash_if_there(context, path)?.as_deref() != old {
-        return Err(AppError::new(ErrorCode::FileChanged, "during the save"));
-    }
-    patiently(HELD, || match old {
-        Some(_) => files.replace(path, temp, &backup_path(item)),
-        None => files.move_new(temp, path),
+    let (path, backup) = (Path::new(&item.path), backup_path(item));
+    // Whoever holds the file may write to it before letting go, so each try looks again.
+    patiently(HELD, || {
+        if hash_if_there(context, path)?.as_deref() != old {
+            return Err(AppError::new(ErrorCode::FileChanged, "during the save"));
+        }
+        match (old, temp) {
+            (Some(_), Some(temp)) => files.replace(path, temp, &backup),
+            (Some(_), None) => files.move_new(path, &backup),
+            (None, Some(temp)) => files.move_new(temp, path),
+            (None, None) => Ok(()),
+        }
     })
+}
+
+/// A backup that an earlier try left is the user's photo. The next one would overwrite it.
+fn refuse_backup(item: &Item) -> AppResult<()> {
+    if backup_path(item).exists() {
+        return Err(AppError::new(ErrorCode::FileChanged, "a backup is still there"));
+    }
+    Ok(())
 }
 
 /// Records that the file has its new content.
@@ -395,8 +463,8 @@ fn settle_all(context: &Context) -> AppResult<()> {
     Ok(())
 }
 
-/// Makes a half replaced file whole, either old or new, and removes what is left over.
-/// Anything the app did not write itself is left alone.
+/// Ends a swap, and makes a half replaced file whole, either old or new. Removes what is
+/// left over. Anything the app did not write itself is left alone or put back.
 fn settle(context: &Context, item: &mut Item) -> AppResult<()> {
     let (old, new, back) = match item.step {
         Step::Replacing => (item.before.hash.as_ref(), item.saved_hash.as_ref(), Step::Planned),
@@ -409,19 +477,28 @@ fn settle(context: &Context, item: &mut Item) -> AppResult<()> {
     if !has_folder(path) {
         return Err(AppError::new(ErrorCode::FolderDisconnected, "no folder"));
     }
-    let backup = backup_path(item);
-    if !path.exists() && backup.exists() {
-        context.ports.files.move_new(&backup, path)?;
+    let files = &context.ports.files;
+    let (temp, backup) = (temp_path(item), backup_path(item));
+    let hash = |path| patiently(HELD, || hash_if_there(context, path));
+    let backup_hash = hash(&backup)?;
+    let is_changed = backup_hash.is_some() && backup_hash.as_ref() != old;
+    if !path.exists() && backup_hash.is_some() && (is_changed || !ends_without) {
+        patiently(HELD, || files.move_new(&backup, path))?;
     }
-    let now = hash_if_there(context, path)?;
+    let mut now = hash(path)?;
+    if is_changed && new.is_some() && now.as_ref() == new {
+        // Changed between the last look and the swap.
+        patiently(HELD, || files.replace(path, &backup, &temp))?;
+        now = backup_hash;
+    }
     let is_new = now.as_ref() == new && (new.is_some() || ends_without);
     let is_old = now.as_ref() == old;
-    remove_leftovers(&temp_path(item))?;
+    remove_leftovers(&temp)?;
     if is_new {
         remove(&backup)?;
         return complete(context, item);
     }
-    if is_old {
+    if is_old && !is_changed {
         remove(&backup)?;
         item.step = back;
         item.code = None;

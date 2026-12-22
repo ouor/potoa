@@ -5,6 +5,7 @@
 #![allow(clippy::unwrap_used)] // Helpers outside #[test] functions.
 
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -162,6 +163,41 @@ fn all_formats_have_a_fingerprint() {
     }
 }
 
+/// All tags and warnings, read without the app. Left out: where they lie in the file, and
+/// who wrote the XMP last.
+fn everything(path: &Path) -> BTreeMap<String, serde_json::Value> {
+    let program = assets().path(AssetId::ExifTool).unwrap();
+    let done = Command::new(program)
+        .args([
+            "-j",
+            "-G1:4",
+            "-a",
+            "-b",
+            "-n",
+            "-All:All",
+            "-IPTC",
+            "--System:All",
+        ])
+        .args(["-api", "RequestTags=IPTCDigest", "-charset", "filename=UTF8"])
+        .arg(path)
+        .output()
+        .unwrap();
+    let files: Vec<BTreeMap<_, _>> = serde_json::from_slice(&done.stdout).unwrap();
+    let mut tags = files.into_iter().next().unwrap();
+    tags.retain(|name: &String, _| {
+        let places = [
+            "SourceFile",
+            "Offset",
+            "Offsets",
+            "Start",
+            "XMPToolkit",
+            "HasExtendedXMP",
+        ];
+        !places.iter().any(|end| name.ends_with(end))
+    });
+    tags
+}
+
 /// The extension comes from the content, as the engine does it.
 fn extension(format: PhotoFormat) -> &'static str {
     match format {
@@ -188,6 +224,7 @@ fn writing_changes_only_our_fields_and_can_be_taken_back() {
     names.push("heif-oxide/testdata/libheif_1024.heic".to_owned());
     names.push("heif-oxide/testdata/libheif_10bit_alpha.heic".to_owned());
     let mut problems = Vec::new();
+    let mut differences = 0;
     for name in &names {
         let file = copies.of(name);
         let Ok(photo) = tool.read(&[&file]).unwrap().remove(0) else {
@@ -201,13 +238,26 @@ fn writing_changes_only_our_fields_and_can_be_taken_back() {
         );
         let original = fs::read(&file).unwrap();
         let fields = korean(photo.fingerprint.format);
+        let (_, blocks) = tool.read_original(&file).unwrap();
         let result = tool
-            .write_copy(&file, &saved, &fields)
-            .and_then(|()| tool.verify_copy(&file, &saved, &fields))
-            .and_then(|()| tool.write_copy(&saved, &restored, &photo.fields))
-            .and_then(|()| tool.verify_copy(&saved, &restored, &photo.fields))
-            .and_then(|()| tool.verify_copy(&file, &restored, &photo.fields));
+            .write_copy(&file, &saved, &fields, None)
+            .and_then(|()| tool.verify_copy(&file, &saved, &fields, None))
+            .and_then(|()| tool.write_copy(&saved, &restored, &photo.fields, blocks.as_ref()))
+            .and_then(|()| tool.verify_copy(&saved, &restored, &photo.fields, blocks.as_ref()))
+            .and_then(|()| tool.verify_copy(&file, &restored, &photo.fields, blocks.as_ref()));
         assert_eq!(fs::read(&file).unwrap(), original, "the source was touched");
+        if result.is_ok() {
+            let (before, after) = (everything(&file), everything(&restored));
+            let names: BTreeSet<_> = before.keys().chain(after.keys()).collect();
+            for tag in names {
+                // Some disappear because ExifTool writes the file in a better order.
+                let is_solved = tag.ends_with(":Warning") && !after.contains_key(tag);
+                if before.get(tag) != after.get(tag) && !is_solved {
+                    println!("{name}: {tag}: {:?} -> {:?}", before.get(tag), after.get(tag));
+                    differences += 1;
+                }
+            }
+        }
         if let Err(error) = result {
             println!("{name}: {error}");
             let last_words = tool.last_words_for_test();
@@ -221,9 +271,77 @@ fn writing_changes_only_our_fields_and_can_be_taken_back() {
         let _ = fs::remove_file(saved);
         let _ = fs::remove_file(restored);
     }
+    assert_eq!(differences, 0, "after the restore");
     // They have two IPTC blocks and ExifTool changes both. Refusing them is right.
     problems.sort();
     assert_eq!(problems, ["AFCP.jpg", "ExifTool.jpg", "FotoStation.jpg"]);
+}
+
+/// Motion photos have a video behind the picture. Phones find it from the end of the file.
+#[test]
+#[ignore = "needs .local"]
+fn the_video_of_a_motion_photo_stays() {
+    let copies = Copies::new();
+    let tool = tool();
+    let atom = |name: &[u8], content: &[u8]| {
+        let size = (8 + content.len() as u32).to_be_bytes();
+        [&size[..], name, content].concat()
+    };
+    let video = [
+        atom(b"ftyp", b"mp42\0\0\0\0mp42"),
+        atom(b"mdat", &[0xFF, 0xD8, 0xFF, 0xD9, 0].repeat(9000)),
+    ]
+    .concat();
+    // As a Samsung phone does it: named blocks, then a list of them.
+    let block = [b"\0\0\x30\x0A\x10\0\0\0MotionPhoto_Data", &video[..]].concat();
+    let size = (block.len() as u32).to_le_bytes();
+    let list = [b"SEFH\x6B\0\0\0\x01\0\0\0\0\0\x30\x0A", &size[..], &size].concat();
+    let length = (list.len() as u32).to_le_bytes();
+    let samsung = [&block[..], &list, &length, b"SEFT"].concat();
+
+    let (jpeg, heic) = (
+        format!("{IMAGES}/GPS.jpg"),
+        "heif-oxide/testdata/libheif_1024.heic",
+    );
+    for (name, sample, attached) in [
+        ("google.jpg", &*jpeg, &video),
+        ("samsung.jpg", &jpeg, &samsung),
+        ("two pictures.jpg", &jpeg, &fs::read(copies.of(&jpeg)).unwrap()),
+        ("samsung.heic", heic, &atom(b"mpvd", &video)),
+    ] {
+        let file = copies.path(name);
+        let original = [fs::read(copies.of(sample)).unwrap(), attached.clone()].concat();
+        fs::write(&file, &original).unwrap();
+        let photo = read(&tool, &file);
+        let (before, blocks) = tool.read_original(&file).unwrap();
+        let fields = korean(photo.fingerprint.format);
+        let (saved, restored) = (
+            copies.path(&format!("saved {name}")),
+            copies.path(&format!("restored {name}")),
+        );
+        tool.write_copy(&file, &saved, &fields, None).unwrap();
+        tool.verify_copy(&file, &saved, &fields, None).unwrap();
+        tool.write_copy(&saved, &restored, &before, blocks.as_ref())
+            .unwrap();
+        tool.verify_copy(&saved, &restored, &before, blocks.as_ref())
+            .unwrap();
+        for copy in [&saved, &restored] {
+            let bytes = fs::read(copy).unwrap();
+            assert!(bytes.ends_with(attached), "{name}");
+
+            // A copy without the end of it, or with another byte in it, is refused.
+            let mut damaged = bytes.clone();
+            let middle = bytes.len() - attached.len() / 2;
+            damaged[middle] ^= 1;
+            for wrong in [&damaged, &bytes[..bytes.len() - attached.len()]] {
+                let path = copies.path(&format!("damaged {name}"));
+                fs::write(&path, wrong).unwrap();
+                let fields = tool.read_fields(copy).unwrap();
+                let error = tool.verify_copy(&file, &path, &fields, None).unwrap_err();
+                assert_eq!(error.code, ErrorCode::FormatUnsupported, "{name}: {error}");
+            }
+        }
+    }
 }
 
 /// Virus scanners open every new file, and then it cannot be replaced for a moment.
@@ -259,11 +377,11 @@ fn a_program_that_holds_new_files_does_no_harm() {
             drop(held);
         }
     });
-    let result = tool.write_copy(&file, &copy, &fields);
+    let result = tool.write_copy(&file, &copy, &fields, None);
     drop(finish);
     scanner.join().unwrap();
     result.unwrap();
-    tool.verify_copy(&file, &copy, &fields).unwrap();
+    tool.verify_copy(&file, &copy, &fields, None).unwrap();
 }
 
 #[test]
@@ -277,8 +395,8 @@ fn a_wrong_extension_and_a_long_emoji_path_are_fine() {
     fs::copy(sample(&format!("{IMAGES}/PNG.png")), &file).unwrap();
     assert_eq!(read(&tool, &file).fingerprint.format, PhotoFormat::Png);
     let (copy, fields) = (deep.join("x.tmp.png"), korean(PhotoFormat::Png));
-    tool.write_copy(&file, &copy, &fields).unwrap();
-    tool.verify_copy(&file, &copy, &fields).unwrap();
+    tool.write_copy(&file, &copy, &fields, None).unwrap();
+    tool.verify_copy(&file, &copy, &fields, None).unwrap();
     assert_eq!(tool.read_fields(&copy).unwrap(), fields);
     assert_eq!(fs::read_dir(&deep).unwrap().count(), 2);
 }
@@ -293,11 +411,11 @@ fn damage_is_noticed() {
     let other = copies.of(&format!("{IMAGES}/GPS.jpg"));
     let other_fields = read(&tool, &other).fields;
     assert!(
-        tool.verify_copy(&file, &other, &other_fields).is_err(),
+        tool.verify_copy(&file, &other, &other_fields, None).is_err(),
         "another image"
     );
     assert!(
-        tool.verify_copy(&file, &file, &other_fields).is_err(),
+        tool.verify_copy(&file, &file, &other_fields, None).is_err(),
         "other fields"
     );
 
@@ -311,7 +429,7 @@ fn damage_is_noticed() {
     assert!(done.status.success());
     assert_eq!(read(&tool, &stripped).fields, fields);
     assert!(
-        tool.verify_copy(&file, &stripped, &fields).is_err(),
+        tool.verify_copy(&file, &stripped, &fields, None).is_err(),
         "a lost field"
     );
 }
@@ -337,7 +455,7 @@ fn old_iptc_texts_are_converted_or_left_alone() {
     let fields = korean(PhotoFormat::Jpeg);
     let unknown = make("unknown.jpg", &["-IPTC:City=Z\u{fc}rich"]);
     let error = tool
-        .write_copy(&unknown, &copies.path("a.tmp.jpg"), &fields)
+        .write_copy(&unknown, &copies.path("a.tmp.jpg"), &fields, None)
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::FormatUnsupported);
     assert!(!copies.path("a.tmp.jpg").exists());
@@ -347,8 +465,8 @@ fn old_iptc_texts_are_converted_or_left_alone() {
         &["-IPTC:CodedCharacterSet=ESC . A", "-IPTC:City=Z\u{fc}rich"],
     );
     let copy = copies.path("b.tmp.jpg");
-    tool.write_copy(&declared, &copy, &fields).unwrap();
-    tool.verify_copy(&declared, &copy, &fields).unwrap();
+    tool.write_copy(&declared, &copy, &fields, None).unwrap();
+    tool.verify_copy(&declared, &copy, &fields, None).unwrap();
 }
 
 #[test]
@@ -366,8 +484,8 @@ fn sidecars_are_made_and_changed() {
     );
     fields.xmp_subject = words(&["바다"]);
     fields.xmp_description = None;
-    tool.write_copy(&new, &next, &fields).unwrap();
-    tool.verify_copy(&new, &next, &fields).unwrap();
+    tool.write_copy(&new, &next, &fields, None).unwrap();
+    tool.verify_copy(&new, &next, &fields, None).unwrap();
 }
 
 #[test]
@@ -437,7 +555,7 @@ fn a_process_that_dies_is_no_damaged_photo() {
     };
     for error in [
         tool.read_fields(&photo).unwrap_err(),
-        tool.write_copy(&photo, &folder.path().join("copy.jpg"), &fields)
+        tool.write_copy(&photo, &folder.path().join("copy.jpg"), &fields, None)
             .unwrap_err(),
     ] {
         assert_eq!(error.code, ErrorCode::Internal);

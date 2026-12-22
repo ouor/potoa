@@ -49,6 +49,18 @@ pub struct WritableFields {
     pub iptc_caption: Option<String>,
 }
 
+/// What else a save changes in a JPEG and a restore puts back exactly. ExifTool adds
+/// values of its own to an IPTC block and does not take them out again.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JpegBlocks {
+    /// The whole block as ExifTool gives it, normally in Base64.
+    pub iptc: Option<String>,
+    /// What Photoshop noted about it.
+    pub iptc_digest: Option<String>,
+    /// The XMP block has a name that few programs understand. The app repairs it.
+    pub has_broken_xmp: bool,
+}
+
 impl WritableFields {
     /// All keywords, whichever fields they are in.
     pub fn keywords(&self) -> BTreeSet<String> {
@@ -93,7 +105,11 @@ pub fn plan(input: &SaveInput<'_>) -> Option<SavePlan> {
         // A new field starts with the words of the others, so that no program that reads
         // only this one shows fewer tags than before.
         let old = field.clone().unwrap_or_else(|| before.iter().cloned().collect());
-        let mut words: Vec<String> = old.into_iter().filter(|word| !stale.contains(word)).collect();
+        // Some programs write a list with one empty word when they mean none.
+        let mut words: Vec<String> = old
+            .into_iter()
+            .filter(|word| !stale.contains(word) && !word.is_empty())
+            .collect();
         let missing: Vec<String> = input
             .wanted
             .iter()
@@ -315,6 +331,20 @@ mod tests {
         // Switched off, a word that leaves the file does not stay behind as a hashtag.
         let off = save(PhotoFormat::Heic, saved, owned, &["바다"], false).unwrap();
         assert_eq!(text(&off), "제주 여행 #바다");
+    }
+
+    #[test]
+    fn an_empty_word_is_no_word() {
+        let current = WritableFields {
+            xmp_subject: list(&[""]),
+            ..Default::default()
+        };
+        let first = save(PhotoFormat::Jpeg, &current, &set(&[]), &["바다"], false).unwrap();
+        let words = list(&["바다"]);
+        assert_eq!(
+            (first.target.xmp_subject, first.target.iptc_keywords),
+            (words.clone(), words)
+        );
     }
 
     #[test]

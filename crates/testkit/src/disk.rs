@@ -8,7 +8,7 @@ use potoa_core::{
     AppError, AppResult, ErrorCode,
     photo::{ContentHash, Coordinates, Fingerprint, Orientation, PhotoFormat},
     ports::{FileMetadata, FileStat, FileSystem, MetadataTool},
-    save::WritableFields,
+    save::{JpegBlocks, WritableFields},
 };
 
 /// Real files with a description instead of a photo, one `name=value` on each line:
@@ -119,11 +119,15 @@ impl MetadataTool for FakeDisk {
         unused()
     }
 
-    fn write_copy(&self, _: &Path, _: &Path, _: &WritableFields) -> AppResult<()> {
+    fn read_original(&self, _: &Path) -> AppResult<(WritableFields, Option<JpegBlocks>)> {
         unused()
     }
 
-    fn verify_copy(&self, _: &Path, _: &Path, _: &WritableFields) -> AppResult<()> {
+    fn write_copy(&self, _: &Path, _: &Path, _: &WritableFields, _: Option<&JpegBlocks>) -> AppResult<()> {
+        unused()
+    }
+
+    fn verify_copy(&self, _: &Path, _: &Path, _: &WritableFields, _: Option<&JpegBlocks>) -> AppResult<()> {
         unused()
     }
 

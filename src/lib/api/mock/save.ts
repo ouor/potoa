@@ -142,6 +142,7 @@ function newRun(startedAt: number, target: SaveTarget, planned: number, change: 
     saved: planned,
     skipped: [],
     failed: [],
+    retryable: 0,
     longDescriptions: 0,
     restored: 0,
     restoredAt: null,

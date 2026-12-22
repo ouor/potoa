@@ -436,10 +436,9 @@ impl Shared {
     }
 
     /// Pauses because of an error.
-    fn stop(&self, job: JobId, kind: JobKind, error: AppError) -> AppResult<()> {
-        // Saving writes to other drives, and says itself which one is full.
-        let is_ours = error.code == ErrorCode::DiskFull && kind != JobKind::Save && kind != JobKind::Restore;
-        let ours = is_ours.then(|| DiskShortage::at(&self.context.cache, None));
+    fn stop(&self, job: JobId, error: AppError) -> AppResult<()> {
+        // Work on other drives says itself which one is full.
+        let ours = (error.code == ErrorCode::DiskFull).then(|| DiskShortage::at(&self.context.cache, None));
         self.pause(job, Some(error.code), error.shortage.or(ours))
     }
 
@@ -621,12 +620,12 @@ fn run_lane(shared: &Shared, lane: Lane) {
                     Err(error) => {
                         tracing::warn!(%error, ?kind, "a job paused by itself");
                         // Gone when the user cancelled it meanwhile.
-                        shared.stop(job, kind, error).or(Ok(()))
+                        shared.stop(job, error).or(Ok(()))
                     }
                 };
                 if let Err(error) = result {
                     tracing::error!(%error, "a job could not be closed");
-                    let _ = shared.stop(job, kind, error);
+                    let _ = shared.stop(job, error);
                 }
                 opened = None;
                 shared.set_running(lane, None);

@@ -16,12 +16,13 @@ use std::{
 
 use potoa_core::{
     photo::{Orientation, PhotoFormat},
-    ports::{FileMetadata, FileStat, FileSystem, MetadataTool, RgbImage},
-    save::WritableFields,
+    ports::{AssetId, FileMetadata, FileStat, FileSystem, MetadataTool, RgbImage},
+    save::{JpegBlocks, WritableFields},
 };
 
 use super::{work::FileWork, *};
 use potoa_store::library::path_key;
+use potoa_testkit::{PhotoTags, all_tags};
 
 use crate::{
     Ports,
@@ -70,6 +71,7 @@ impl Library {
                 &folder.join("plain.jpg"),
                 &folder.join("tagged 사진.jpg"),
                 &before,
+                None,
             )
             .unwrap();
         fs::write(folder.join("raw.cr2"), "not read by the app").unwrap();
@@ -436,6 +438,8 @@ fn the_commands_lead_through_a_save_and_an_interruption() {
     wait_for(&library, SaveStatus::Done);
     let run = engine.list_save_runs().unwrap().remove(0);
     assert_eq!((run.planned, run.saved, run.can_restore), (3, 3, true));
+    assert_eq!(run.retryable, 0);
+    assert_eq!(engine.retry_save(run.id).unwrap_err().code, ErrorCode::Stale);
     assert_eq!(engine.start_save(old.id).unwrap_err().code, ErrorCode::Stale);
     engine.restore_save(run.id).unwrap();
     wait_for(&library, SaveStatus::Restored);
@@ -450,6 +454,7 @@ fn the_commands_lead_through_a_save_and_an_interruption() {
         let library = Library::open(folder.path(), testing::ports());
         let run = library.begin(NOTHING);
         let mut work = FileWork::open(&library.engine.context, JobKind::Save, Scope { run }).unwrap();
+        work.per_step = 1;
         work.prepare().unwrap();
         work.step().unwrap();
         library.sql(&format!(
@@ -491,12 +496,14 @@ fn real_photos_from_import_to_restore() {
     fs::create_dir(&photos).unwrap();
     let coco = fs::read_dir(testing::dev_assets().join("photos/coco")).unwrap();
     let coco = coco.map(|entry| entry.unwrap().path());
-    for path in coco
-        .filter(|path| path.extension().is_some_and(|end| end == "jpg"))
-        .take(100)
-    {
+    let mut count = 0;
+    for path in coco.filter(|path| path.extension().is_some_and(|end| end == "jpg")) {
         fs::copy(&path, photos.join(path.file_name().unwrap())).unwrap();
+        count += 1;
     }
+    let program = testing::ports().assets.path(AssetId::ExifTool).unwrap();
+    let dump = || all_tags(&program, &photos);
+    let untouched = dump();
     let imported = || {
         while engine
             .get_jobs()
@@ -545,7 +552,7 @@ fn real_photos_from_import_to_restore() {
     engine.add_folder(photos.clone()).unwrap();
     imported();
     let original = (rows(), contents());
-    assert_eq!(original.0.len(), 100);
+    assert_eq!(original.0.len(), count);
     library.sql(TAG);
     library.sql(
         "INSERT INTO photo_tag (photo_id, tag_id, state, value_id) SELECT id, 900, 'auto', 901 FROM photo",
@@ -553,46 +560,48 @@ fn real_photos_from_import_to_restore() {
     let clock = std::time::Instant::now();
     let preview = engine.preview_save(SaveTarget::AllChanges, NOTHING).unwrap();
     println!("preview: {:?}", clock.elapsed());
-    assert_eq!((preview.files, preview.blocked), (100, vec![]));
-    timed("save of 100 photos", SaveStatus::Done, &|| {
+    assert_eq!((preview.files as usize, preview.blocked), (count, vec![]));
+    timed("save", SaveStatus::Done, &|| {
         engine.start_save(preview.id).unwrap();
     });
     let run = engine.list_save_runs().unwrap().remove(0);
-    // Some of these photos have an XMP block that ExifTool cannot change.
-    let unsupported = run.skipped.len();
-    println!("not written: {unsupported}");
-    assert!(
-        run.skipped
-            .iter()
-            .all(|file| file.code == ErrorCode::FormatUnsupported)
+    assert_eq!(
+        (run.saved as usize, run.skipped, run.failed),
+        (count, vec![], vec![])
     );
-    assert_eq!((run.saved as usize + unsupported, run.failed), (100, vec![]));
-    assert!(unsupported < 10);
     let saved = (rows(), contents());
-    let mut untouched = 0;
     for (before, after) in original.1.iter().zip(&saved.1) {
         assert_eq!((&before.0, &before.2), (&after.0, &after.2));
-        if after.1 == before.1 {
-            untouched += 1;
-        } else {
-            assert!(after.1.keywords().contains("바다"));
-        }
+        assert!(after.1.keywords().contains("바다"));
     }
-    assert_eq!(untouched, unsupported);
+    let is_old = |tags: &PhotoTags| tags.has_warning("IPTCDigest is not current. XMP may be out of sync");
+    for (before, after) in untouched.iter().zip(dump()) {
+        assert_eq!(is_old(before), is_old(&after), "{}", before.file);
+    }
 
     // The next look finds the same photos and nothing new.
     engine.rescan().unwrap();
     imported();
     assert_eq!(rows(), saved.0);
     let again = engine.preview_save(SaveTarget::AllChanges, NOTHING).unwrap();
-    assert_eq!((again.files, again.blocked.len()), (0, unsupported));
+    assert_eq!((again.files, again.blocked), (0, vec![]));
 
     timed("restore", SaveStatus::Restored, &|| {
         engine.restore_save(run.id).unwrap();
     });
     assert_eq!(engine.list_save_runs().unwrap()[0].restored, run.saved);
     assert_eq!((rows(), contents()), original);
-    assert_eq!(fs::read_dir(&photos).unwrap().count(), 100, "no work files stay");
+    assert_eq!(
+        fs::read_dir(&photos).unwrap().count(),
+        count,
+        "no work files stay"
+    );
+    let restored = dump();
+    let pairs = untouched.iter().zip(&restored);
+    let differences: Vec<_> = pairs
+        .flat_map(|(before, after)| before.differences(after))
+        .collect();
+    assert_eq!(differences, [""; 0]);
 }
 
 // Trouble on the way ----------------------------------------------------------
@@ -605,10 +614,46 @@ struct Disturbed {
     deaths: AtomicU32,
     dies_for: &'static str,
     is_full: AtomicBool,
+    /// When another program changes every file it finds.
+    edit: Mutex<Option<Edit>>,
     looks: Mutex<Vec<&'static str>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Edit {
+    /// It has the file open first, so that the swap has to wait.
+    WhileWaiting,
+    /// After the last look at the file.
+    BeforeTheSwap,
+}
+
+const EDIT: &[u8] = b"changed by an editor";
+
+fn edit(path: &Path) {
+    use std::io::Write;
+    let mut file = fs::File::options().append(true).open(path).unwrap();
+    file.write_all(EDIT).unwrap();
+}
+
 impl Disturbed {
+    fn disturb(&self, path: &Path, act: impl FnOnce() -> AppResult<()>) -> AppResult<()> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let is_edited = fs::read(path).unwrap().ends_with(EDIT);
+        let edits = self.edit.lock().unwrap().filter(|_| !is_edited);
+        if edits == Some(Edit::BeforeTheSwap) {
+            edit(path);
+        }
+        let holds = edits == Some(Edit::WhileWaiting);
+        let user = holds.then(|| fs::File::options().read(true).share_mode(1).open(path).unwrap());
+        let result = act();
+        if user.is_some() {
+            assert_eq!(result.as_ref().unwrap_err().code, ErrorCode::FileInUse);
+            drop(user);
+            edit(path);
+        }
+        result
+    }
+
     fn new(dies_for: &'static str, deaths: u32) -> (Arc<Self>, Ports) {
         let real = testing::ports();
         let disturbed = Arc::new(Self {
@@ -617,6 +662,7 @@ impl Disturbed {
             deaths: AtomicU32::new(deaths),
             dies_for,
             is_full: AtomicBool::new(false),
+            edit: Mutex::default(),
             looks: Mutex::default(),
         });
         let ports = Ports {
@@ -634,12 +680,17 @@ impl FileSystem for Disturbed {
         self.files.stat(path)
     }
     fn replace(&self, original: &Path, replacement: &Path, backup: &Path) -> AppResult<()> {
-        self.files.replace(original, replacement, backup)
+        self.disturb(original, || self.files.replace(original, replacement, backup))
     }
     fn move_new(&self, from: &Path, to: &Path) -> AppResult<()> {
         // Time for a scan that did not wait to look into the folder.
         thread::sleep(Duration::from_millis(500));
-        self.files.move_new(from, to)?;
+        // Only a sidecar is moved away. Other moves are of files the app made.
+        if from.ends_with("raw.xmp") {
+            self.disturb(from, || self.files.move_new(from, to))?;
+        } else {
+            self.files.move_new(from, to)?;
+        }
         self.looks.lock().unwrap().push("renamed back");
         Ok(())
     }
@@ -667,7 +718,16 @@ impl MetadataTool for Disturbed {
     fn read_fields(&self, path: &Path) -> AppResult<WritableFields> {
         self.metadata.read_fields(path)
     }
-    fn write_copy(&self, source: &Path, target: &Path, fields: &WritableFields) -> AppResult<()> {
+    fn read_original(&self, path: &Path) -> AppResult<(WritableFields, Option<JpegBlocks>)> {
+        self.metadata.read_original(path)
+    }
+    fn write_copy(
+        &self,
+        source: &Path,
+        target: &Path,
+        fields: &WritableFields,
+        blocks: Option<&JpegBlocks>,
+    ) -> AppResult<()> {
         let one_less = |deaths: u32| deaths.checked_sub(1);
         let is_meant = source.to_str().unwrap().contains(self.dies_for);
         if is_meant && self.deaths.fetch_update(SeqCst, SeqCst, one_less).is_ok() {
@@ -678,10 +738,16 @@ impl MetadataTool for Disturbed {
                 "exiftool stopped: exit code: 1",
             ));
         }
-        self.metadata.write_copy(source, target, fields)
+        self.metadata.write_copy(source, target, fields, blocks)
     }
-    fn verify_copy(&self, source: &Path, copy: &Path, fields: &WritableFields) -> AppResult<()> {
-        self.metadata.verify_copy(source, copy, fields)
+    fn verify_copy(
+        &self,
+        source: &Path,
+        copy: &Path,
+        fields: &WritableFields,
+        blocks: Option<&JpegBlocks>,
+    ) -> AppResult<()> {
+        self.metadata.verify_copy(source, copy, fields, blocks)
     }
     fn create_sidecar(&self, target: &Path, fields: &WritableFields) -> AppResult<()> {
         self.metadata.create_sidecar(target, fields)
@@ -710,6 +776,11 @@ fn a_dying_exiftool_costs_at_most_one_file() {
         .map(|file| (&*file.path, file.code))
         .collect();
     assert_eq!(failed, [(file.to_str().unwrap(), ErrorCode::Internal)]);
+    assert_eq!(result.retryable, 1);
+    // What is wrong with the file itself does not change by trying again.
+    library.sql("UPDATE save_item SET code = 'formatUnsupported' WHERE step = 'failed'");
+    assert_eq!(library.run(run).retryable, 0);
+    library.sql("UPDATE save_item SET code = 'internal' WHERE step = 'failed'");
     assert!((fs::read(&file).unwrap(), library.dates("tagged 사진.jpg")) == original);
     assert_eq!(library.photos(), set(&[&FILES[..], &["raw.xmp"]].concat()));
 
@@ -739,6 +810,50 @@ fn a_dying_exiftool_costs_at_most_one_file() {
 
 #[test]
 #[ignore = "needs .local"]
+fn what_another_program_writes_meanwhile_stays() {
+    let kinds = [Edit::WhileWaiting, Edit::BeforeTheSwap];
+    for (kind, restoring) in kinds.into_iter().flat_map(|kind| [(kind, false), (kind, true)]) {
+        let what = format!("{kind:?}, restoring: {restoring}");
+        let folder = tempfile::tempdir().unwrap();
+        drop(Library::new(folder.path()));
+        let (disturbed, ports) = Disturbed::new("", 0);
+        let library = Library::open(folder.path(), ports);
+        // There is nothing yet that a new sidecar could replace.
+        let names = if restoring {
+            library.save(NOTHING);
+            &["plain.jpg", "raw.xmp", "tagged 사진.jpg"][..]
+        } else {
+            &JPEGS
+        };
+        let read = || names.iter().map(|name| fs::read(library.path(name)).unwrap());
+        let edited: Vec<_> = read().map(|old| [&old[..], EDIT].concat()).collect();
+
+        *disturbed.edit.lock().unwrap() = Some(kind);
+        let run = if restoring {
+            library.work(JobKind::Restore, SaveRunId(1));
+            SaveRunId(1)
+        } else {
+            library.save(NOTHING)
+        };
+        assert!(read().eq(edited), "{what}");
+        let result = library.run(run);
+        let problems = if restoring {
+            result.restore_skipped
+        } else {
+            result.failed
+        };
+        let codes: Vec<_> = problems.iter().map(|file| file.code).collect();
+        assert_eq!(codes, vec![ErrorCode::FileChanged; names.len()], "{what}");
+        assert_eq!(
+            library.photos(),
+            set(&[&FILES[..], &["raw.xmp"]].concat()),
+            "{what}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs .local"]
 fn a_full_drive_stops_the_save_until_there_is_room() {
     let folder = tempfile::tempdir().unwrap();
     drop(Library::new(folder.path()));
@@ -754,6 +869,8 @@ fn a_full_drive_stops_the_save_until_there_is_room() {
     let result = library.run(run);
     assert_eq!((result.saved, result.failed, result.skipped), (0, vec![], vec![]));
     assert_eq!(library.photos(), set(&FILES));
+    library.sql("UPDATE save_run SET status = 'done'");
+    assert_eq!(library.run(run).retryable, 3, "not reached");
 
     disturbed.is_full.store(false, SeqCst);
     library.work(JobKind::Save, run);
@@ -768,7 +885,8 @@ fn a_half_replaced_photo_is_back_before_the_folders_are_scanned() {
     library.begin(NOTHING);
     drop(library);
     run_and_kill(folder.path(), "save", "in the middle of the swap");
-    assert!(!folder.path().join("plain.jpg").exists());
+    // Either of the two that were written at the same time.
+    assert!(JPEGS.iter().any(|name| !folder.path().join(name).exists()));
     // An import was open too, and goes on by itself at the next start.
     let store = potoa_store::Store::open(&folder.path().join("test.db")).unwrap();
     let import = "INSERT INTO job (kind, status, scope, created_at) VALUES ('import', 'running', '{\"folder\":null}', 0)";
@@ -829,13 +947,20 @@ impl FileSystem for Stopping {
             fs::rename(original, backup).unwrap();
         }
         self.point("in the middle of the swap");
-        if self.at == "before the backup is removed" {
-            fs::rename(original, backup).unwrap();
-            fs::rename(replacement, original).unwrap();
+        let is_first = !fs::read(replacement).unwrap().ends_with(EDIT);
+        if is_first && self.at.starts_with("edited") {
+            edit(original);
         }
-        self.point("before the backup is removed");
+        if !is_first && self.at == "edited, while it is put back" {
+            fs::rename(original, backup).unwrap();
+        }
+        self.point("edited, while it is put back");
         self.files.replace(original, replacement, backup)?;
         self.point("after the swap");
+        self.point("edited, after the swap");
+        if !is_first {
+            self.point("edited, after it is put back");
+        }
         Ok(())
     }
     fn move_new(&self, from: &Path, to: &Path) -> AppResult<()> {
@@ -850,7 +975,11 @@ impl FileSystem for Stopping {
         Ok(())
     }
     fn sha256(&self, path: &Path) -> AppResult<String> {
-        self.files.sha256(path)
+        let hash = self.files.sha256(path)?;
+        if path.extension().is_some_and(|end| end == "bak") {
+            self.point("before the backup is removed");
+        }
+        Ok(hash)
     }
     fn free_space(&self, folder: &Path) -> AppResult<u64> {
         self.files.free_space(folder)
@@ -867,8 +996,17 @@ impl MetadataTool for Stopping {
     fn read_fields(&self, path: &Path) -> AppResult<WritableFields> {
         self.metadata.read_fields(path)
     }
-    fn write_copy(&self, source: &Path, target: &Path, fields: &WritableFields) -> AppResult<()> {
-        self.metadata.write_copy(source, target, fields)?;
+    fn read_original(&self, path: &Path) -> AppResult<(WritableFields, Option<JpegBlocks>)> {
+        self.metadata.read_original(path)
+    }
+    fn write_copy(
+        &self,
+        source: &Path,
+        target: &Path,
+        fields: &WritableFields,
+        blocks: Option<&JpegBlocks>,
+    ) -> AppResult<()> {
+        self.metadata.write_copy(source, target, fields, blocks)?;
         if self.at == "after the copy" {
             // What ExifTool leaves when it is killed.
             let mut inner = target.as_os_str().to_owned();
@@ -878,8 +1016,14 @@ impl MetadataTool for Stopping {
         self.point("after the copy");
         Ok(())
     }
-    fn verify_copy(&self, source: &Path, copy: &Path, fields: &WritableFields) -> AppResult<()> {
-        self.metadata.verify_copy(source, copy, fields)?;
+    fn verify_copy(
+        &self,
+        source: &Path,
+        copy: &Path,
+        fields: &WritableFields,
+        blocks: Option<&JpegBlocks>,
+    ) -> AppResult<()> {
+        self.metadata.verify_copy(source, copy, fields, blocks)?;
         self.point("after the check");
         Ok(())
     }
@@ -965,7 +1109,9 @@ fn a_crash_at_any_step_leaves_whole_files() {
         "after the sidecar is there",
     ];
     let saves = both.iter().chain(&sidecar).map(|stop| ("save", *stop));
-    for (kind, stop) in saves.chain(both.iter().map(|stop| ("restore", *stop))) {
+    // Taking back a new sidecar moves it away first.
+    let restores = both.iter().chain(&sidecar[1..]).map(|stop| ("restore", *stop));
+    for (kind, stop) in saves.chain(restores) {
         let what = format!("{kind} killed {stop}");
         let folder = tempfile::tempdir().unwrap();
         let library = Library::new(folder.path());
@@ -1010,5 +1156,42 @@ fn a_crash_at_any_step_leaves_whole_files() {
         let end = JPEGS.map(|name| (library.fields(name), library.pixels(name), library.dates(name)));
         assert!(end == original, "{what}");
         assert_eq!(library.photos(), set(&FILES), "{what}");
+    }
+}
+
+/// Another program changed each file right before it was replaced.
+#[test]
+#[ignore = "needs .local"]
+fn a_crash_does_not_lose_what_another_program_wrote() {
+    let stops = [
+        "edited, after the swap",
+        "edited, while it is put back",
+        "edited, after it is put back",
+    ];
+    for (kind, stop) in stops.iter().flat_map(|stop| [("save", stop), ("restore", stop)]) {
+        let what = format!("{kind} killed {stop}");
+        let folder = tempfile::tempdir().unwrap();
+        let library = Library::new(folder.path());
+        let run = library.begin(NOTHING);
+        if kind == "restore" {
+            library.work(JobKind::Save, run);
+        }
+        let read = |name: &&str| fs::read(folder.path().join(name)).unwrap();
+        let old = JPEGS.each_ref().map(read);
+        drop(library);
+
+        run_and_kill(folder.path(), kind, stop);
+
+        let library = Library::open(folder.path(), testing::ports());
+        let now = JPEGS.each_ref().map(read);
+        assert!(now.iter().any(|bytes| bytes.ends_with(EDIT)), "{what}");
+        for (old, now) in old.iter().zip(&now) {
+            assert!(now == old || *now == [&old[..], EDIT].concat(), "{what}");
+        }
+        let left = library
+            .photos()
+            .into_iter()
+            .filter(|name| name.starts_with(".potoa"));
+        assert_eq!(left.count(), 0, "{what}");
     }
 }

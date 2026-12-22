@@ -59,15 +59,15 @@ impl Process {
     }
 
     /// After an error of this function the process is out of step and must be dropped.
-    pub fn run(&mut self, arguments: &[String], timeout: Duration) -> AppResult<Reply> {
+    pub fn run(&mut self, arguments: &[impl AsRef<[u8]>], timeout: Duration) -> AppResult<Reply> {
         self.requests += 1;
         let number = self.requests;
         let mut lines = Vec::new();
         for argument in arguments {
-            push_line(&mut lines, argument)?;
+            push_line(&mut lines, argument.as_ref());
         }
-        push_line(&mut lines, "-echo4")?;
-        push_line(&mut lines, &format!("{{done{number}}}"))?;
+        push_line(&mut lines, b"-echo4");
+        push_line(&mut lines, format!("{{done{number}}}").as_bytes());
         lines.extend_from_slice(format!("-execute{number}\n").as_bytes());
         self.input
             .write_all(&lines)
@@ -113,19 +113,18 @@ impl Process {
     }
 }
 
-/// One argument per line. The C string form keeps spaces, `#` and line breaks as they are.
-fn push_line(lines: &mut Vec<u8>, argument: &str) -> AppResult<()> {
-    if argument.contains('\0') {
-        return Err(AppError::new(ErrorCode::InvalidInput, "NUL for exiftool"));
-    }
-    let escaped = argument
-        .replace('\\', r"\\")
-        .replace('\n', r"\n")
-        .replace('\r', r"\r");
+/// One argument per line. The C string form keeps all other bytes as they are.
+fn push_line(lines: &mut Vec<u8>, argument: &[u8]) {
     lines.extend_from_slice(b"#[CSTR]");
-    lines.extend_from_slice(escaped.as_bytes());
+    for byte in argument {
+        match byte {
+            b'\\' => lines.extend_from_slice(br"\\"),
+            b'\n' => lines.extend_from_slice(br"\n"),
+            b'\r' => lines.extend_from_slice(br"\r"),
+            other => lines.push(*other),
+        }
+    }
     lines.push(b'\n');
-    Ok(())
 }
 
 /// Reads on its own thread, so that a full pipe never blocks ExifTool.

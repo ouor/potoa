@@ -693,6 +693,11 @@ export type SaveRun = {
 	saved: number,
 	skipped: BlockedFile[],
 	failed: BlockedFile[],
+	/**
+	 *  Files that `retry_save` would try: not reached, or stopped by something that can
+	 *  pass. 0 when this run cannot be tried again.
+	 */
+	retryable: number,
 	/**  JPEGs whose description is too long for IPTC, so that only XMP has the new one. */
 	longDescriptions: number,
 	restored: number,

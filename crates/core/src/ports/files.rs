@@ -16,7 +16,7 @@ pub trait FileSystem: Send + Sync {
     /// Reads attributes only, so it never downloads a cloud file.
     fn stat(&self, path: &Path) -> AppResult<FileStat>;
     /// Puts `replacement` in place of `original`, keeping the creation time, attributes and
-    /// permissions of `original`, then deletes `backup`. All three share one folder.
+    /// permissions of `original`, which is then called `backup`. All three share one folder.
     ///
     /// If this is interrupted, `original` may exist only under the name `backup`: recovery
     /// must look there before anything else.

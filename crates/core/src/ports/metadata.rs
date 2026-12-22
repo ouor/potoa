@@ -4,7 +4,7 @@ use crate::{
     AppResult,
     date::PartialDate,
     photo::{Coordinates, Fingerprint, Orientation},
-    save::WritableFields,
+    save::{JpegBlocks, WritableFields},
 };
 
 #[derive(Debug, Clone)]
@@ -25,14 +25,29 @@ pub trait MetadataTool: Send + Sync {
     fn read(&self, paths: &[&Path]) -> AppResult<Vec<AppResult<FileMetadata>>>;
     /// Only the writable fields. IPTC and `XPKeywords` exist for JPEG only. Also reads `.xmp` sidecars, which have no image.
     fn read_fields(&self, path: &Path) -> AppResult<WritableFields>;
+    /// Everything that a save may change, to put it back later. The blocks are for JPEG only.
+    fn read_original(&self, path: &Path) -> AppResult<(WritableFields, Option<JpegBlocks>)>;
     /// Writes a copy of `source` with `fields` to `target`, which must not exist. A field
-    /// that is `None` is removed. `source` is only read. After an error or a crash there may
+    /// that is `None` is removed. With `blocks` the copy gets exactly these, and `fields`
+    /// has to agree with them. `source` is only read. After an error or a crash there may
     /// be leftovers whose names start with the one of `target`.
-    fn write_copy(&self, source: &Path, target: &Path, fields: &WritableFields) -> AppResult<()>;
-    /// Fails unless `copy` holds the same image as `source`, exactly `fields`, and all the
+    fn write_copy(
+        &self,
+        source: &Path,
+        target: &Path,
+        fields: &WritableFields,
+        blocks: Option<&JpegBlocks>,
+    ) -> AppResult<()>;
+    /// Fails unless `copy` holds the same image as `source`, exactly `fields` and `blocks`, and all the
     /// metadata of `source` that the app does not manage. `FormatUnsupported`: this file
     /// cannot be written without a loss.
-    fn verify_copy(&self, source: &Path, copy: &Path, fields: &WritableFields) -> AppResult<()>;
+    fn verify_copy(
+        &self,
+        source: &Path,
+        copy: &Path,
+        fields: &WritableFields,
+        blocks: Option<&JpegBlocks>,
+    ) -> AppResult<()>;
     /// Creates a new `.xmp` sidecar at `target`, which must not exist.
     fn create_sidecar(&self, target: &Path, fields: &WritableFields) -> AppResult<()>;
     /// The largest JPEG inside a RAW file.

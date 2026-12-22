@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use potoa_core::{AppError, AppResult, ErrorCode, photo::PhotoFormat, save::WritableFields};
 use serde_json::Value;
 
@@ -10,21 +11,38 @@ pub const DESCRIPTION: &str = "XMP-dc:Description";
 pub const KEYWORDS: &str = "IPTC:Keywords";
 pub const CAPTION: &str = "IPTC:Caption-Abstract";
 pub const XP_KEYWORDS: &str = "IFD0:XPKeywords";
+/// The whole block.
+pub const IPTC: &str = "IPTC:IPTC";
+/// What Photoshop wrote about the IPTC block when it last matched the XMP, and the same for
+/// the block as it is. If they differ, some programs do not trust one of the two.
+pub const DIGEST: &str = "Photoshop:IPTCDigest";
+pub const CURRENT_DIGEST: &str = "File:CurrentIPTCDigest";
 pub const CHARACTER_SET: &str = "IPTC:CodedCharacterSet";
 
 /// Arguments that make values exact: numbers as text, and groups in the names.
 pub const JSON: [&str; 5] = ["-j", "-G1", "-n", "-api", "StructFormat=JSONQ"];
 
+/// Decodes a value that ExifTool gave with `-b`.
+pub fn binary(value: &str) -> Option<Vec<u8>> {
+    STANDARD.decode(value.strip_prefix("base64:")?).ok()
+}
+
 /// `group:name` to value, for one file.
 pub struct Tags(pub BTreeMap<String, Value>);
 
 impl Tags {
-    pub fn parse(json: &[u8]) -> AppResult<Self> {
-        let files: Vec<BTreeMap<String, Value>> = serde_json::from_slice(json)
-            .map_err(|_| AppError::new(ErrorCode::FileCorrupt, "no metadata from exiftool"))?;
-        let mut tags = files.into_iter().next().unwrap_or_default();
-        tags.remove("SourceFile");
-        Ok(Self(tags))
+    /// For exactly `N` files, in the order they were asked for.
+    pub fn parse<const N: usize>(json: &[u8]) -> AppResult<[Self; N]> {
+        let nothing = || AppError::new(ErrorCode::FileCorrupt, "no metadata from exiftool");
+        let files: Vec<BTreeMap<String, Value>> = serde_json::from_slice(json).map_err(|_| nothing())?;
+        let files: Vec<_> = files
+            .into_iter()
+            .map(|mut tags| {
+                tags.remove("SourceFile");
+                Self(tags)
+            })
+            .collect();
+        files.try_into().map_err(|_| nothing())
     }
 
     pub fn text(&self, name: &str) -> Option<&str> {
