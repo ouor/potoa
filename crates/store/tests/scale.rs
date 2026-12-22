@@ -9,7 +9,7 @@ use potoa_core::{
     ids::{TagId, ValueId},
     search::{DateCondition, SearchQuery, TagValueRef, UnsureMode},
 };
-use potoa_store::{Store, StoreResult, analysis, people, review, search, tags::Photos};
+use potoa_store::{Store, StoreResult, analysis, people, search};
 use potoa_testkit::{Rng, library};
 use rusqlite::{Transaction, params};
 
@@ -66,19 +66,11 @@ fn typical_searches_stay_within_a_second() {
     println!("photos of every value, for suggestions: {:?}", start.elapsed());
     assert!(start.elapsed() < LIMIT);
 
-    // The menu shows these after every change.
+    // The page of people asks for it after every change.
     let start = Instant::now();
-    let to_review = store.read(|db| review::count_to_review(db, Photos::All)).unwrap();
-    println!("{to_review:?} in {:?}", start.elapsed());
-    assert!(to_review.tags > 0 && start.elapsed() < LIMIT);
-    let start = Instant::now();
-    let unnamed = store.read(|db| people::count_unnamed(db, 3)).unwrap();
     let questions = store.read(people::open_questions).unwrap().len();
-    println!(
-        "{unnamed} groups and {questions} questions in {:?}",
-        start.elapsed()
-    );
-    assert!(unnamed > 0 && questions > 0 && start.elapsed() < LIMIT);
+    println!("{questions} questions in {:?}", start.elapsed());
+    assert!(questions > 0 && start.elapsed() < LIMIT);
 
     // The status bar asks for it every second while a job runs.
     let start = Instant::now();

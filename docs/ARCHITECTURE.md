@@ -106,7 +106,7 @@ Svelte 화면 ── 명령 / AppEvent / http://photo.localhost ── src-tauri
 - 화면이 들고 있을 번호를 지울 수 있는 표라면 `AUTOINCREMENT`로 만듭니다. 아니면 SQLite가 지운 번호를 다시 줘서 다른 것을 가리킵니다(0007).
 
 **작업 종류 추가.**
-- `engine/src/jobs.rs`의 `JobKind`와 `open`, `jobs/scheduler.rs` 앞부분의 `lane`, `rank`, `is_exclusive`, `waits_for_trial`, `changes_library`. `open`, `lane`, `rank`는 컴파일러가 알려 주고 나머지는 알려 주지 않습니다. 규칙은 여기에 두고 스케줄러 안에서 종류를 비교하지 않습니다.
+- `engine/src/jobs.rs`의 `JobKind`와 `open`, `jobs/scheduler.rs` 앞부분의 `lane`, `rank`, `is_exclusive`, `waits_for_trial`, `changes_library`, `changes_what_is_left`. `open`, `lane`, `rank`는 컴파일러가 알려 주고 나머지는 알려 주지 않습니다. 규칙은 여기에 두고 스케줄러 안에서 종류를 비교하지 않습니다.
 - 화면은 `src/lib/app/job-words.ts`. 마이그레이션은 필요 없습니다. 저장된 이름은 바꾸지 마세요. `store`의 SQL도 그 이름으로 찾습니다.
 
 **검색 조건 추가.**

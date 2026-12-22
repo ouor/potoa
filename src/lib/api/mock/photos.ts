@@ -19,8 +19,7 @@ import {
   TAGS,
   type Photo,
 } from "./library";
-import { clusterOf, countPeopleToDo, faceless, faceQuestion } from "./people";
-import { toReview } from "./review";
+import { clusterOf, faceless, faceQuestion } from "./people";
 import { scene } from "./scenes";
 
 function without(query: SearchQuery, condition: Condition): SearchQuery {
@@ -198,8 +197,6 @@ export const photoAnswers: Answers = {
       withPlace: photos.filter((p) => p.place.length > 0).length,
       newPhotos: scene.newPhotos ?? 0,
       editQuestions: editQuestions.length,
-      toReview: toReview(photos).tags,
-      peopleToDo: countPeopleToDo(),
     }),
   listEditQuestions: () => ok(editQuestions),
   answerEditQuestion: (question) => {

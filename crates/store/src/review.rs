@@ -96,26 +96,18 @@ pub struct ToReview {
     pub photos: u32,
 }
 
-pub fn count_to_review(db: &Transaction<'_>, photos: Photos<'_>) -> StoreResult<ToReview> {
-    let (only, ids) = match photos {
-        Photos::All => ("", None),
-        Photos::Only(ids) => (
-            "AND p.id IN (SELECT value FROM json_each(?1))",
-            Some(id_list(ids)),
-        ),
-    };
+pub fn count_to_review(db: &Transaction<'_>, photos: &[PhotoId]) -> StoreResult<ToReview> {
     let count = format!(
-        "SELECT count(*), count(DISTINCT p.id) {ROWS} WHERE {} {only}",
+        "SELECT count(*), count(DISTINCT p.id) {ROWS}
+         WHERE {} AND p.id IN (SELECT value FROM json_each(?1))",
         ReviewList::Unsure.condition()
     );
-    let counts = db
-        .prepare_cached(&count)?
-        .query_row(rusqlite::params_from_iter(ids), |row| {
-            Ok(ToReview {
-                tags: row.get(0)?,
-                photos: row.get(1)?,
-            })
-        })?;
+    let counts = db.prepare_cached(&count)?.query_row([id_list(photos)], |row| {
+        Ok(ToReview {
+            tags: row.get(0)?,
+            photos: row.get(1)?,
+        })
+    })?;
     Ok(counts)
 }
 

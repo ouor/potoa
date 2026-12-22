@@ -150,10 +150,7 @@ impl App {
     }
 
     fn questions(&self) -> u32 {
-        let people = self.engine().get_people().unwrap();
-        let to_do = self.engine().get_library_summary().unwrap().people_to_do;
-        assert_eq!(to_do, people.unnamed.len() as u32 + people.questions);
-        people.questions
+        self.engine().get_people().unwrap().questions
     }
 
     fn answer(&self, answer: PairAnswer) {

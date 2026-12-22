@@ -11,6 +11,7 @@ use potoa_core::{
     AppError, AppResult, DiskShortage, ErrorCode,
     copy::{clean_name, date_words, folder_name, numbered},
     ids::{CopyPreviewId, CopyRunId, FileId, JobId, PhotoId},
+    ports::SyncService,
     search::SearchQuery,
 };
 use potoa_store::{
@@ -29,8 +30,8 @@ use crate::{Context, Engine, jobs::JobKind, now};
 pub struct CopyTarget {
     /// What the screen shows. Names the folder and says which photos are unsure.
     pub query: SearchQuery,
-    /// Only these. `None`: every photo the query shows, which needs a condition then.
-    pub photos: Option<Vec<PhotoId>>,
+    /// What the user saw. Nothing else is copied, whatever the query finds by now.
+    pub photos: Vec<PhotoId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -67,6 +68,14 @@ pub struct CopyUploads {
     pub service: Option<String>,
 }
 
+impl From<SyncService> for CopyUploads {
+    fn from(service: SyncService) -> Self {
+        Self {
+            service: service.name,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CopyRun {
@@ -85,6 +94,8 @@ pub struct CopyRun {
     /// Part of `copied`: the copy is complete, but the drive did not take the dates of the
     /// original file.
     pub undated: u32,
+    /// As in [`CopyPreview`], when the copy started.
+    pub uploads: Option<CopyUploads>,
     pub failed: Vec<UncopiedPhoto>,
     /// `failed` and those that were not reached. `retry_copy` tries them again.
     pub retryable: u32,
@@ -153,9 +164,7 @@ impl Engine {
             place: shown_place,
             name: free_name,
             free_bytes: room.free,
-            uploads: service.map(|service| CopyUploads {
-                service: service.name,
-            }),
+            uploads: service.map(CopyUploads::from),
             problem: problem.or(room.missing.map(|_| ErrorCode::DiskFull)),
         })
     }
@@ -188,10 +197,11 @@ impl Engine {
         let (Some(folder), Some(place)) = (folder.to_str(), shown.place.to_str()) else {
             return Err(AppError::invalid("place", "not Unicode"));
         };
+        let service = self.context.ports.copies.sync_service(&shown.place);
         let store = &self.context.store;
         let run = store.write(|db| {
             settings::set(db, LAST_PLACE, &place)?;
-            rows::start(db, folder, mark, &shown.photos)
+            rows::start(db, folder, mark, service.as_ref(), &shown.photos)
         })?;
         self.start_job(JobKind::Copy, &Scope { run }, None)
             .inspect_err(|_| {
@@ -227,22 +237,11 @@ impl Engine {
 
     /// With how many of them are unsure.
     fn photos_to_copy(&self, target: &CopyTarget) -> AppResult<(Vec<PhotoId>, u32)> {
-        let nothing = || AppError::invalid("photos", "nothing to copy");
-        let has_condition = SearchQuery {
-            unsure: Default::default(),
-            ..target.query.clone()
-        } != SearchQuery::default();
-        if target.photos.is_none() && !has_condition {
-            return Err(nothing());
+        let photos = self.read(|db| rows::known(db, &target.photos))?;
+        if photos.is_empty() {
+            return Err(AppError::invalid("photos", "nothing to copy"));
         }
         let found = self.search_photos(target.query.clone())?;
-        let photos = match &target.photos {
-            Some(chosen) => self.read(|db| rows::known(db, chosen))?,
-            None => found.photos,
-        };
-        if photos.is_empty() {
-            return Err(nothing());
-        }
         let unsure: HashSet<_> = found.unsure.into_iter().collect();
         let count = photos.iter().filter(|photo| unsure.contains(photo)).count() as u32;
         Ok((photos, count))
@@ -364,6 +363,7 @@ fn describe(row: RunRow) -> CopyRun {
         photos: row.photos,
         copied: row.copied,
         undated: row.undated,
+        uploads: row.uploads.map(CopyUploads::from),
         failed: failed.collect(),
         retryable: if is_open { 0 } else { row.photos - row.copied },
     }

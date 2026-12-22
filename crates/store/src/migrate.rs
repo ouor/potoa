@@ -30,6 +30,7 @@ const STEPS: &[&str] = &[
     include_str!("../migrations/0005_copies.sql"),
     include_str!("../migrations/0006_ask_for_faces.sql"),
     include_str!("../migrations/0007_seen_groups.sql"),
+    include_str!("../migrations/0008_copy_uploads.sql"),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -106,6 +107,7 @@ mod tests {
         include_str!("../migrations/data/0005_copies.sql"),
         include_str!("../migrations/data/0006_ask_for_faces.sql"),
         include_str!("../migrations/data/0007_seen_groups.sql"),
+        include_str!("../migrations/data/0008_copy_uploads.sql"),
     ];
 
     /// Tables that a step may empty, by its version. Say why.

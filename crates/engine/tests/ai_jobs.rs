@@ -124,6 +124,40 @@ fn new_photos_do_not_bring_back_the_end_of_the_trial() {
 }
 
 #[test]
+fn whether_all_is_analyzed_is_known_beside_another_job_without_counting_again() {
+    let mut app = App::new(6, FakeModels::default().slow(Duration::from_millis(10)));
+    let is_analyzed = |app: &App| app.engine().get_jobs().unwrap().is_analyzed;
+    assert_eq!(is_analyzed(&app), Some(false), "before the trial");
+    app.finish_trial();
+    app.engine().start_full_run().unwrap();
+    app.wait_until_idle();
+    assert_eq!(is_analyzed(&app), Some(true));
+
+    // A copy that waits for the user stays open.
+    let sql = |sql: &str| app.store.write(|db| Ok(db.execute_batch(sql)?)).unwrap();
+    sql(r#"INSERT INTO job (kind, status, scope, created_at) VALUES ('copy', 'paused', '{"run":1}', 0)"#);
+    app.start();
+    let open: Vec<_> = app.jobs().iter().map(|job| (job.kind, job.status)).collect();
+    assert_eq!(open, [(JobKind::Copy, JobStatus::Paused)]);
+    assert_eq!(is_analyzed(&app), Some(true));
+    let sql = |sql: &str| app.store.write(|db| Ok(db.execute_batch(sql)?)).unwrap();
+    // Nothing in the app does that. It shows that the answers are not counted again,
+    sql("DELETE FROM ai_answer WHERE photo_id = 1");
+    assert_eq!(is_analyzed(&app), Some(true));
+    // until the user changes something,
+    app.engine().create_tag(bicycle()).unwrap();
+    assert_eq!(is_analyzed(&app), Some(false));
+
+    // or a job may have.
+    app.engine().start_new_photos().unwrap();
+    assert_eq!(is_analyzed(&app), None);
+    app.wait("the answers", |app| app.jobs().len() == 1);
+    assert_eq!(is_analyzed(&app), Some(true));
+    add_photos(&app.store, 7, 1);
+    assert_eq!(is_analyzed(&app), Some(false), "new photos");
+}
+
+#[test]
 fn a_paused_job_keeps_its_results_frees_the_model_and_goes_on() {
     let app = App::new(60, FakeModels::default().slow(Duration::from_millis(10)));
     let job = app.engine().start_trial(None).unwrap();

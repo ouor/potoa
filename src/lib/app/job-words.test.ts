@@ -19,6 +19,7 @@ const at = (change: Partial<Job>): JobsOverview => ({
   jobs: [{ ...job, ...change }],
   idle: "trialDone",
   left: 0,
+  isAnalyzed: null,
   photos: 15012,
   failed: 9,
   skipped: [],

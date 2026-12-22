@@ -160,7 +160,6 @@ const cards = () => [...clusters].map(card).sort((a, b) => b.photos - a.photos);
 /** Groups come while the search still goes on. */
 const shows = () => stage === "done" || !!jobScene.groups;
 const unnamed = () => (shows() ? cards().filter((c) => c.photos >= 3) : []);
-export const countPeopleToDo = () => unnamed().length + (shows() ? questions().length : 0);
 
 export const peopleAnswers: Answers = {
   getPeople: () => {

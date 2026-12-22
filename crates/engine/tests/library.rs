@@ -828,7 +828,14 @@ fn a_review_page_and_its_undo() {
     }
     app.add(&app.photos());
     app.document(&app.all().photos, 0.6);
-    let to_review = || app.engine.get_library_summary().unwrap().to_review;
+    let to_review = || {
+        app.engine
+            .list_review_groups()
+            .unwrap()
+            .iter()
+            .map(|group| group.photos)
+            .sum::<u32>()
+    };
     let groups = app.engine.list_review_groups().unwrap();
     assert_eq!((groups.len(), groups[0].photos, to_review()), (1, 35, 35));
     let (list, tag, value) = (ReviewList::Unsure, groups[0].tag, groups[0].value);
@@ -878,7 +885,9 @@ fn every_screen_counts_the_same_tags_to_review() {
     let tags = app.engine.list_tags().unwrap();
     let kind = tags.iter().find(|tag| tag.id == group.tag).unwrap();
     assert_eq!((all.to_review, all.unsure), (3, 3));
-    assert_eq!(app.engine.get_library_summary().unwrap().to_review, 3);
+    let groups = app.engine.list_review_groups().unwrap();
+    let unsure = groups.iter().filter(|group| group.list == ReviewList::Unsure);
+    assert_eq!(unsure.map(|group| group.photos).sum::<u32>(), 3);
     assert_eq!((kind.counts.unsure, kind.counts.to_review), (4, 3));
     let then = app
         .engine

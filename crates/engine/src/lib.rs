@@ -78,6 +78,7 @@ pub(crate) struct Context {
     pub cache: PathBuf,
     pub pictures: pictures::Line,
     pub models: Models,
+    pub unanalyzed: jobs::Unanalyzed,
 }
 
 pub struct Engine {
@@ -103,6 +104,7 @@ impl Engine {
             cache,
             pictures: pictures::Line::default(),
             models,
+            unanalyzed: jobs::Unanalyzed::default(),
         });
         // First of all: until then a photo may exist only under its backup name, and a scan
         // would think it is gone.
@@ -120,6 +122,7 @@ impl Engine {
     /// is recorded for `undo`, or goes through [`Self::change_for_good`].
     fn change<T>(&self, f: impl FnOnce(&Transaction<'_>) -> StoreResult<T>) -> AppResult<T> {
         let result = self.context.store.write(f)?;
+        self.context.unanalyzed.forget();
         self.context.events.emit(Event::LibraryChanged);
         Ok(result)
     }

@@ -104,6 +104,9 @@ let waiting: { job: Job; goal: number | null; step: number; after: After | null 
 let skipped: SkippedPhotos[] =
   jobScene.skipped && !job ? [{ kind: "tags", photos: jobScene.skipped }] : [];
 
+/** While one of these is open, nobody counts what is left to analyze. */
+const CHANGES_LEFT = new Set<JobKind>(["import", "trial", "tags"]);
+
 export const overview = (): JobsOverview => ({
   jobs: [
     ...(job ? [{ ...job }] : []),
@@ -111,6 +114,9 @@ export const overview = (): JobsOverview => ({
   ],
   idle,
   left: left(),
+  isAnalyzed: [job, waiting?.job].some((open) => open && CHANGES_LEFT.has(open.kind))
+    ? null
+    : idle === "allDone",
   photos: photos.length,
   // The problem files that are photos.
   failed: Math.min(4, photos.length),

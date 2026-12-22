@@ -14,9 +14,10 @@ const job = (kind: Job["kind"], change: Partial<Job> = {}): Job => ({
   skipped: 0,
   ...change,
 });
-const at = (jobs: Job[], idle: JobsOverview["idle"]) => ({
+const at = (jobs: Job[], idle: JobsOverview["idle"], isAnalyzed: boolean | null = false) => ({
   jobs,
   idle,
+  isAnalyzed,
   left: 0,
   photos: 15012,
   failed: 0,
@@ -38,18 +39,19 @@ test("stages say what is done, what runs and what comes", () => {
     "later 아직 안 함",
     "later 꺼 뒀어요",
   ]);
-  expect(looks(at([job("save")], "allDone"), "done")[2]).toBe("done 끝남");
+  expect(looks(at([job("save")], "trialDone", true), "done")[2]).toBe("done 끝남");
   expect(looks(at([], "photosLeft"), "done").slice(1, 3)).toEqual([
     "done 끝남",
     "later 남은 사진 있음",
   ]);
 });
 
-test("what is left is not told while another job runs, as nobody counts it then", () => {
-  for (const kind of ["faces", "import", "copy", "save"] as const) {
-    expect(looks(at([job(kind)], "trialDone"), "done")[2]).toBe("unknown ");
+test("what is left to analyze is told beside other jobs, except while it changes", () => {
+  for (const kind of ["faces", "copy", "save"] as const) {
+    expect(looks(at([job(kind)], "trialDone", true), "done")[2]).toBe("done 끝남");
+    expect(looks(at([job(kind)], "trialDone", false), "done")[2]).toBe("later 남은 사진 있음");
   }
-  expect(looks(at([], "trialDone"), "done")[2]).toBe("later 남은 사진 있음");
+  expect(looks(at([job("import")], "trialDone", null), "done")[2]).toBe("unknown ");
   expect(looks(at([job("import")], "imported"), "done")[2]).toBe("later 아직 안 함");
 });
 

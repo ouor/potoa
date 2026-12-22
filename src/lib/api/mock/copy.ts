@@ -1,5 +1,5 @@
 /** Copying photos into a folder. Nothing is copied. */
-import type { CopyRun, CopyTarget, ErrorCode, PhotoId } from "../bindings";
+import type { CopyRun, CopyTarget, CopyUploads, ErrorCode, PhotoId } from "../bindings";
 import { fail, find, job, ok, photos, startJob, whenJobEnds, type Answers } from "./core";
 import { search, type Photo } from "./library";
 import { copyScene } from "./scenes";
@@ -9,13 +9,16 @@ const sizeOf = (photo: Photo) => 2_400_000 + (photo.id % 17) * 300_000;
 
 let place = copyScene === "library" ? "D:\\가족사진\\2019" : DESKTOP;
 let nextId = 1;
-let shown: { id: number; photos: Photo[]; folder: string } | null = null;
+let shown: { id: number; photos: Photo[]; folder: string; uploads: CopyUploads | null } | null =
+  null;
 let runs: CopyRun[] = [];
 
+const uploadsAt = (folder: string): CopyUploads | null =>
+  copyScene === "synced" && folder === DESKTOP ? { service: "OneDrive" } : null;
+
 function targets({ query, photos: chosen }: CopyTarget) {
-  const found = search(photos, query);
-  const unsure = new Set<PhotoId>(found.unsure);
-  const all = find(chosen ?? found.photos);
+  const unsure = new Set<PhotoId>(search(photos, query).unsure);
+  const all = find(chosen);
   return { all, unsure: all.filter(({ id }) => unsure.has(id)).length };
 }
 
@@ -70,7 +73,8 @@ export const copyAnswers: Answers = {
     place = wantedPlace ?? place;
     const bytes = all.reduce((sum, photo) => sum + sizeOf(photo), 0);
     const fresh = freeName(name ?? "바다 2019년");
-    shown = { id: nextId++, photos: all, folder: `${place}\\${fresh}` };
+    const uploads = uploadsAt(place);
+    shown = { id: nextId++, photos: all, folder: `${place}\\${fresh}`, uploads };
     const free = copyScene === "full" && place === DESKTOP ? 1.2e6 : 212e9;
     const inside = photos.some(({ folder }) => place.startsWith(`D:\\${folder.split("\\")[0]}`));
     return ok({
@@ -81,7 +85,7 @@ export const copyAnswers: Answers = {
       place,
       name: fresh,
       freeBytes: free,
-      uploads: copyScene === "synced" && place === DESKTOP ? { service: "OneDrive" } : null,
+      uploads,
       problem: inside ? "folderInLibrary" : bytes > free ? "diskFull" : null,
     });
   },
@@ -94,6 +98,7 @@ export const copyAnswers: Answers = {
       isOpen: true,
       startedAt: Date.now(),
       folder: shown.folder,
+      uploads: shown.uploads,
       photos: shown.photos.length,
       copied: 0,
       undated: 0,
@@ -121,6 +126,7 @@ if (job?.kind === "copy") {
     isOpen: true,
     startedAt: Date.now() - 60_000,
     folder: `${DESKTOP}\\바다 2019년`,
+    uploads: uploadsAt(DESKTOP),
     photos: job.total ?? 0,
     copied: job.done,
     undated: 0,

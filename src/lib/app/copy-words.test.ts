@@ -12,6 +12,7 @@ const run: CopyRun = {
   photos: 15,
   copied: 15,
   undated: 0,
+  uploads: null,
   failed: [],
   retryable: 0,
 };

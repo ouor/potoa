@@ -246,7 +246,7 @@ impl Library {
         let store = &self.engine.context.store;
         CopyTarget {
             query: SearchQuery::default(),
-            photos: Some(store.read(potoa_store::save::all_photos).unwrap()),
+            photos: store.read(potoa_store::save::all_photos).unwrap(),
         }
     }
 
@@ -261,10 +261,10 @@ impl Library {
     fn begin(&self) -> CopyRunId {
         let folder = self.out().join("new");
         fs::create_dir(&folder).unwrap();
-        let photos = self.chosen().photos.unwrap();
+        let photos = self.chosen().photos;
         let store = &self.engine.context.store;
         store
-            .write(|db| rows::start(db, folder.to_str().unwrap(), "0123456789abcdef", &photos))
+            .write(|db| rows::start(db, folder.to_str().unwrap(), "0123456789abcdef", None, &photos))
             .unwrap()
     }
 
@@ -381,14 +381,21 @@ fn a_folder_that_is_uploaded_says_so_and_still_takes_copies() {
         };
         let library = Library::new(&root, ports(synced), &["a.jpg"]);
         let preview = library.preview("new");
-        assert_eq!(preview.uploads, Some(CopyUploads { service: name }));
+        let uploads = Some(CopyUploads { service: name });
+        assert_eq!(preview.uploads, uploads);
         assert_eq!(preview.problem, None);
         library.engine.start_copy(preview.id).unwrap();
         library.wait("finished", |library| !library.run().is_open);
         assert_eq!(library.run().copied, 1);
+        drop(library);
+        // Also when the app was opened again since, whatever Windows says then.
+        assert_eq!(Library::open(&root, calm()).run().uploads, uploads);
     }
     let library = Library::open(&root.path().join("0"), calm());
-    assert_eq!(library.preview("new").uploads, None);
+    let preview = library.preview("new");
+    assert_eq!(preview.uploads, None);
+    library.engine.start_copy(preview.id).unwrap();
+    assert_eq!(library.run().uploads, None);
 }
 
 #[test]
@@ -404,10 +411,10 @@ fn what_is_copied_and_how_it_is_called_comes_from_the_search() {
              VALUES (1, 900, 'human', 901), (2, 900, 'unsure', 901);",
     );
     let place = library.out().to_str().unwrap().to_owned();
-    let preview = |query: &SearchQuery, photos: Option<Vec<PhotoId>>| {
+    let preview = |query: &SearchQuery, photos: &[u32]| {
         let target = CopyTarget {
             query: query.clone(),
-            photos,
+            photos: photos.iter().map(|&photo| PhotoId(photo)).collect(),
         };
         library.engine.preview_copy(target, Some(place.clone()), None)
     };
@@ -418,23 +425,19 @@ fn what_is_copied_and_how_it_is_called_comes_from_the_search() {
         }],
         ..SearchQuery::default()
     };
-    let sure = preview(&query, None).unwrap();
+    let sure = preview(&query, &[1]).unwrap();
     assert_eq!((sure.photos, sure.unsure, sure.name.as_str()), (1, 0, "바다"));
     query.unsure = UnsureMode::Include;
-    let both = preview(&query, None).unwrap();
+    let both = preview(&query, &[1, 2]).unwrap();
     assert_eq!((both.photos, both.unsure), (2, 1));
-    let one = preview(&query, Some(vec![PhotoId(2), PhotoId(2), PhotoId(77)])).unwrap();
+    let one = preview(&query, &[2, 2, 77]).unwrap();
     assert_eq!((one.photos, one.unsure), (1, 1));
     let year: PartialDate = "2019".parse().unwrap();
     query.dates = vec![DateCondition::Range { from: year, to: year }];
-    let dated = preview(&query, Some(vec![PhotoId(1)])).unwrap();
+    let dated = preview(&query, &[1]).unwrap();
     assert_eq!(dated.name, "바다 2019년");
-    // The whole library is not meant by an empty search.
-    query = SearchQuery {
-        unsure: UnsureMode::Include,
-        ..SearchQuery::default()
-    };
-    for nothing in [None, Some(vec![]), Some(vec![PhotoId(77)])] {
+    // The search alone chooses nothing, although it finds something.
+    for nothing in [&[][..], &[77]] {
         assert_eq!(
             preview(&query, nothing).unwrap_err().field.as_deref(),
             Some("photos")

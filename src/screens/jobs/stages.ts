@@ -7,7 +7,10 @@ export type Stage = { name: string; is: "done" | "now" | "later" | "unknown"; no
 const isStopped = ({ status }: Job) => status === "paused" || status === "interrupted";
 
 /** The way from files to tags and people, and where the app is on it. */
-export function stagesOf({ jobs, idle, photos }: JobsOverview, faces: FaceStage | null): Stage[] {
+export function stagesOf(
+  { jobs, idle, isAnalyzed, photos }: JobsOverview,
+  faces: FaceStage | null,
+): Stage[] {
   const find = (kind: Job["kind"]) => jobs.find((job) => job.kind === kind);
   /** `null` when nothing of the kind is open. */
   const open = (name: string, kind: Job["kind"], waits: string): Stage | null => {
@@ -25,11 +28,10 @@ export function stagesOf({ jobs, idle, photos }: JobsOverview, faces: FaceStage 
   const tried = ["trialDone", "photosLeft", "allDone"].includes(idle) || find("tags") !== undefined;
 
   function tagged(): Omit<Stage, "name"> {
-    if (idle === "allDone") return { is: "done", note: "끝남" };
+    if (isAnalyzed) return { is: "done", note: "끝남" };
     if (!tried) return { is: "later", note: "아직 안 함" };
-    // Photos left are only counted while nothing runs (requests.md R27).
-    if (jobs.length > 0) return { is: "unknown", note: "" };
-    return { is: "later", note: "남은 사진 있음" };
+    if (isAnalyzed === false) return { is: "later", note: "남은 사진 있음" };
+    return { is: "unknown", note: "" };
   }
 
   const [reading, trying, tagging, finding] = [

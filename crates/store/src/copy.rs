@@ -4,6 +4,7 @@ use potoa_core::{
     ErrorCode,
     ids::{CopyRunId, FileId, JobId, PhotoId},
     photo::PhotoFormat,
+    ports::SyncService,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -69,7 +70,13 @@ pub fn known(db: &Transaction<'_>, photos: &[PhotoId]) -> StoreResult<Vec<PhotoI
 }
 
 /// Forgets old runs, except those with something left to tidy up.
-pub fn start(db: &Transaction<'_>, folder: &str, mark: &str, photos: &[PhotoId]) -> StoreResult<CopyRunId> {
+pub fn start(
+    db: &Transaction<'_>,
+    folder: &str,
+    mark: &str,
+    uploads: Option<&SyncService>,
+    photos: &[PhotoId],
+) -> StoreResult<CopyRunId> {
     db.execute(
         "DELETE FROM copy_run WHERE id NOT IN (SELECT id FROM copy_run ORDER BY id DESC LIMIT ?1)
              AND NOT EXISTS (SELECT 1 FROM copy_item i WHERE i.run_id = copy_run.id AND i.step = 'copying')
@@ -78,8 +85,13 @@ pub fn start(db: &Transaction<'_>, folder: &str, mark: &str, photos: &[PhotoId])
         [KEPT - 1],
     )?;
     db.execute(
-        "INSERT INTO copy_run (folder, mark, started_at) VALUES (?1, ?2, ?3)",
-        params![folder, mark, now_ms()],
+        "INSERT INTO copy_run (folder, mark, started_at, uploads_to) VALUES (?1, ?2, ?3, ?4)",
+        params![
+            folder,
+            mark,
+            now_ms(),
+            uploads.map(|to| to.name.as_deref().unwrap_or(""))
+        ],
     )?;
     let run = CopyRunId(db.last_insert_rowid() as u32);
     let mut add = db.prepare("INSERT INTO copy_item (run_id, photo_id, step) VALUES (?1, ?2, 'planned')")?;
@@ -191,6 +203,8 @@ pub struct RunRow {
     pub copied: u32,
     /// Part of `copied`: with other dates than the originals.
     pub undated: u32,
+    /// As it was at the start.
+    pub uploads: Option<SyncService>,
     pub failed: Vec<Problem>,
 }
 
@@ -208,7 +222,8 @@ pub fn runs(db: &Transaction<'_>) -> StoreResult<Vec<RunRow>> {
         "SELECT r.id, r.folder, r.started_at, j.id, j.ended_at IS NULL, count(i.photo_id),
              count(*) FILTER (WHERE i.step = 'copied'),
              count(*) FILTER (WHERE i.step = 'copied'
-                 AND EXISTS (SELECT 1 FROM json_each(i.made) m WHERE m.value ->> '$.undated'))
+                 AND EXISTS (SELECT 1 FROM json_each(i.made) m WHERE m.value ->> '$.undated')),
+             r.uploads_to
          FROM copy_run r LEFT JOIN copy_item i ON i.run_id = r.id
              LEFT JOIN job j ON j.id = (SELECT max(id) FROM job
                  WHERE kind = 'copy' AND json_extract(scope, '$.run') = r.id)
@@ -242,6 +257,9 @@ pub fn runs(db: &Transaction<'_>) -> StoreResult<Vec<RunRow>> {
             photos: row.get(5)?,
             copied: row.get(6)?,
             undated: row.get(7)?,
+            uploads: row.get::<_, Option<String>>(8)?.map(|name| SyncService {
+                name: Some(name).filter(|name| !name.is_empty()),
+            }),
             failed: failed.collect::<Result<_, _>>()?,
         })
     })?;

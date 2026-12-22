@@ -312,6 +312,8 @@ export type CopyRun = {
 	 *  original file.
 	 */
 	undated: number,
+	/**  As in [`CopyPreview`], when the copy started. */
+	uploads?: CopyUploads | null,
 	failed: UncopiedPhoto[],
 	/**  `failed` and those that were not reached. `retry_copy` tries them again. */
 	retryable: number,
@@ -322,8 +324,8 @@ export type CopyRunId = number;
 export type CopyTarget = {
 	/**  What the screen shows. Names the folder and says which photos are unsure. */
 	query: SearchQuery,
-	/**  Only these. `None`: every photo the query shows, which needs a condition then. */
-	photos?: PhotoId[] | null,
+	/**  What the user saw. Nothing else is copied, whatever the query finds by now. */
+	photos: PhotoId[],
 };
 
 export type CopyUploads = {
@@ -547,6 +549,11 @@ export type JobsOverview = {
 	idle: IdleState,
 	/**  Photos to analyze, for `PhotosLeft`. Otherwise 0. */
 	left: number,
+	/**
+	 *  The analysis of all photos has nothing left to do. `None` while an import, a trial or
+	 *  an analysis is open: they change that all the time.
+	 */
+	isAnalyzed?: boolean | null,
 	photos: number,
 	/**
 	 *  Part of `photos`: the analysis of an enabled tag failed. Neither photos that were
@@ -574,10 +581,6 @@ export type LibrarySummary = {
 	/**  Found but not analyzed because the user has not asked yet. */
 	newPhotos: number,
 	editQuestions: number,
-	/**  Photos in the unsure groups of `list_review_groups`. */
-	toReview: number,
-	/**  Groups to name and questions to answer, as in `get_people`. */
-	peopleToDo: number,
 };
 
 export type License = {

@@ -861,15 +861,6 @@ pub fn list(db: &Transaction<'_>) -> StoreResult<Vec<PersonRow>> {
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// Groups without a name that are in at least `photos` photos.
-pub fn count_unnamed(db: &Transaction<'_>, photos: u32) -> StoreResult<u32> {
-    let mut statement = db.prepare_cached(
-        "SELECT count(*) FROM (SELECT 1 FROM shown_face WHERE person_id IS NULL
-             GROUP BY cluster_id HAVING count(DISTINCT photo_id) >= ?1)",
-    )?;
-    Ok(statement.query_row([photos], |row| row.get(0))?)
-}
-
 pub struct UnnamedRow {
     pub id: ClusterId,
     pub photos: u32,

@@ -18,7 +18,7 @@ use crate::{
     library::{FileStatus, Stamp},
     now_ms,
     review::{self, ToReview},
-    tags::{Photos, not_found},
+    tags::not_found,
 };
 
 // What to write -------------------------------------------------------------
@@ -142,7 +142,7 @@ pub struct LeftOut {
 }
 
 pub fn count_left_out(db: &Transaction<'_>, photos: &[PhotoId]) -> StoreResult<LeftOut> {
-    let to_review = review::count_to_review(db, Photos::Only(photos))?;
+    let to_review = review::count_to_review(db, photos)?;
     let counts = db.query_row(
         "WITH chosen AS (SELECT value AS id FROM json_each(?1)),
               shown AS (SELECT id FROM tag WHERE enabled = 1 AND status = 'active')

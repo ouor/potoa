@@ -32,11 +32,9 @@ class Copies {
 
   /** The copy being asked about would go where files are uploaded. */
   asksUpload = $state(false);
-  /** The copies that went there, as far as this window knows. */
-  #uploaded = $state.raw<ReadonlySet<CopyRunId>>(new Set());
   /** "사진은 이 PC 밖으로 나가지 않아요" would read like a promise about these copies too. */
   mayUpload = $derived(
-    this.asksUpload || this.runs.some(({ id, isOpen }) => isOpen && this.#uploaded.has(id)),
+    this.asksUpload || this.runs.some(({ isOpen, uploads }) => isOpen && !!uploads),
   );
 
   #request = 0;
@@ -85,11 +83,11 @@ class Copies {
   }
 
   /** Returns the error, for the dialog to explain in place. */
-  async start({ id, uploads }: CopyPreview) {
+  async start({ id }: CopyPreview) {
     const asked = this.shown;
     const answer = await commands.startCopy(id);
     if (answer.status === "error") return answer.error;
-    await this.#began(answer.data, asked, !!uploads);
+    await this.#began(answer.data, asked);
     return null;
   }
 
@@ -101,11 +99,10 @@ class Copies {
   }
 
   /** `asked`: the dialog that began it, which the user may have closed since. */
-  async #began(job: JobId, asked: Copies["shown"], uploads = false) {
+  async #began(job: JobId, asked: Copies["shown"]) {
     await Promise.all([library.loadJobs(), this.load()]);
-    const run = this.runs.find((candidate) => candidate.job === job);
-    if (run && uploads) this.#uploaded = new Set([...this.#uploaded, run.id]);
     if (this.shown !== asked) return;
+    const run = this.runs.find((candidate) => candidate.job === job);
     // Without it nothing could be told about the copy here; the status bar still shows it.
     this.shown = run ? { run: run.id } : null;
   }

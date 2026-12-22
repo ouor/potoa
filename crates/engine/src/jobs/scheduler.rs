@@ -57,6 +57,11 @@ impl JobKind {
         self != Self::Copy
     }
 
+    /// It adds photos or answers, see [`super::Unanalyzed`].
+    pub(super) fn changes_what_is_left(self) -> bool {
+        matches!(self, Self::Import | Self::Trial | Self::Tags)
+    }
+
     /// Lower runs first and is shown first.
     fn rank(self) -> u8 {
         match self {
@@ -658,6 +663,8 @@ impl Shared {
             self.context
                 .store
                 .write(|db| rows::set_status(db, job, "done", None))?;
+            // Also after an import that nobody saw.
+            self.context.unanalyzed.forget();
             state.jobs.retain(|entry| entry.id != job);
             state.skipped.retain(|old| old.kind != kind);
             if skipped > 0 {

@@ -112,6 +112,7 @@ test("a late list of copies does not replace a newer one", async () => {
     photos: 1,
     copied: isOpen ? 0 : 1,
     undated: 0,
+    uploads: null,
     failed: [],
     retryable: 0,
   });
@@ -135,6 +136,19 @@ test("nothing says that photos stay here while the copies go where they are uplo
     const answer = await real(...asked);
     const uploads = asked[1] === null ? { service: "OneDrive" } : null;
     return answer.status === "ok" ? { ...answer, data: { ...answer.data, uploads } } : answer;
+  });
+  const list = commands.listCopyRuns;
+  const earlier = await list();
+  const older = new Set(earlier.status === "ok" ? earlier.data.map(({ id }) => id) : []);
+  vi.spyOn(commands, "listCopyRuns").mockImplementation(async () => {
+    const answer = await list();
+    const uploads = { service: "OneDrive" };
+    return answer.status === "ok"
+      ? {
+          ...answer,
+          data: answer.data.map((run) => (older.has(run.id) ? run : { ...run, uploads })),
+        }
+      : answer;
   });
   render(StatusBar);
   const promise = () => screen.queryByText("사진은 이 PC 밖으로 나가지 않아요");
