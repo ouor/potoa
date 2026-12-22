@@ -393,24 +393,26 @@ CREATE TABLE save_run (
     id           INTEGER PRIMARY KEY,
     options      TEXT NOT NULL,         -- JSON SaveOptions
     target       TEXT NOT NULL,         -- JSON SaveTarget, for the history
-    status       TEXT NOT NULL CHECK (status IN ('running', 'interrupted', 'done', 'left', 'restoring', 'restored')),
+    status       TEXT NOT NULL CHECK (status IN
+        ('running', 'interrupted', 'done', 'restoring', 'restore_interrupted', 'restored')),
     started_at   INTEGER NOT NULL,
     ended_at     INTEGER
 ) STRICT;
 
 CREATE TABLE save_item (
-    run_id       INTEGER NOT NULL REFERENCES save_run,
-    file_id      INTEGER NOT NULL REFERENCES photo_file,
-    target_path  TEXT NOT NULL,         -- the photo, or the .xmp next to a RAW
-    temp_path    TEXT NOT NULL,
-    created_file INTEGER NOT NULL DEFAULT 0 CHECK (created_file IN (0, 1)),  -- a new .xmp
-    step         TEXT NOT NULL CHECK (step IN
-        ('planned', 'prepared', 'replacing', 'saved', 'skipped', 'failed',
+    run_id        INTEGER NOT NULL REFERENCES save_run,
+    file_id       INTEGER NOT NULL REFERENCES photo_file,
+    target_path   TEXT NOT NULL,        -- the photo, or the .xmp next to a RAW
+    -- 'replacing' and 'restoring' are written before the file is touched. After a crash the
+    -- hashes tell whether it still is the old one or already the new one.
+    step          TEXT NOT NULL CHECK (step IN
+        ('planned', 'replacing', 'saved', 'skipped', 'failed',
          'restoring', 'restored', 'restore_skipped')),
-    code         TEXT,                  -- ErrorCode for skipped and failed
-    before       TEXT NOT NULL,         -- JSON: fields, owned keywords, size, times
-    after        TEXT NOT NULL,         -- JSON: the same, as planned
-    result_hash  TEXT,                  -- SHA-256 of the finished temporary file
+    code          TEXT,                 -- ErrorCode
+    before        TEXT NOT NULL,        -- JSON: fields, owned keywords, SHA-256, time
+    after         TEXT NOT NULL,        -- JSON: words, fields, owned keywords
+    saved_hash    TEXT,                 -- SHA-256 of the file the save wrote
+    restored_hash TEXT,                 -- SHA-256 of the file the restore wrote
     PRIMARY KEY (run_id, file_id)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX save_item_file ON save_item (file_id);

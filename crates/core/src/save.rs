@@ -110,7 +110,12 @@ pub fn plan(input: &SaveInput<'_>) -> Option<SavePlan> {
     let described = |text: Option<&str>| describe(text, input, &stale);
     target.xmp_description = described(current.xmp_description.as_deref());
     if jpeg {
-        target.iptc_keywords = words(&current.iptc_keywords);
+        target.iptc_keywords = words(&current.iptc_keywords).map(|mut words| {
+            let old = current.iptc_keywords.iter().flatten().collect::<Vec<_>>();
+            words.retain(|word| word.len() <= MAX_IPTC_KEYWORD_BYTES || old.contains(&word));
+            words
+        });
+        target.iptc_keywords = target.iptc_keywords.filter(|words| !words.is_empty());
         let new_xp = words(&xp);
         if new_xp != xp {
             target.xp_keywords = new_xp.map(|words| words.join(";"));
@@ -149,6 +154,8 @@ pub fn plan(input: &SaveInput<'_>) -> Option<SavePlan> {
     })
 }
 
+/// Longer ones would be cut, so they are only in the other two fields.
+const MAX_IPTC_KEYWORD_BYTES: usize = 64;
 const MAX_CAPTION_BYTES: usize = 2_000;
 
 fn split_xp(text: &str) -> Vec<String> {
@@ -308,6 +315,23 @@ mod tests {
         // Switched off, a word that leaves the file does not stay behind as a hashtag.
         let off = save(PhotoFormat::Heic, saved, owned, &["바다"], false).unwrap();
         assert_eq!(text(&off), "제주 여행 #바다");
+    }
+
+    #[test]
+    fn a_long_keyword_is_not_cut() {
+        let long = "가".repeat(22);
+        let current = WritableFields::default();
+        let first = save(PhotoFormat::Jpeg, &current, &set(&[]), &[&long], false).unwrap();
+        assert_eq!(first.target.xmp_subject, list(&[&long]));
+        assert_eq!(first.target.iptc_keywords, None);
+        let again = save(
+            PhotoFormat::Jpeg,
+            &first.target,
+            &first.owned_after,
+            &[&long],
+            false,
+        );
+        assert_eq!(again, None);
     }
 
     #[test]
