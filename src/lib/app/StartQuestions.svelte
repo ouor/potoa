@@ -4,6 +4,7 @@
   import Button from "$lib/ui/Button.svelte";
   import Dialog from "$lib/ui/Dialog.svelte";
   import { onMount } from "svelte";
+  import { isGrouping } from "./job-words";
   import { attempt, library } from "./library.svelte";
   import { navigation } from "./navigation.svelte";
   import { failedFiles, notReached } from "./save-words";
@@ -47,9 +48,11 @@
   const copying = $derived(job?.kind === "copy");
   const progress = $derived.by(() => {
     if (!job) return "";
+    if (isGrouping(job)) return "비슷한 얼굴을 모으고 있어요. ";
+    if (job.total === 0) return "";
     const unit = writes ? "개" : "장";
-    if (typeof job.total !== "number") return `${count(job.done)}${unit}까지 찾았어요`;
-    return `${count(job.done)} / ${count(job.total)}${unit}까지 끝났어요`;
+    if (typeof job.total !== "number") return `${count(job.done)}${unit}까지 찾았어요. `;
+    return `${count(job.done)} / ${count(job.total)}${unit}까지 끝났어요. `;
   });
 
   // An unfinished save
@@ -194,23 +197,26 @@
   open={shown === "closing"}
   onclose={() => working || (closing = false)}
   focus={() => stayOpen}
-  title={writes
-    ? "아직 사진 파일을 바꾸고 있어요"
-    : copying
-      ? "아직 사진을 복사하고 있어요"
-      : "아직 분석하고 있어요"}
+  title={!job
+    ? "하던 일이 끝났어요"
+    : writes
+      ? "아직 사진 파일을 바꾸고 있어요"
+      : copying
+        ? "아직 사진을 복사하고 있어요"
+        : "아직 분석하고 있어요"}
 >
   <p>
-    {progress}.
-    {writes
-      ? "하던 파일만 마치고 종료해요. 모든 사진은 온전하고, 다음에 이어서 할 수 있어요"
-      : copying
-        ? "종료해도 끝난 복사본은 남고, 다음에 이어서 할 수 있어요"
-        : "종료해도 다음에 이어서 할 수 있어요"}
+    {progress}{!job
+      ? "이제 종료해도 돼요"
+      : writes
+        ? "하던 파일만 마치고 종료해요. 모든 사진은 온전하고, 다음에 이어서 할 수 있어요"
+        : copying
+          ? "종료해도 끝난 복사본은 남고, 다음에 이어서 할 수 있어요"
+          : "종료해도 다음에 이어서 할 수 있어요"}
   </p>
   {#snippet actions()}
     <Button busy={working && "마무리하는 중"} onclick={() => run(() => attempt(commands.quit()))}>
-      멈추고 종료
+      {job ? "멈추고 종료" : "종료"}
     </Button>
     <Button
       variant="primary"
@@ -218,7 +224,7 @@
       disabled={working}
       onclick={() => (closing = false)}
     >
-      계속 작업
+      {job ? "계속 작업" : "계속 쓰기"}
     </Button>
   {/snippet}
 </Dialog>
@@ -274,9 +280,11 @@
 >
   {#if first}
     <p>
-      {typeof first.total === "number"
-        ? `지난번에 ${count(first.done)} / ${photoCount(first.total)}까지 끝났어요`
-        : "지난번에 다 읽기 전에 앱이 꺼졌어요"}{typeof first.secondsLeft === "number"
+      {first.total === 0
+        ? "지난번에 다 끝나기 전에 앱이 꺼졌어요"
+        : typeof first.total === "number"
+          ? `지난번에 ${count(first.done)} / ${photoCount(first.total)}까지 끝났어요`
+          : "지난번에 다 읽기 전에 앱이 꺼졌어요"}{typeof first.secondsLeft === "number"
         ? `. ${leftText(first.secondsLeft)}`
         : ""}
     </p>
