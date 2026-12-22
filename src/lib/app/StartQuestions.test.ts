@@ -1,12 +1,16 @@
 import { cleanup, render, screen } from "@testing-library/svelte";
 import { tick } from "svelte";
-import { afterEach, expect, test } from "vitest";
-import type { Job, JobsOverview } from "$lib/api";
-import { emit } from "$lib/api/mock/core";
+import { afterEach, expect, test, vi } from "vitest";
+import { onAppEvent, type Job, type JobsOverview } from "$lib/api";
 import { library } from "./library.svelte";
 import StartQuestions from "./StartQuestions.svelte";
 
+vi.mock("$lib/api", { spy: true });
+
 afterEach(cleanup);
+
+/** The window was asked to close. */
+const close = () => vi.mocked(onAppEvent).mock.lastCall?.[0]({ type: "closeRequested" });
 
 const faces: Job = {
   id: 1,
@@ -35,7 +39,7 @@ const words = () => screen.getByRole("dialog").textContent.replace(/\s+/g, " ");
 test("closing while faces are grouped tells no numbers", async () => {
   render(StartQuestions);
   await show(faces);
-  emit({ type: "closeRequested" });
+  close();
   await screen.findByRole("dialog");
   expect(words()).toContain("비슷한 얼굴을 모으고 있어요. 종료해도");
   expect(words()).not.toContain("0 / 0");
@@ -44,7 +48,7 @@ test("closing while faces are grouped tells no numbers", async () => {
 test("work that ends while the app asks is not called unfinished", async () => {
   render(StartQuestions);
   await show({ ...faces, kind: "tags", done: 3, total: 9, position: { type: "undated" } });
-  emit({ type: "closeRequested" });
+  close();
   await screen.findByRole("dialog");
   expect(words()).toContain("아직 분석하고 있어요");
   expect(words()).toContain("3 / 9장까지 끝났어요. 종료해도");
