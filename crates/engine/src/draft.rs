@@ -18,6 +18,7 @@ use potoa_store::{
 
 use crate::{
     Engine, Event,
+    search::is_place_named,
     tags::{DraftOutcome, GuessAnswer, TagQuestion},
     trial::Judged,
 };
@@ -148,15 +149,9 @@ fn find_redirect(
             query.people = people.iter().filter(|p| p.name == *name).map(|p| p.id).collect();
         }
         Destination::Place(name) => {
-            // Cities are listed with their region in front.
-            let is_it = |place: &str| {
-                place
-                    .split(' ')
-                    .next_back()
-                    .is_some_and(|last| last.starts_with(name))
-            };
-            let places = search::places(db)?;
-            query.places = places.iter().filter(|p| is_it(&p.name)).map(|p| p.id).collect();
+            let mut places = search::places(db)?;
+            places.retain(|place| is_place_named(&place.name, name));
+            query.places = places.iter().map(|place| place.id).collect();
         }
         Destination::Date(date) => {
             query.dates = date

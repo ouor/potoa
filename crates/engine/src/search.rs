@@ -474,6 +474,14 @@ fn places(db: &Transaction<'_>, text: &str) -> StoreResult<Targets> {
     Ok(best_first(found))
 }
 
+/// Whether a listed place (see [`search::places`]) starts with the name. Cities do not
+/// count for the region in front of them.
+pub(crate) fn is_place_named(place: &str, name: &str) -> bool {
+    let last = place.split(' ').next_back();
+    last.and_then(|last| place_fit(last, &simplify(name)))
+        .is_some_and(|fit| fit <= Fit::Start)
+}
+
 /// Also in short: "제주" and "제주도" for "제주특별자치도", "경북" for "경상북도".
 fn place_fit(name: &str, text: &str) -> Option<Fit> {
     let simple = simplify(name);
