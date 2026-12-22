@@ -40,6 +40,8 @@ pub enum ErrorCode {
     FileCloudOnly,
     FileCorrupt,
     FileChanged,
+    /// A program gave up on it. The disk may be slow or far away.
+    FileTimeout,
     FormatUnsupported,
     /// What the app stored about a file or a save is damaged or from another version.
     RecordUnreadable,

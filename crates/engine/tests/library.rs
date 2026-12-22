@@ -4,7 +4,13 @@
 
 mod library_app;
 
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::PathBuf,
+    process::Command,
+    thread,
+    time::{Duration, Instant},
+};
 
 use library_app::App;
 use potoa_core::{
@@ -75,6 +81,93 @@ fn an_import_reads_photos_and_a_second_look_reads_nothing() {
     assert_eq!(app.rescan(), 1);
     assert_eq!(app.engine.list_problem_files().unwrap(), []);
     assert_eq!(app.all().photos.len(), 3);
+}
+
+#[test]
+fn a_photo_that_could_not_be_read_for_a_moment_comes_by_itself() {
+    let app = App::new();
+    app.file("in use.jpg", "error=fileInUse");
+    app.file("slow.jpg", "hash=slow");
+    app.add(&app.photos());
+    assert_eq!(app.all().photos.len(), 1);
+
+    // It changed, and the disk is too slow to read it: the photo stays.
+    app.file("slow.jpg", "error=fileTimeout");
+    assert_eq!(app.rescan(), 2);
+    assert_eq!(app.all().photos.len(), 1);
+    assert_eq!(app.engine.list_problem_files().unwrap().len(), 2);
+    assert_eq!(app.rescan(), 2, "both are tried again");
+
+    // The same file as before.
+    let path = app.photos().join("in use.jpg");
+    let time = fs::metadata(&path).unwrap().modified().unwrap();
+    app.file("in use.jpg", "hash=1234567890");
+    let file = fs::File::options().write(true).open(&path).unwrap();
+    file.set_modified(time).unwrap();
+    drop(file);
+    app.file("slow.jpg", "hash=slow");
+    assert_eq!(app.rescan(), 2);
+    assert_eq!(app.engine.list_problem_files().unwrap(), []);
+    assert_eq!(app.all().photos.len(), 2);
+    assert_eq!(app.rescan(), 0);
+}
+
+#[test]
+fn a_full_disk_stops_the_import_and_is_no_problem_of_the_photo() {
+    let app = App::new();
+    app.file("a.jpg", "error=diskFull");
+    app.engine.add_folder(app.photos()).unwrap();
+    let start = Instant::now();
+    while app.engine.get_jobs().unwrap().jobs[0].problem != Some(ErrorCode::DiskFull) {
+        assert!(start.elapsed() < Duration::from_secs(60));
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(app.engine.list_problem_files().unwrap(), []);
+}
+
+#[test]
+fn what_is_asked_for_during_an_import_is_not_forgotten() {
+    let app = App::new();
+    app.file("broken.jpg", "error=fileCorrupt");
+    app.add(&app.photos());
+
+    app.file("a.jpg", "hash=a");
+    let held = app.disk.hold();
+    app.engine.rescan().unwrap();
+    let start = Instant::now();
+    // The folders were looked through, and the first photo waits.
+    while app.engine.get_jobs().unwrap().jobs[0].total.is_none() {
+        assert!(start.elapsed() < Duration::from_secs(60));
+        thread::sleep(Duration::from_millis(10));
+    }
+    app.file("b.jpg", "hash=b");
+    app.engine.retry_problem_files(vec![]).unwrap();
+    drop(held);
+    assert_eq!(app.settle(), 3);
+    assert_eq!(app.all().photos.len(), 2);
+    assert_eq!(app.engine.list_problem_files().unwrap().len(), 1);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_folder_that_cannot_be_opened_is_counted() {
+    let app = App::new();
+    app.file("secret/a.jpg", "hash=a");
+    app.file("b.jpg", "hash=b");
+    app.add(&app.photos());
+    let secret = app.photos().join("secret");
+    let everyone = |arguments: &[&str]| {
+        let done = Command::new("icacls").arg(&secret).args(arguments).output();
+        assert!(done.unwrap().status.success());
+    };
+    everyone(&["/deny", "*S-1-1-0:(RD)"]);
+    app.rescan();
+    everyone(&["/remove:d", "*S-1-1-0"]);
+    let folder = &app.engine.list_folders().unwrap()[0];
+    assert_eq!((folder.unreadable_folders, folder.unreadable_files), (1, 0));
+    assert_eq!(app.all().photos.len(), 2, "nothing is known, so nothing is gone");
+    app.rescan();
+    assert_eq!(app.engine.list_folders().unwrap()[0].unreadable_folders, 0);
 }
 
 #[test]

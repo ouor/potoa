@@ -91,9 +91,12 @@ export const commands = {
 	/** Opens the file dialog and registers a model file the user already has. */
 	chooseModelFile: (options?: InvokeOptions) => typedError<AssetId | null, AppError>(__TAURI_INVOKE("choose_model_file", undefined, options)),
 	getAppVersion: (options?: InvokeOptions) => __TAURI_INVOKE<string>("get_app_version", undefined, options),
-	/** Newest first. Works while the database is damaged. */
+	/** Newest first. When the database cannot be used, only those that would replace it well. */
 	listBackups: (options?: InvokeOptions) => typedError<Backup[], AppError>(__TAURI_INVOKE("list_backups", undefined, options)),
-	/** Goes back to the newest backup and restarts the app. */
+	/**
+	 * Goes back to the newest healthy backup and restarts the app. `NotFound` without one,
+	 * `InvalidInput` when the database is not damaged.
+	 */
 	restoreBackup: (options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("restore_backup", undefined, options)),
 	/**
 	 * For a damaged database without a backup: restarts the app with an empty library. The
@@ -318,7 +321,9 @@ export type ErrorCode =
 /**  A trial has to finish before the full run. */
 "trialRequired" | "modelMissing" | "modelFailed" | "gpuUnavailable" | "gpuOutOfMemory" | "modelTimeout" | 
 /**  The question and the photo do not fit into the model together. */
-"questionTooLong" | "downloadFailed" | "checksumMismatch" | "diskFull" | "fileMissing" | "fileInUse" | "fileReadOnly" | "fileCloudOnly" | "fileCorrupt" | "fileChanged" | "formatUnsupported" | 
+"questionTooLong" | "downloadFailed" | "checksumMismatch" | "diskFull" | "fileMissing" | "fileInUse" | "fileReadOnly" | "fileCloudOnly" | "fileCorrupt" | "fileChanged" | 
+/**  A program gave up on it. The disk may be slow or far away. */
+"fileTimeout" | "formatUnsupported" | 
 /**  What the app stored about a file or a save is damaged or from another version. */
 "recordUnreadable" | "folderDisconnected" | "databaseDamaged" | "cancelled";
 
@@ -363,6 +368,10 @@ export type Folder = {
 	photos: number,
 	missing: number,
 	cloudOnly: number,
+	/**  Folders inside that could not be opened. Their photos are missing here. */
+	unreadableFolders: number,
+	/**  Photos Windows says nothing about. */
+	unreadableFiles: number,
 	/**  Files that are not photos, by extension. */
 	skipped: SkippedFiles[],
 };

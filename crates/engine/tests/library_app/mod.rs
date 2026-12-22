@@ -50,7 +50,7 @@ impl PlaceLookup for Jeju {
 pub struct App {
     pub engine: Engine,
     store: Arc<Store>,
-    disk: FakeDisk,
+    pub disk: FakeDisk,
     pub faces: FakeFaces,
     pub folder: TempDir,
 }

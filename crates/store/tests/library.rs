@@ -154,7 +154,8 @@ fn problems_are_kept_with_the_state_of_the_file() {
     assert_eq!(visible(&library), 1);
     unreadable(ErrorCode::FileCorrupt);
     assert_eq!(visible(&library), 0);
-    assert_eq!(library.read(library::read_problems)["c:\\p\\a.jpg"], stamp);
+    let known = library.read(library::read_problems)["c:\\p\\a.jpg"];
+    assert_eq!((known.stamp, known.is_broken), (stamp, true));
     let problems = library.read(library::problems);
     assert_eq!((problems.len(), problems[0].code), (1, ErrorCode::FileCorrupt));
 

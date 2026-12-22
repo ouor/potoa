@@ -43,6 +43,7 @@ export const ERROR_WORDS: Record<ErrorCode, Words> = {
   },
   fileCorrupt: { title: "파일이 깨져 열 수 없어요" },
   fileChanged: { title: "다른 프로그램이 바꾼 파일이에요" },
+  fileTimeout: { title: "파일을 읽는 데 너무 오래 걸렸어요", help: "다음 확인 때 다시 읽어요" },
   formatUnsupported: { title: "아직 볼 수 없는 형식이에요" },
   recordUnreadable: { title: "저장 기록을 읽을 수 없어요", help: "파일은 바꾸지 않았어요" },
   folderDisconnected: {

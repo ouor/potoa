@@ -29,6 +29,10 @@ pub struct Folder {
     pub photos: u32,
     pub missing: u32,
     pub cloud_only: u32,
+    /// Folders inside that could not be opened. Their photos are missing here.
+    pub unreadable_folders: u32,
+    /// Photos Windows says nothing about.
+    pub unreadable_files: u32,
     /// Files that are not photos, by extension.
     pub skipped: Vec<SkippedFiles>,
 }
@@ -95,11 +99,13 @@ impl Engine {
             let mut folders = Vec::new();
             for folder in library::folders(db)? {
                 let counts = library::folder_counts(db, folder.id)?;
-                let mut cloud_only = 0;
+                let (mut cloud_only, mut unreadable_folders, mut unreadable_files) = (0, 0, 0);
                 let mut skipped = Vec::new();
                 for ((reason, extension), files) in library::skipped(db, folder.id)? {
                     match reason {
                         SkipReason::CloudOnly => cloud_only += files,
+                        SkipReason::UnreadableFolder => unreadable_folders += files,
+                        SkipReason::UnreadableFile => unreadable_files += files,
                         SkipReason::Unsupported => skipped.push(SkippedFiles { extension, files }),
                     }
                 }
@@ -111,6 +117,8 @@ impl Engine {
                     photos: counts.photos,
                     missing: counts.missing,
                     cloud_only,
+                    unreadable_folders,
+                    unreadable_files,
                     skipped,
                 });
             }

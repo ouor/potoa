@@ -10,7 +10,7 @@ use std::{
 
 use jiff::civil::DateTime;
 use potoa_core::{
-    ErrorCode,
+    ErrorCode, ReadProblem,
     date::{DateSource, PartialDate, PhotoDate, choose_automatic, is_plausible},
     file_name::{NameContext, NameFacts, RULES_VERSION, parse},
     ids::{FileId, FolderId, PhotoId},
@@ -155,12 +155,17 @@ pub enum SkipReason {
     Unsupported,
     /// Opening it would start a download (EX-13).
     CloudOnly,
+    UnreadableFile,
+    /// Counted once, with an empty extension: nobody knows what is inside.
+    UnreadableFolder,
 }
 
 impl Words for SkipReason {
     const WORDS: &'static [(Self, &'static str)] = &[
         (Self::Unsupported, "unsupported"),
         (Self::CloudOnly, "cloud_only"),
+        (Self::UnreadableFile, "unreadable_file"),
+        (Self::UnreadableFolder, "unreadable_folder"),
     ];
 }
 
@@ -688,8 +693,8 @@ impl Words for ProblemStage {
     ];
 }
 
-/// Notes that a file could not be used. It is not tried again until it changes or the
-/// user asks (EX-8).
+/// Notes that a file could not be used. When it is tried again depends on the code, see
+/// [`ErrorCode::while_reading`], or on the user (EX-8).
 pub fn put_problem(
     db: &Transaction<'_>,
     path: &str,
@@ -721,8 +726,8 @@ pub fn clear_problem(db: &Transaction<'_>, path: &str, stage: ProblemStage) -> S
     Ok(())
 }
 
-/// A file that has a photo changed and cannot be read any more. A broken file no longer
-/// shows the photo; one that is only locked does.
+/// A file could not be read. If it had a photo, a broken file no longer shows it; one that
+/// is only locked or slow does.
 pub fn put_unreadable(
     db: &Transaction<'_>,
     path: &str,
@@ -731,7 +736,7 @@ pub fn put_unreadable(
     now: DateTime,
 ) -> StoreResult<()> {
     put_problem(db, path, stamp, None, ProblemStage::Read, code)?;
-    if matches!(code, ErrorCode::FileCorrupt | ErrorCode::FormatUnsupported) {
+    if code.while_reading() == ReadProblem::Broken {
         let photo = db
             .query_row(
                 "UPDATE photo_file SET status = 'unreadable' WHERE path_key = ?1 RETURNING photo_id",
@@ -746,16 +751,30 @@ pub fn put_unreadable(
     Ok(())
 }
 
-/// Files whose reading failed, by path key, as they were then.
-pub fn read_problems(db: &Transaction<'_>) -> StoreResult<HashMap<String, Stamp>> {
+/// A file whose reading failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReadProblemRow {
+    /// As it was then.
+    pub stamp: Stamp,
+    /// It makes no sense to read it again before it changes.
+    pub is_broken: bool,
+}
+
+/// By path key.
+pub fn read_problems(db: &Transaction<'_>) -> StoreResult<HashMap<String, ReadProblemRow>> {
     let mut statement =
-        db.prepare("SELECT path_key, size, modified_ns FROM file_problem WHERE stage = 'read'")?;
+        db.prepare("SELECT path_key, size, modified_ns, code FROM file_problem WHERE stage = 'read'")?;
     let rows = statement.query_map([], |row| {
         let stamp = Stamp {
             size: row.get::<_, i64>(1)? as u64,
             modified_ns: row.get(2)?,
         };
-        Ok((row.get(0)?, stamp))
+        let code = ErrorCode::from_name(&row.get::<_, String>(3)?);
+        let problem = ReadProblemRow {
+            stamp,
+            is_broken: code.is_some_and(|code| code.while_reading() == ReadProblem::Broken),
+        };
+        Ok((row.get(0)?, problem))
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
 }

@@ -24,6 +24,11 @@ impl FakeDisk {
         std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
+    /// Nothing is read until the guard is dropped.
+    pub fn hold(&self) -> impl Drop {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn read_one(&self, path: &Path) -> AppResult<FileMetadata> {
         let mut read = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         read.push(path.to_owned());

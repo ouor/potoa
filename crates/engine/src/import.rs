@@ -11,7 +11,7 @@ use std::{
 
 use jiff::tz::TimeZone;
 use potoa_core::{
-    AppResult, ErrorCode,
+    AppError, AppResult, ErrorCode, ReadProblem,
     file_name::NameContext,
     ids::{FileId, FolderId},
     photo::PhotoFormat,
@@ -20,7 +20,10 @@ use potoa_core::{
 use potoa_store::{
     backup,
     edits::{self, Arrivals},
-    library::{self, FileStatus, KnownFile, ProblemStage, ReadFile, SkipReason, Skipped, Stamp, path_key},
+    library::{
+        self, FileStatus, KnownFile, ProblemStage, ReadFile, ReadProblemRow, SkipReason, Skipped, Stamp,
+        path_key,
+    },
 };
 use serde::{Deserialize, Serialize};
 
@@ -146,7 +149,7 @@ struct Scan {
     /// All folders on the list, not only those of this scan.
     folder_keys: HashSet<String>,
     known: HashMap<String, KnownFile>,
-    problems: HashMap<String, Stamp>,
+    problems: HashMap<String, ReadProblemRow>,
     walks: Vec<Walk>,
     to_read: Vec<FoundFile>,
     arrivals: Arrivals,
@@ -254,6 +257,9 @@ impl Scan {
                     }
                     // Deleted since the folder was looked through. The next scan notes it.
                     Err(error) if error.code == ErrorCode::FileMissing => {}
+                    Err(error) if error.code.while_reading() == ReadProblem::Stop => {
+                        return Err(error.into());
+                    }
                     Err(error) => {
                         tracing::warn!(%error, "photo was not read");
                         arrivals.has_unread = true;
@@ -336,9 +342,12 @@ impl Walk {
         while let Some(path) = self.waiting.pop() {
             match fs::read_dir(&path) {
                 Ok(open) => return Some(open),
-                Err(_) => self
-                    .unreadable
-                    .push(format!("{}\\", path_key(&path.to_string_lossy()))),
+                Err(error) => {
+                    tracing::warn!(error = %AppError::io(&error), "folder was not opened");
+                    self.unreadable
+                        .push(format!("{}\\", path_key(&path.to_string_lossy())));
+                    self.skip(SkipReason::UnreadableFolder, String::new());
+                }
             }
         }
         None
@@ -346,8 +355,14 @@ impl Walk {
 
     fn look_at_entry(&mut self, entry: &fs::DirEntry, scan: &mut Scan, context: &Context) {
         let path = entry.path();
+        let extension = path
+            .extension()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_lowercase();
         // Names that are not valid Unicode cannot be stored as text.
         let (Some(text), Ok(kind)) = (path.to_str(), entry.file_type()) else {
+            self.skip(SkipReason::UnreadableFile, extension);
             return;
         };
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -366,11 +381,6 @@ impl Walk {
             }
             return;
         }
-        let extension = path
-            .extension()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_lowercase();
         if format_of(&extension).is_none() {
             if !is_silent(&extension) {
                 self.skip(SkipReason::Unsupported, extension);
@@ -383,15 +393,20 @@ impl Walk {
             Ok(stat) => stat,
             Err(error) => {
                 tracing::warn!(%error, "photo was not looked at");
+                // Deleted just now is not a problem.
+                if error.code != ErrorCode::FileMissing {
+                    self.skip(SkipReason::UnreadableFile, extension);
+                }
                 return;
             }
         };
         let stamp = Stamp::of(&stat);
-        if scan.problems.get(&key) == Some(&stamp) {
+        let problem = scan.problems.get(&key);
+        if problem.is_some_and(|problem| problem.is_broken && problem.stamp == stamp) {
             return;
         }
         match known {
-            Some(file) if file.stamp == stamp => {
+            Some(file) if file.stamp == stamp && (problem.is_none() || stat.cloud_only) => {
                 if file.status != FileStatus::Present {
                     self.back.push(file.id);
                 }

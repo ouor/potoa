@@ -154,7 +154,7 @@ fn until(pipe: &Receiver<Vec<u8>>, mark: &str, deadline: Instant) -> AppResult<V
         match pipe.recv_timeout(left) {
             Ok(chunk) => text.extend_from_slice(&chunk),
             Err(RecvTimeoutError::Timeout) => {
-                return Err(AppError::new(ErrorCode::FileCorrupt, "exiftool took too long"));
+                return Err(AppError::new(ErrorCode::FileTimeout, "exiftool took too long"));
             }
             Err(RecvTimeoutError::Disconnected) => return Err(stopped()),
         }
