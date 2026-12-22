@@ -10,7 +10,7 @@ use potoa_core::{
     tag::TagState,
 };
 use potoa_store::{
-    StoreResult, Transaction,
+    StoreResult, Transaction, people,
     photos::{self, FileRow},
     save::{Written, last_saves, wanted_words},
     tags, undo,
@@ -22,7 +22,7 @@ use crate::{
     Change, Engine,
     library::{SourceCount, split_undated},
     now,
-    people::FaceArea,
+    people::{FaceArea, FaceQuestion},
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
@@ -43,6 +43,11 @@ pub struct PhotoDetail {
     pub people: Vec<PhotoPerson>,
     /// "아마 첫째". `set_person` confirms or rejects them.
     pub unsure_people: Vec<PhotoPerson>,
+    /// Put into the photo by hand, and none of the faces is theirs yet. First in the list to
+    /// pick a name for a face from.
+    pub people_without_face: Vec<PersonId>,
+    /// "이 얼굴이 민준인가요?" instead of "누구인가요?" for this face.
+    pub face_question: Option<FaceQuestion>,
     pub files: Vec<PhotoFile>,
 }
 
@@ -156,6 +161,8 @@ impl Engine {
                 faces: faces.collect(),
                 people: people.into_iter().map(describe_person).collect(),
                 unsure_people: unsure.into_iter().map(describe_person).collect(),
+                people_without_face: people::without_face(db, photo)?,
+                face_question: people::face_question(db, photo)?,
                 files: describe_files(db, photo, row.format)?,
             })
         })

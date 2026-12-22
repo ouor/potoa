@@ -28,6 +28,7 @@ const STEPS: &[&str] = &[
     include_str!("../migrations/0003_written_hashtag.sql"),
     include_str!("../migrations/0004_skip_reasons.sql"),
     include_str!("../migrations/0005_copies.sql"),
+    include_str!("../migrations/0006_ask_for_faces.sql"),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -102,6 +103,7 @@ mod tests {
         include_str!("../migrations/data/0003_written_hashtag.sql"),
         include_str!("../migrations/data/0004_skip_reasons.sql"),
         include_str!("../migrations/data/0005_copies.sql"),
+        include_str!("../migrations/data/0006_ask_for_faces.sql"),
     ];
 
     /// Tables that a step may empty, by its version. Say why.
@@ -193,6 +195,31 @@ mod tests {
                 "{table} has no data, so nothing is known about it"
             );
         }
+    }
+
+    /// In version 5 "yes" was the default, not an answer.
+    #[test]
+    fn faces_are_asked_about_unless_they_were_looked_for() {
+        let answer = |stored: &str, scanned: bool| -> Option<bool> {
+            let mut connection = open();
+            for (version, data) in (1..=5).zip(DATA) {
+                migrate(&mut connection, &STEPS[..version]).unwrap();
+                fill(&connection, data);
+            }
+            let settings = format!(r#"{{"facesEnabled":{stored}}}"#);
+            connection
+                .execute("UPDATE setting SET value = ?1", [settings])
+                .unwrap();
+            if !scanned {
+                connection.execute("DELETE FROM face_scan", []).unwrap();
+            }
+            migrate(&mut connection, STEPS).unwrap();
+            let answer = "SELECT json_extract(value, '$.facesEnabled') FROM setting";
+            connection.query_row(answer, [], |row| row.get(0)).unwrap()
+        };
+        assert_eq!(answer("true", true), Some(true));
+        assert_eq!(answer("true", false), None);
+        assert_eq!(answer("false", false), Some(false));
     }
 
     /// The way that is written down at [`STEPS`], with the table most others refer to.

@@ -48,6 +48,14 @@ pub fn has_scans(db: &Transaction<'_>) -> StoreResult<bool> {
     Ok(db.prepare_cached("SELECT 1 FROM face_scan LIMIT 1")?.exists([])?)
 }
 
+pub fn count_scanned(db: &Transaction<'_>) -> StoreResult<u32> {
+    Ok(
+        db.query_row("SELECT count(DISTINCT photo_id) FROM face_scan", [], |row| {
+            row.get(0)
+        })?,
+    )
+}
+
 /// `false`: the job was cancelled meanwhile, perhaps to delete all faces, and nothing was
 /// stored.
 pub fn store_scan(

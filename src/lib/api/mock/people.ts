@@ -5,6 +5,7 @@ import type {
   ClusterId,
   DateSpan,
   FaceId,
+  FaceQuestion,
   Group,
   PairSide,
   FaceStage,
@@ -13,7 +14,7 @@ import type {
 import { byId, changed, emit, fail, ok, photos, startJob, type Answers } from "./core";
 import { dateOf, PEOPLE, type Photo } from "./library";
 import { jobScene, scene } from "./scenes";
-import { onlyNewBackup } from "./settings";
+import { answerFaces, onlyNewBackup } from "./settings";
 
 /** Groups of faces without a name. Faces of named people follow from `photo.people`. */
 let clusters = new Map<ClusterId, FaceId[]>();
@@ -21,6 +22,8 @@ const names = PEOPLE;
 let nextId = 1000;
 /** Groups whose question was answered. */
 let asked = new Set<ClusterId>();
+/** "다른 사람이에요", as "face:person". */
+let notPerson = new Set<string>();
 /** As if the database had been damaged once. */
 let keptDamaged = true;
 let stage: FaceStage =
@@ -34,8 +37,21 @@ let stage: FaceStage =
 
 const photoOf = (face: FaceId) => byId.get(Math.floor(face / 10)) as Photo;
 /** Like the detail view: the first faces belong to the people of the photo, in order. */
-const known = (photo: Photo) =>
-  [...photo.people].filter(([, state]) => state !== "unsure").map(([id]) => id);
+const known = (photo: Photo) => [
+  ...[...photo.people].filter(([, state]) => state === "auto" || state === "yes").map(([id]) => id),
+  ...faceless(photo),
+];
+export const faceless = (photo: Photo) =>
+  [...photo.people].filter(([, state]) => state === "faceless").map(([id]) => id);
+
+/** Face and person of "이 얼굴이 민준인가요?". */
+export function faceQuestion(photo: Photo): FaceQuestion | null {
+  const [person, ...others] = faceless(photo);
+  const named = known(photo).length - faceless(photo).length;
+  if (!person || others.length > 0 || photo.picture.faces.length !== named + 1) return null;
+  const face = photo.id * 10 + named;
+  return notPerson.has(`${face}:${person}`) ? null : { face, person };
+}
 
 if (scene.analyzed > 0 && !scene.faces) {
   const strangers = photos.flatMap((photo) =>
@@ -70,7 +86,7 @@ function regroup(
   apply: () => void,
   about?: string,
 ) {
-  const before = { clusters: new Map(clusters), names: new Map(names), asked };
+  const before = { clusters: new Map(clusters), names: new Map(names), asked, notPerson };
   let applied = false;
   const once = () => {
     if (!applied) apply();
@@ -80,7 +96,7 @@ function regroup(
     count,
     about,
     back: () => {
-      ({ clusters, asked } = before);
+      ({ clusters, asked, notPerson } = before);
       names.clear();
       before.names.forEach((name, id) => names.set(id, name));
     },
@@ -101,8 +117,10 @@ function move(faces: FaceId[], person: PersonId | null, from?: Group) {
   for (const face of faces) {
     const photo = photoOf(face);
     const old = from?.type === "person" ? from.id : known(photo)[face % 10];
-    if (old !== undefined) photo.people.delete(old);
-    if (person !== null) photo.people.set(person, "yes");
+    if (old !== undefined && photo.people.get(old) !== "faceless") photo.people.delete(old);
+    if (person === null) continue;
+    photo.people.delete(person);
+    photo.people.set(person, "yes");
   }
   if (person === null) clusters.set(nextId++, faces);
 }
@@ -158,10 +176,11 @@ export const peopleAnswers: Answers = {
     clusters = new Map();
     asked = new Set();
     stage = "notStarted";
+    answerFaces(null);
     if (namesToo) names.clear();
     for (const photo of photos) {
-      const byHand = [...photo.people].filter(([, state]) => state === "yes" && !namesToo);
-      photo.people = new Map(byHand);
+      const byHand = [...photo.people].filter(([, state]) => !["auto", "unsure"].includes(state));
+      photo.people = new Map(namesToo ? [] : byHand.map(([id]) => [id, "faceless"]));
     }
     onlyNewBackup();
     keptDamaged = false;
@@ -170,6 +189,7 @@ export const peopleAnswers: Answers = {
   },
   hasDamagedDatabase: () => ok(keptDamaged),
   startFaces: () => {
+    if (!answerFaces(true)) return fail("invalidInput", "facesEnabled");
     stage = "running";
     return startJob("faces", 40, { done: () => (stage = "done") });
   },
@@ -276,5 +296,14 @@ export const peopleAnswers: Answers = {
     });
     asked = new Set([...asked, cluster]);
     return outcome;
+  },
+  answerFaceQuestion: ({ face, person }, isSame) => {
+    const photo = photoOf(face);
+    const open = faceQuestion(photo);
+    if (open?.face !== face || open.person !== person) return fail("stale");
+    return regroup("pairAnswer", 1, [photo], () => {
+      if (isSame) move([face], person);
+      else notPerson = new Set([...notPerson, `${face}:${person}`]);
+    });
   },
 };

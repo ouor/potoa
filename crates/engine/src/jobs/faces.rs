@@ -22,12 +22,13 @@ use super::{
     photo::{Look, Skipped, Suspects, look, position},
     speed::Speed,
 };
-use crate::Context;
+use crate::{Context, events::Event};
 
 /// Long side of the photo in which faces are searched.
 const IMAGE_SIDE: u32 = 1280;
 /// Most of the time goes into decoding, and each big photo needs over 100 MB meanwhile.
 const PHOTOS_AT_ONCE: usize = 3;
+const FIRST_GROUPING: u32 = 100;
 
 pub(crate) struct FindFaces {
     context: Arc<Context>,
@@ -37,15 +38,30 @@ pub(crate) struct FindFaces {
     speed: Speed,
     suspects: Suspects<(PhotoId, ErrorCode)>,
     insisted: bool,
+    may_look: bool,
+    /// Photos, also those of earlier runs.
+    looked: u32,
+    group_at: u32,
+}
+
+/// Groups show while the search goes on (PRD RUN-12). Each time compares all faces, so
+/// it waits until there are twice as many photos: together that costs little more than the
+/// last time alone.
+fn next_grouping(looked: u32) -> u32 {
+    (looked * 2).max(FIRST_GROUPING)
 }
 
 impl FindFaces {
+    /// Every way to look for faces comes through here, also that of a job found again at
+    /// the start of the app. Without a "yes" it finds nothing to do (PRD PPL-10).
     pub fn open(context: Arc<Context>, job: JobId, insisted: bool) -> AppResult<Self> {
-        let (queue, speed) = context.store.read(|db| {
+        let may_look = context.may_look_for_faces()?;
+        let (queue, scanned, speed) = context.store.read(|db| {
             let setup = context.ports.faces.as_deref().map(setup);
             let known = setup.map(|setup| rows::find_setup(db, &setup)).transpose()?;
             let speed = known.flatten().map(|setup| rows::speed(db, setup)).transpose()?;
-            Ok((faces::not_scanned(db)?, speed.flatten()))
+            let scanned = faces::count_scanned(db)?;
+            Ok((faces::not_scanned(db)?, scanned, speed.flatten()))
         })?;
         Ok(Self {
             context,
@@ -55,6 +71,9 @@ impl FindFaces {
             speed: Speed::new(speed),
             suspects: Suspects::new(),
             insisted,
+            may_look,
+            looked: scanned,
+            group_at: next_grouping(scanned),
         })
     }
 
@@ -82,6 +101,13 @@ impl FindFaces {
         for (photo, found) in photos.iter().zip(results) {
             self.store(photo.photo, found?, took / photos.len() as u32)?;
             self.queue.pop_front();
+            self.looked += 1;
+        }
+        if self.looked >= self.group_at {
+            // When somebody decided something meanwhile, the next time does it.
+            self.group()?;
+            self.context.events.emit(Event::LibraryChanged);
+            self.group_at = next_grouping(self.looked);
         }
         Ok(())
     }
@@ -152,6 +178,9 @@ impl Work for FindFaces {
     }
 
     fn step(&mut self) -> AppResult<Step> {
+        if !self.may_look {
+            return Ok(Step::Finished);
+        }
         if self.queue.is_empty() {
             for (photo, code) in self.suspects.at_the_end(self.insisted)? {
                 self.store_scan(photo, &[], Some((Stage::Faces, code)))?;

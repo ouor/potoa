@@ -16,9 +16,9 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use specta_typescript::Number;
 
-use crate::{Change, Engine, jobs::JobKind, library::PairAnswer};
+use crate::{Change, Engine, jobs::JobKind, library::PairAnswer, system};
 
-pub use potoa_store::people::{FaceTarget, Group};
+pub use potoa_store::people::{FaceQuestion, FaceTarget, Group};
 
 /// Fractions of the upright photo.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
@@ -136,7 +136,7 @@ impl Engine {
         let faces_enabled = self.get_settings()?.faces_enabled;
         let is_open = self.jobs.jobs().iter().any(|job| job.kind == JobKind::Faces);
         self.read(|db| {
-            let stage = if !faces_enabled {
+            let stage = if faces_enabled == Some(false) {
                 FaceStage::Off
             } else if is_open {
                 FaceStage::Running
@@ -240,18 +240,28 @@ impl Engine {
         })
     }
 
+    /// The question of `PhotoDetail`. `Stale` when it is not open any more.
+    pub fn answer_face_question(&self, question: FaceQuestion, is_same: bool) -> AppResult<Change> {
+        self.change(|db| people::answer_face_question(db, &question, is_same))
+    }
+
     /// Deletes embeddings and groups, also with every older copy of the database; pictures
     /// of faces are never stored. `names_too` also deletes people and what the user decided
     /// about them. Returns the copies that could not be deleted, mostly because another
     /// program has them open: the faces are gone only when there are none. Can be called
-    /// again.
+    /// again. After that nothing looks for faces before the user says so once more.
     pub fn delete_faces(&self, names_too: bool) -> AppResult<Vec<String>> {
         self.stop_faces()?;
+        let faces_enabled = self.get_settings()?.faces_enabled;
         self.change_for_good(|db| {
             if names_too {
                 people::delete_names(db)?;
             }
-            faces::delete_all(db)
+            faces::delete_all(db)?;
+            if faces_enabled != Some(false) {
+                system::put_faces_enabled(db, None)?;
+            }
+            Ok(())
         })?;
         let left = backup::make_only(&self.context.store)?;
         Ok(left.iter().map(|path| path.display().to_string()).collect())

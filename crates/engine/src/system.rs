@@ -2,7 +2,7 @@
 
 use potoa_core::{AppError, AppResult, ErrorCode};
 use potoa_store::{
-    backup,
+    StoreResult, Transaction, backup, faces,
     settings::{self, Stored},
 };
 use serde::{Deserialize, Serialize};
@@ -16,7 +16,9 @@ use crate::{Context, Engine};
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub theme: Theme,
-    pub faces_enabled: bool,
+    /// Whether to look for faces. `None`: not asked yet, and so nothing starts. In
+    /// `update_settings` it keeps the answer there is.
+    pub faces_enabled: Option<bool>,
     /// `None`: finished or left for good.
     pub setup_step: Option<SetupStep>,
     /// Notices the user closed.
@@ -27,7 +29,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: Theme::System,
-            faces_enabled: true,
+            faces_enabled: None,
             setup_step: Some(SetupStep::Folder),
             dismissed: Vec::new(),
         }
@@ -65,21 +67,42 @@ const SETTINGS: &str = "settings";
 
 impl Context {
     pub(crate) fn settings(&self) -> AppResult<Settings> {
-        let stored = self.store.read(|db| settings::get(db, SETTINGS))?;
-        Ok(match stored {
-            Stored::Value(settings) => settings,
-            Stored::Nothing => Settings::default(),
-            // Nothing starts that the user may have refused, and the setup does not come back.
-            Stored::Unreadable => {
-                tracing::warn!("the settings are unreadable");
-                Settings {
-                    faces_enabled: false,
-                    setup_step: None,
-                    ..Settings::default()
-                }
-            }
-        })
+        Ok(self.store.read(read)?)
     }
+
+    /// The one answer to whether faces may be looked for (PRD PPL-10).
+    pub(crate) fn may_look_for_faces(&self) -> AppResult<bool> {
+        Ok(self.settings()?.faces_enabled == Some(true))
+    }
+}
+
+fn read(db: &Transaction<'_>) -> StoreResult<Settings> {
+    let mut settings = match settings::get(db, SETTINGS)? {
+        Stored::Value(settings) => settings,
+        Stored::Nothing => Settings::default(),
+        // Nothing starts that the user may have refused, and the setup does not come back.
+        Stored::Unreadable => {
+            tracing::warn!("the settings are unreadable");
+            Settings {
+                faces_enabled: Some(false),
+                setup_step: None,
+                ..Settings::default()
+            }
+        }
+    };
+    // Nobody is asked about a library whose faces were looked for already.
+    if settings.faces_enabled.is_none() && faces::has_scans(db)? {
+        settings.faces_enabled = Some(true);
+    }
+    Ok(settings)
+}
+
+pub(crate) fn put_faces_enabled(db: &Transaction<'_>, enabled: Option<bool>) -> StoreResult<()> {
+    let settings = Settings {
+        faces_enabled: enabled,
+        ..read(db)?
+    };
+    settings::set(db, SETTINGS, &settings)
 }
 
 impl Engine {
@@ -88,11 +111,14 @@ impl Engine {
     }
 
     /// Switching faces off ends the search for them. What was found stays.
-    pub fn update_settings(&self, settings: Settings) -> AppResult<()> {
-        self.context
-            .store
-            .write(|db| settings::set(db, SETTINGS, &settings))?;
-        if !settings.faces_enabled {
+    pub fn update_settings(&self, mut settings: Settings) -> AppResult<()> {
+        self.context.store.write(|db| {
+            if settings.faces_enabled.is_none() {
+                settings.faces_enabled = read(db)?.faces_enabled;
+            }
+            settings::set(db, SETTINGS, &settings)
+        })?;
+        if settings.faces_enabled == Some(false) {
             self.stop_faces()?;
         }
         Ok(())
@@ -170,6 +196,9 @@ mod tests {
         );
         stays_readable::<Settings>(
             r#"{"theme":"dark","facesEnabled":false,"setupStep":"trial","dismissed":["a"]}"#,
+        );
+        stays_readable::<Settings>(
+            r#"{"theme":"system","facesEnabled":null,"setupStep":null,"dismissed":[]}"#,
         );
         stays_readable::<UnfinishedTag>(
             r#"{"request":"컵","definition":{"name":"컵","kind":"yesNo","scope":"everything","question":"컵?","values":[{"label":"컵","criterion":"a cup"}]}}"#,

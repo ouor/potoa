@@ -70,6 +70,7 @@ export const commands = {
 	moveFaces: (faces: FaceId[], target: FaceTarget, options?: InvokeOptions) => typedError<Change, AppError>(__TAURI_INVOKE("move_faces", { faces, target }, options)),
 	nextPairQuestion: (options?: InvokeOptions) => typedError<PairQuestion | null, AppError>(__TAURI_INVOKE("next_pair_question", undefined, options)),
 	answerPairQuestion: (clusters: [ClusterId, ClusterId], answer: PairAnswer, options?: InvokeOptions) => typedError<Change, AppError>(__TAURI_INVOKE("answer_pair_question", { clusters, answer }, options)),
+	answerFaceQuestion: (question: FaceQuestion, isSame: boolean, options?: InvokeOptions) => typedError<Change, AppError>(__TAURI_INVOKE("answer_face_question", { question, isSame }, options)),
 	hasDamagedDatabase: (options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("has_damaged_database", undefined, options)),
 	deleteFaces: (namesToo: boolean, options?: InvokeOptions) => typedError<string[], AppError>(__TAURI_INVOKE("delete_faces", { namesToo }, options)),
 	previewSave: (target: SaveTarget, options: SaveOptions, _options?: InvokeOptions) => typedError<SavePreview, AppError>(__TAURI_INVOKE("preview_save", { target, options }, _options)),
@@ -418,6 +419,12 @@ export type FaceArea = {
 
 export type FaceId = number;
 
+/**  "이 얼굴이 민준인가요?" */
+export type FaceQuestion = {
+	face: FaceId,
+	person: PersonId,
+};
+
 export type FaceStage = "off" | "notStarted" | "running" | "done";
 
 export type FaceTarget = { type: "newGroup" } | { type: "person"; id: PersonId } | { type: "newPerson"; name: string };
@@ -633,6 +640,13 @@ export type PhotoDetail = {
 	people: PhotoPerson[],
 	/**  "아마 첫째". `set_person` confirms or rejects them. */
 	unsurePeople: PhotoPerson[],
+	/**
+	 *  Put into the photo by hand, and none of the faces is theirs yet. First in the list to
+	 *  pick a name for a face from.
+	 */
+	peopleWithoutFace: PersonId[],
+	/**  "이 얼굴이 민준인가요?" instead of "누구인가요?" for this face. */
+	faceQuestion?: FaceQuestion | null,
 	files: PhotoFile[],
 };
 
@@ -779,7 +793,11 @@ export type SavePreview = {
 	added: KeywordCount[],
 	removed: RemovedKeyword[],
 	blocked: BlockedFile[],
-	/**  Photos with tags that are left out because they are not certain. */
+	/**
+	 *  Tags that are left out until they are reviewed, counted as in the review (PRD
+	 *  REV-10), and the photos that have them.
+	 */
+	toReview: number,
 	unsure: number,
 	notAnalyzed: number,
 	humanDates: number,
@@ -899,7 +917,11 @@ relativePath: string };
  */
 export type Settings = {
 	theme: Theme,
-	facesEnabled: boolean,
+	/**
+	 *  Whether to look for faces. `None`: not asked yet, and so nothing starts. In
+	 *  `update_settings` it keeps the answer there is.
+	 */
+	facesEnabled?: boolean | null,
 	/**  `None`: finished or left for good. */
 	setupStep?: SetupStep | null,
 	/**  Notices the user closed. */
@@ -984,7 +1006,10 @@ export type TagCounts = {
 	notApplicable: number,
 	failed: number,
 	notAnalyzed: number,
-	/**  Part of `unsure`, without those whose best guess is "none" or "unknown" (REV-8). */
+	/**
+	 *  Part of `unsure`, as in the review: without those on hold and those whose best guess
+	 *  is "none" or "unknown" (REV-8, REV-10).
+	 */
 	toReview: number,
 	/**  Answered with an earlier question. */
 	outdated: number,
@@ -1074,10 +1099,14 @@ export type TrialResult = {
 
 export type TrialTag = {
 	tag: TagId,
+	/**  Unsure and not answered. Like in the review, without those on hold (REV-10). */
 	toReview: number,
 	/**  Unsure, but left out of the review (REV-8). */
 	notWorthReviewing: number,
-	/**  For the whole library, if applied as it is. */
+	/**
+	 *  `to_review`, and as many of the other photos of the library as were unsure in the
+	 *  trial, if it is applied as it is.
+	 */
 	expectedReviews: number,
 	/**  More than 20% unsure: suggest a better question. */
 	warn: boolean,

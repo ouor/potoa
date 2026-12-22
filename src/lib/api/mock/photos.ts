@@ -1,5 +1,12 @@
 /** Search, the detail view, tags and dates of photos, and undo. */
-import type { EditQuestion, Condition, PhotoDetail, SearchQuery, Suggestion } from "../bindings";
+import type {
+  Condition,
+  EditQuestion,
+  PersonId,
+  PhotoDetail,
+  SearchQuery,
+  Suggestion,
+} from "../bindings";
 import { byId, changed, fail, find, last, ok, photos, undoLast, type Answers } from "./core";
 import {
   accounts,
@@ -12,7 +19,7 @@ import {
   TAGS,
   type Photo,
 } from "./library";
-import { countPeopleToDo } from "./people";
+import { countPeopleToDo, faceless, faceQuestion } from "./people";
 import { toReview } from "./review";
 import { scene } from "./scenes";
 
@@ -109,7 +116,10 @@ function suggestions(text: string, query: SearchQuery): Suggestion[] {
 }
 
 function detail(photo: Photo): PhotoDetail {
+  const isFaceless = ([, state]: [PersonId, string]) => state === "faceless";
   const people = [...photo.people].filter(([, state]) => state !== "unsure");
+  people.sort((a, b) => Number(isFaceless(a)) - Number(isFaceless(b)));
+  const named = people.filter((person) => !isFaceless(person));
   const unsurePeople = [...photo.people].filter(([, state]) => state === "unsure");
   return {
     id: photo.id,
@@ -136,19 +146,21 @@ function detail(photo: Photo): PhotoDetail {
     faces: photo.picture.faces.map((area, i) => ({
       id: photo.id * 10 + i,
       cluster: 100 + i,
-      person: people[i]?.[0] ?? null,
+      person: named[i]?.[0] ?? null,
       area,
     })),
     people: people.map(([id, state]) => ({
       id,
       name: PEOPLE.get(id) ?? "",
-      confirmed: state === "yes",
+      confirmed: state === "yes" || state === "faceless",
     })),
     unsurePeople: unsurePeople.map(([id]) => ({
       id,
       name: PEOPLE.get(id) ?? "",
       confirmed: false,
     })),
+    peopleWithoutFace: faceless(photo),
+    faceQuestion: faceQuestion(photo),
     files: [
       {
         id: photo.id * 2,
@@ -242,7 +254,8 @@ export const photoAnswers: Answers = {
   setPerson: (ids, person, present) =>
     changed("people", find(ids), (photo) => {
       if (present === false) photo.people.delete(person);
-      else photo.people.set(person, present ? "yes" : "auto");
+      else if (!present) photo.people.set(person, "auto");
+      else photo.people.set(person, photo.people.has(person) ? "yes" : "faceless");
     }),
   replacePerson: (ids, from, to) => {
     const targets = find(ids).filter((photo) => photo.people.has(from));

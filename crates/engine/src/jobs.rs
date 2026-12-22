@@ -24,6 +24,7 @@ use crate::{
     copy::work::CopyWork,
     import::{Import, ImportScope},
     save::work::FileWork,
+    system,
     trial::is_ready,
 };
 
@@ -264,7 +265,7 @@ impl Context {
     /// Whether there is something to do for a face job and the user wants it.
     pub(crate) fn lacks_faces(&self) -> AppResult<bool> {
         Ok(self.ports.faces.is_some()
-            && self.settings()?.faces_enabled
+            && self.may_look_for_faces()?
             && !self.store.read(potoa_store::faces::not_scanned)?.is_empty())
     }
 
@@ -348,9 +349,16 @@ impl Engine {
 
     /// Finds and groups faces in all photos that lack it. Before the first trial this
     /// starts by itself after an import, and later together with [`Engine::start_new_photos`].
+    /// To ask for it is also the answer that faces may be looked for, unless they are
+    /// switched off.
     pub fn start_faces(&self) -> AppResult<JobId> {
-        if !self.get_settings()?.faces_enabled {
-            return Err(AppError::invalid("facesEnabled", "switched off"));
+        match self.get_settings()?.faces_enabled {
+            Some(true) => {}
+            Some(false) => return Err(AppError::invalid("facesEnabled", "switched off")),
+            None => self
+                .context
+                .store
+                .write(|db| system::put_faces_enabled(db, Some(true)))?,
         }
         self.start_job(JobKind::Faces, &(), None)
     }

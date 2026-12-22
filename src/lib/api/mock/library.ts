@@ -78,7 +78,8 @@ export type Photo = {
   account: string | null;
   place: string[];
   answers: Map<number, Answer>;
-  people: Map<PersonId, "auto" | "unsure" | "yes">;
+  /** "faceless": put in by hand, and none of the faces is theirs yet. */
+  people: Map<PersonId, "auto" | "unsure" | "yes" | "faceless">;
 };
 
 /** The same numbers on every start (mulberry32). */
@@ -359,7 +360,7 @@ function match(photo: Photo, query: SearchQuery): Match {
     const state = photo.people.get(person);
     if (!state) return null;
     if (state === "unsure") sure = false;
-    if (state !== "yes") confirmed = false;
+    if (state !== "yes" && state !== "faceless") confirmed = false;
   }
   for (const id of new Set(query.values.map((v) => v.tag))) {
     const answer = photo.answers.get(id);

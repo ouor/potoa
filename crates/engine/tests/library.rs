@@ -313,8 +313,44 @@ fn folders_inside_each_other_show_photos_once() {
 }
 
 #[test]
+fn faces_wait_for_an_answer() {
+    let app = App::new();
+    app.faces.put(1, &[0.0]);
+    app.faces.put(2, &[0.0]);
+    app.file("1.jpg", "hash=1");
+    app.add(&app.photos());
+    app.file("2.jpg", "hash=2");
+    app.rescan();
+    let settings = app.engine.get_settings().unwrap();
+    assert_eq!(settings.faces_enabled, None);
+    // Other settings are no answer.
+    app.engine.update_settings(settings.clone()).unwrap();
+    let stage = || app.engine.get_people().unwrap().stage;
+    let looked = || app.count("SELECT count(*) FROM face_scan");
+    assert_eq!((stage(), looked()), (FaceStage::NotStarted, 0));
+
+    app.engine.start_faces().unwrap();
+    app.settle();
+    assert_eq!((stage(), looked()), (FaceStage::Done, 2));
+    // A window that has not read the settings again.
+    app.engine.update_settings(settings).unwrap();
+    assert_eq!(app.engine.get_settings().unwrap().faces_enabled, Some(true));
+
+    app.engine.delete_faces(false).unwrap();
+    app.file("3.jpg", "hash=3");
+    app.rescan();
+    assert_eq!((stage(), looked()), (FaceStage::NotStarted, 0));
+    assert_eq!(app.engine.get_settings().unwrap().faces_enabled, None);
+}
+
+#[test]
 fn faces_follow_an_import() {
     let app = App::new();
+    let settings = Settings {
+        faces_enabled: Some(true),
+        ..app.engine.get_settings().unwrap()
+    };
+    app.engine.update_settings(settings).unwrap();
     app.faces.put(1, &[0.0]);
     app.file("1.jpg", "hash=1");
     app.add(&app.photos());
@@ -322,7 +358,7 @@ fn faces_follow_an_import() {
     assert_eq!((people.stage, people.hidden.len()), (FaceStage::Done, 1));
 
     let settings = Settings {
-        faces_enabled: false,
+        faces_enabled: Some(false),
         ..app.engine.get_settings().unwrap()
     };
     app.engine.update_settings(settings).unwrap();
@@ -757,17 +793,6 @@ fn a_review_page_and_its_undo() {
     assert_eq!(app.engine.list_review_groups().unwrap()[0].photos, 35);
 }
 
-#[test]
-fn settings_stay_and_licenses_have_texts() {
-    let app = App::new();
-    let mut settings = app.engine.get_settings().unwrap();
-    settings.theme = Theme::Dark;
-    app.engine.update_settings(settings.clone()).unwrap();
-    assert_eq!(app.engine.get_settings().unwrap(), settings);
-    let licenses = app.engine.list_licenses().unwrap();
-    assert!(licenses.iter().any(|license| license.name == "serde"));
-    assert!(licenses.iter().all(|license| !license.text.is_empty()));
-}
 /// PRD REV-10
 #[test]
 fn every_screen_counts_the_same_tags_to_review() {
@@ -812,3 +837,14 @@ fn every_screen_counts_the_same_tags_to_review() {
     assert_eq!((some.to_review, some.unsure), (1, 1));
 }
 
+#[test]
+fn settings_stay_and_licenses_have_texts() {
+    let app = App::new();
+    let mut settings = app.engine.get_settings().unwrap();
+    settings.theme = Theme::Dark;
+    app.engine.update_settings(settings.clone()).unwrap();
+    assert_eq!(app.engine.get_settings().unwrap(), settings);
+    let licenses = app.engine.list_licenses().unwrap();
+    assert!(licenses.iter().any(|license| license.name == "serde"));
+    assert!(licenses.iter().all(|license| !license.text.is_empty()));
+}

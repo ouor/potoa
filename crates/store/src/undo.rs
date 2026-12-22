@@ -118,6 +118,12 @@ pub enum Before {
         faces: (FaceId, FaceId),
         answer: Option<PairVerdict>,
     },
+    /// Whether somebody said that the face is not the person.
+    NotPerson {
+        face: FaceId,
+        person: PersonId,
+        said: bool,
+    },
     TagEnabled {
         tag: TagId,
         enabled: bool,
@@ -306,6 +312,9 @@ pub fn undo(db: &Transaction<'_>) -> StoreResult<Option<(Change, Vec<Before>)>> 
             Before::PairAnswer { faces, answer } => {
                 people::put_answer(db, *faces, *answer)?;
             }
+            Before::NotPerson { face, person, said } => {
+                people::put_not_person(db, *face, *person, *said)?;
+            }
             Before::TagEnabled { tag, enabled } => tags::put_enabled(db, *tag, *enabled)?,
             Before::Strictness { tag, strictness } => tags::put_strictness(db, *tag, *strictness)?,
             Before::Question {
@@ -419,6 +428,7 @@ mod tests {
             r#"{"Cluster":{"cluster":1,"person":null}}"#,
             r#"{"PersonName":{"person":1,"name":"name"}}"#,
             r#"{"PairAnswer":{"faces":[1,2],"answer":"Different"}}"#,
+            r#"{"NotPerson":{"face":1,"person":2,"said":false}}"#,
             r#"{"TagEnabled":{"tag":1,"enabled":true}}"#,
             r#"{"Strictness":{"tag":1,"strictness":"normal"}}"#,
             r#"{"Question":{"tag":1,"revision":2,"definition":{"name":"컵","kind":"yesNo","scope":"everything","question":"컵?","values":[{"label":"컵","criterion":"a cup"}]}}}"#,

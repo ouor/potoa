@@ -21,7 +21,7 @@ use potoa_engine::{
     jobs::{JobsOverview, ResumeMode},
     library::{EditQuestion, Folder, LibrarySummary, PairAnswer, ProblemFile},
     models::Model,
-    people::{FaceTarget, Group, GroupDetail, NameOutcome, PairQuestion, PeopleOverview},
+    people::{FaceQuestion, FaceTarget, Group, GroupDetail, NameOutcome, PairQuestion, PeopleOverview},
     photos::{DateSelection, PhotoDetail},
     review::{ReviewGroup, ReviewList, ReviewOutcome, ReviewPage, ReviewSubmission},
     save::{InterruptedChoice, SavePreview, SaveRun, SaveTarget},
@@ -152,6 +152,7 @@ commands! {
     move_faces(faces: Vec<FaceId>, target: FaceTarget) -> Change;
     next_pair_question() -> Option<PairQuestion>;
     answer_pair_question(clusters: [ClusterId; 2], answer: PairAnswer) -> Change;
+    answer_face_question(question: FaceQuestion, is_same: bool) -> Change;
     has_damaged_database() -> bool;
     delete_faces(names_too: bool) -> Vec<String>;
 

@@ -14,9 +14,9 @@ use potoa_core::{
 };
 use potoa_engine::{
     ChangeKind,
-    jobs::{JobStatus, Position},
+    jobs::{JobStatus, Position, ResumeMode},
     library::PairAnswer,
-    people::{FaceStage, FaceTarget, Group, NameOutcome},
+    people::{FaceQuestion, FaceStage, FaceTarget, Group, NameOutcome},
     system::Settings,
 };
 use potoa_store::photos;
@@ -471,11 +471,103 @@ fn faces_can_be_deleted_with_or_without_the_names() {
     }
 }
 
+/// A job of a cycle 1 library, or one whose answer was taken back.
+#[test]
+fn a_search_found_at_the_start_does_nothing_without_an_answer() {
+    let mut app = library(&TWO_PEOPLE);
+    app.store
+        .write(|db| {
+            db.execute(
+                "INSERT INTO job (id, kind, status, scope, created_at) VALUES (1, 'faces', 'interrupted', 'null', 1)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    app.start();
+    let job = app.jobs()[0].id;
+    app.engine().resume_job(job, ResumeMode::Normal).unwrap();
+    app.wait_until_idle();
+    assert_eq!(app.count("SELECT count(*) FROM face_scan"), 0);
+}
+
+#[test]
+fn groups_show_while_the_search_goes_on() {
+    let app = App::new(400, FakeModels::default());
+    for photo in 1..=400 {
+        app.faces.put(photo, &[0.0]);
+    }
+    // The newer half goes first and has even numbers.
+    app.faces.fail((1..=400).filter(|photo| photo % 2 == 1));
+    app.engine().start_faces().unwrap();
+    app.wait_until_paused();
+    let unnamed = app.engine().get_people().unwrap().unnamed;
+    assert_eq!(unnamed.len(), 1);
+    assert!((100..=200).contains(&unnamed[0].photos));
+}
+
+#[test]
+fn a_face_is_asked_about_when_somebody_was_put_into_the_photo_by_hand() {
+    let app = scanned(&[&[0.0], &[1.0], &[2.0], &[90.0, 180.0]]);
+    let engine = app.engine();
+    let minjun = engine.create_person("민준".into()).unwrap();
+    let detail = |photo| engine.get_photo(PhotoId(photo)).unwrap();
+    assert_eq!(detail(1).face_question, None);
+    let put_in = |photo, person| {
+        engine
+            .set_person(vec![PhotoId(photo)], person, Some(true))
+            .unwrap()
+    };
+    put_in(1, minjun);
+    let question = FaceQuestion {
+        face: app.face(1).0,
+        person: minjun,
+    };
+    assert_eq!(detail(1).face_question, Some(question.clone()));
+    assert_eq!(
+        (detail(1).faces[0].person, &detail(1).people_without_face[..]),
+        (None, &[minjun][..])
+    );
+
+    // Two faces, and two names.
+    put_in(4, minjun);
+    assert_eq!(
+        (detail(4).face_question, detail(4).people_without_face),
+        (None, vec![minjun])
+    );
+    let first = engine.create_person("가은".into()).unwrap();
+    put_in(1, first);
+    assert_eq!(
+        (detail(1).face_question, detail(1).people_without_face),
+        (None, vec![first, minjun])
+    );
+    engine.undo(None).unwrap();
+
+    let not_him = engine.answer_face_question(question.clone(), false).unwrap();
+    assert_eq!((not_him.kind, not_him.count), (ChangeKind::PairAnswer, 1));
+    assert_eq!(detail(1).face_question, None);
+    assert_eq!(
+        code(engine.answer_face_question(question.clone(), true)),
+        ErrorCode::Stale
+    );
+    engine.undo(not_him.id).unwrap();
+
+    let same = engine.answer_face_question(question.clone(), true).unwrap();
+    let after = detail(1);
+    assert_eq!((after.faces[0].person, after.face_question), (Some(minjun), None));
+    assert_eq!((after.people.len(), after.people_without_face.len()), (1, 0));
+    // The others that look the same are not joined, but asked about.
+    assert_eq!((detail(2).faces[0].person, app.questions()), (None, 1));
+    engine.undo(same.id).unwrap();
+    assert_eq!(detail(1).face_question, Some(question));
+    assert_eq!((app.questions(), app.face(1).1), (0, app.face(2).1));
+}
+
 #[test]
 fn switching_faces_off_ends_the_search() {
     let app = library(&TWO_PEOPLE);
     let settings = Settings {
-        faces_enabled: false,
+        faces_enabled: Some(false),
         ..Settings::default()
     };
     app.engine().update_settings(settings).unwrap();

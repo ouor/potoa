@@ -441,6 +441,15 @@ pub enum FaceTarget {
 /// Takes faces out of their groups and puts them together in a new cluster. They never go
 /// back by themselves, and nobody is asked whether they should.
 pub fn move_faces(db: &Transaction<'_>, faces: &[FaceId], target: &FaceTarget) -> StoreResult<Change> {
+    move_as(db, faces, target, ChangeKind::Split)
+}
+
+fn move_as(
+    db: &Transaction<'_>,
+    faces: &[FaceId],
+    target: &FaceTarget,
+    kind: ChangeKind,
+) -> StoreResult<Change> {
     let mut before = Vec::new();
     let person = match target {
         FaceTarget::NewGroup => None,
@@ -468,12 +477,12 @@ pub fn move_faces(db: &Transaction<'_>, faces: &[FaceId], target: &FaceTarget) -
         leaving.entry(group).or_default().push((face, row.photo));
     }
     if moved.is_empty() {
-        return undo::record(db, ChangeKind::Split, 0, &[]);
+        return undo::record(db, kind, 0, &[]);
     }
     put_in_cluster(db, &moved, add_cluster(db, person)?, true)?;
     for (group, faces) in leaving {
         if let Some(group) = group {
-            before.extend(leave_group(db, group, &faces)?);
+            before.extend(leave_group(db, group, &faces, kind == ChangeKind::Split)?);
         }
         if let Some(person) = person {
             for (_, photo) in &faces {
@@ -482,13 +491,19 @@ pub fn move_faces(db: &Transaction<'_>, faces: &[FaceId], target: &FaceTarget) -
         }
     }
     update_questions(db)?;
-    let change = undo::record(db, ChangeKind::Split, moved.len(), &before)?;
+    let change = undo::record(db, kind, moved.len(), &before)?;
     undo::rebuild_people(db, &before)?;
     Ok(change)
 }
 
-/// `faces` are not in `group` any more.
-fn leave_group(db: &Transaction<'_>, group: Group, faces: &[(FaceId, PhotoId)]) -> StoreResult<Vec<Before>> {
+/// `faces` are not in `group` any more. `is_other`: they were taken out because they show
+/// somebody else.
+fn leave_group(
+    db: &Transaction<'_>,
+    group: Group,
+    faces: &[(FaceId, PhotoId)],
+    is_other: bool,
+) -> StoreResult<Vec<Before>> {
     let mut before = Vec::new();
     let clusters = match group {
         Group::Person(person) => clusters_of(db, person)?,
@@ -498,11 +513,13 @@ fn leave_group(db: &Transaction<'_>, group: Group, faces: &[(FaceId, PhotoId)]) 
         for (face, _) in faces {
             before.extend(hand_over_answers(db, *face, staying)?);
         }
-        before.extend(put_answer(
-            db,
-            (faces[0].0, staying),
-            Some(PairVerdict::Different),
-        )?);
+        if is_other {
+            before.extend(put_answer(
+                db,
+                (faces[0].0, staying),
+                Some(PairVerdict::Different),
+            )?);
+        }
     }
     if let Group::Person(person) = group {
         let mut is_still_there = db.prepare_cached(
@@ -517,6 +534,99 @@ fn leave_group(db: &Transaction<'_>, group: Group, faces: &[(FaceId, PhotoId)]) 
         }
     }
     Ok(before)
+}
+
+// Faces of people put in by hand ---------------------------------------------
+
+/// "이 얼굴이 민준인가요?"
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FaceQuestion {
+    pub face: FaceId,
+    pub person: PersonId,
+}
+
+/// People that somebody put into the photo and who have no face there, by name.
+pub fn without_face(db: &Transaction<'_>, photo: PhotoId) -> StoreResult<Vec<PersonId>> {
+    let mut statement = db.prepare_cached(
+        "SELECT p.id FROM human_person h JOIN person p ON p.id = h.person_id
+         WHERE h.photo_id = ?1 AND h.present = 1 AND NOT EXISTS (
+             SELECT 1 FROM face f JOIN face_cluster c ON c.id = f.cluster_id
+             WHERE f.photo_id = ?1 AND c.person_id = p.id)
+         ORDER BY p.name",
+    )?;
+    let rows = statement.query_map([photo.0], |row| row.get(0).map(PersonId))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Asked only when one such person and one face without a name are left, and once (PRD
+/// PPL-11).
+pub fn face_question(db: &Transaction<'_>, photo: PhotoId) -> StoreResult<Option<FaceQuestion>> {
+    let [person] = without_face(db, photo)?[..] else {
+        return Ok(None);
+    };
+    let unnamed = db
+        .prepare_cached(
+            "SELECT f.id FROM face f LEFT JOIN face_cluster c ON c.id = f.cluster_id
+             WHERE f.photo_id = ?1 AND c.person_id IS NULL",
+        )?
+        .query_map([photo.0], |row| row.get(0).map(FaceId))?
+        .collect::<Result<Vec<_>, _>>()?;
+    let [face] = unnamed[..] else {
+        return Ok(None);
+    };
+    let was_denied = is_not_person(db, face, person)?;
+    Ok((!was_denied).then_some(FaceQuestion { face, person }))
+}
+
+/// "맞아요" gives only this face to the person. The rest of its group is asked about like
+/// any two groups that look the same.
+pub fn answer_face_question(
+    db: &Transaction<'_>,
+    question: &FaceQuestion,
+    is_same: bool,
+) -> StoreResult<Change> {
+    let FaceQuestion { face, person } = *question;
+    let photo = face_row(db, face)?.photo;
+    if face_question(db, photo)?.as_ref() != Some(question) {
+        return Err(AppError::new(ErrorCode::Stale, "no such question any more").into());
+    }
+    if is_same {
+        return move_as(
+            db,
+            &[face],
+            &FaceTarget::Person { id: person },
+            ChangeKind::PairAnswer,
+        );
+    }
+    put_not_person(db, face, person, true)?;
+    let before = Before::NotPerson {
+        face,
+        person,
+        said: false,
+    };
+    undo::record(db, ChangeKind::PairAnswer, 1, &[before])
+}
+
+fn is_not_person(db: &Transaction<'_>, face: FaceId, person: PersonId) -> StoreResult<bool> {
+    Ok(db
+        .prepare_cached("SELECT 1 FROM face_not_person WHERE face_id = ?1 AND person_id = ?2")?
+        .exists([face.0, person.0])?)
+}
+
+pub(crate) fn put_not_person(
+    db: &Transaction<'_>,
+    face: FaceId,
+    person: PersonId,
+    said: bool,
+) -> StoreResult<()> {
+    let sql = if said {
+        "INSERT OR IGNORE INTO face_not_person (face_id, person_id) VALUES (?1, ?2)"
+    } else {
+        "DELETE FROM face_not_person WHERE face_id = ?1 AND person_id = ?2"
+    };
+    db.prepare_cached(sql)?.execute([face.0, person.0])?;
+    Ok(())
 }
 
 // Questions -----------------------------------------------------------------

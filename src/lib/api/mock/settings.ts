@@ -5,9 +5,15 @@ import { scene, SETUP_SCENES, setupName, themeName } from "./scenes";
 
 let settings: Settings = {
   theme: themeName === "light" || themeName === "dark" ? themeName : "system",
-  facesEnabled: scene.faces !== "off",
+  facesEnabled: scene.faces === "off" ? false : scene.analyzed === 0 ? null : true,
   setupStep: SETUP_SCENES[setupName].step,
   dismissed: [],
+};
+
+export const answerFaces = (facesEnabled: boolean | null) => {
+  if (settings.facesEnabled === false) return false;
+  settings = { ...settings, facesEnabled };
+  return true;
 };
 
 /** One this morning, and two from the days before. */
@@ -18,7 +24,7 @@ export const settingsAnswers: Answers = {
   getAppVersion: () => Promise.resolve("0.0.0-mock"),
   getSettings: () => (scene.unread === "settings" ? fail("internal") : ok(settings)),
   updateSettings: (next) => {
-    settings = next;
+    settings = { ...next, facesEnabled: next.facesEnabled ?? settings.facesEnabled };
     return ok(null);
   },
   listBackups: () => ok(scene.noBackups ? [] : backups),
