@@ -22,11 +22,14 @@
   const elsewhere = $derived(!!job && hasButtons(job.kind) && !navigation.viewer);
 
   async function act() {
-    if (!job) return;
-    if (words?.action === "pause") await attempt(commands.pauseJob(job.id));
-    if (words?.action === "resume") await attempt(commands.resumeJob(job.id, "normal"));
-    if (words?.action !== "help") return;
-    if (job.kind === "copy") await copies.showJob(job.id);
+    if (!job || !words) return;
+    // As it was when pressed: an event may turn it around before the answer comes.
+    const { id, kind } = job;
+    const { action } = words;
+    if (action === "pause") await attempt(commands.pauseJob(id));
+    else if (action === "resume") await attempt(commands.resumeJob(id, "normal"));
+    else if (action !== "help") return;
+    else if (kind === "copy") await copies.showJob(id);
     else navigation.open(writes ? "save" : "jobs");
   }
 </script>
