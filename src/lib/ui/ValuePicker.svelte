@@ -1,11 +1,13 @@
 <script lang="ts">
   import { isTyping } from "$lib/app/keys";
-  import type { ValueId } from "$lib/api";
+  import { pictureUrl, type PhotoId, type ValueId } from "$lib/api";
   import { RadioGroup } from "bits-ui";
   import Kbd from "./Kbd.svelte";
 
   type Props = {
     label: string;
+    /** What is asked about, small before the question. */
+    photo?: PhotoId | null;
     values: { id: ValueId; label: string }[];
     /** The last choice, on key 0: "보류" in the review, "모르겠음" in a trial. */
     rest: string;
@@ -15,7 +17,7 @@
     /** Nothing is marked yet. The line stays, so that the photos do not move. */
     idle?: string | null;
   };
-  let { label, values, rest, chosen, onchoose, idle = null }: Props = $props();
+  let { label, photo = null, values, rest, chosen, onchoose, idle = null }: Props = $props();
 
   const options = $derived([
     ...values.map(({ id, label }, i) => ({ id, label, key: i < 9 ? `${i + 1}` : null })),
@@ -38,7 +40,8 @@
   {#if idle}
     <span class="sub idle">{idle}</span>
   {:else}
-    <span>{label}</span>
+    {#if photo !== null}<img src={pictureUrl("tile", photo)} alt="" />{/if}
+    <b>{label}</b>
     <RadioGroup.Root
       bind:value={() => String(chosen), (next) => onchoose(next === "null" ? null : Number(next))}
       orientation="horizontal"
@@ -64,6 +67,13 @@
     padding: 10px var(--page-x);
     border-top: 1px solid var(--line);
     background: var(--surface-1);
+  }
+
+  img {
+    width: 48px;
+    height: 36px;
+    border-radius: var(--r-photo);
+    object-fit: cover;
   }
 
   .idle {

@@ -75,7 +75,7 @@ export const reviewAnswers: Answers = {
     counted = new Map(counted);
     const marks = new Map(wrong.map((entry) => [entry.photo, entry.value ?? null]));
     for (const photo of shown) {
-      const waits = marks.get(photo) === null;
+      const waits = list === "held" ? !marks.has(photo) : marks.get(photo) === null;
       if (waits) held.add(key(photo, tag));
       else held.delete(key(photo, tag));
     }
@@ -92,7 +92,7 @@ export const reviewAnswers: Answers = {
       "review",
       targets,
       (photo) => {
-        const right = marks.has(photo.id) ? marks.get(photo.id) : value;
+        const right = marks.has(photo.id) ? marks.get(photo.id) : list === "held" ? null : value;
         const old = photo.answers.get(tag);
         if (typeof right === "number") {
           photo.answers.set(tag, { state: "human", value: right, probability: null });
