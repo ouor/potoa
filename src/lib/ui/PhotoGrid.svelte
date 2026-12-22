@@ -19,8 +19,8 @@
     /** Read aloud for a photo. */
     describe: (photo: PhotoId, section: number) => string;
 
-    unsure?: ReadonlySet<PhotoId>;
-    unsureText?: string;
+    /** Unsure photos with their mark: "애매" or "모르겠음". */
+    unsure?: ReadonlyMap<PhotoId, string>;
     confirmed?: ReadonlySet<PhotoId>;
     posted?: ReadonlySet<PhotoId>;
     /** Buttons over an unsure photo wide enough for them. */
@@ -50,8 +50,7 @@
     header,
     lead = null,
     describe,
-    unsure = new Set(),
-    unsureText = "애매",
+    unsure = new Map(),
     confirmed = new Set(),
     posted = new Set(),
     answers,
@@ -355,7 +354,7 @@
                         data-photo={photo}
                         tabindex={at === activeIndex ? 0 : -1}
                         aria-label={describe(photo, section)}
-                        unsure={unsure.has(photo) ? unsureText : null}
+                        unsure={unsure.get(photo) ?? null}
                         confirmed={confirmed.has(photo)}
                         posted={posted.has(photo)}
                         selected={selecting ? selected.has(photo) : null}

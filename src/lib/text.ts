@@ -3,6 +3,9 @@ import { josa } from "es-hangul";
 import type { DateSource, Tag, TagValue, ValueId } from "$lib/api";
 
 export { josa };
+/** "민수라고", "지은이라고" */
+export const calledText = (name: string) =>
+  `${name}${josa.pick(name, "이/가") === "이" ? "이라고" : "라고"}`;
 
 export const count = (value: number) => value.toLocaleString("ko-KR");
 export const photoCount = (value: number) => `${count(value)}장`;
@@ -18,6 +21,12 @@ export function dateText(value: string): string {
     text += ` ${hour < 12 ? "오전" : "오후"} ${hour % 12 || 12}:${minute}`;
   }
   return text;
+}
+
+/** 20230501, 20230500 or 20230000: zeros are unknown. */
+export function dayText(day: number): string {
+  const [year, month, date] = [Math.floor(day / 10_000), Math.floor(day / 100) % 100, day % 100];
+  return dateText([year, month, date].filter((part) => part > 0).join("-"));
 }
 
 export function rangeText(from: string, to: string): string {

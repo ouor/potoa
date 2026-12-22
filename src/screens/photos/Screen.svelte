@@ -27,7 +27,7 @@
   import { conditionsText } from "$lib/app/query";
   import { search } from "$lib/app/search.svelte";
   import { settings } from "$lib/app/settings.svelte";
-  import { count, josa, photoCount, SOURCE_NAMES } from "$lib/text";
+  import { count, dayText, josa, photoCount, SOURCE_NAMES } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import DateSetter from "$lib/ui/DateSetter.svelte";
   import EmptyState from "$lib/ui/EmptyState.svelte";
@@ -80,7 +80,19 @@
     let start = 0;
     return sections.map(({ count }) => (start += count) - count);
   });
-  const unsure = $derived(new Set(result?.unsure));
+  const doubts = $derived(
+    new Map(result?.unsure.map((photo, i) => [photo, result.doubts[i] ?? []])),
+  );
+  /** The mark of each unsure photo. */
+  const unsure = $derived(
+    new Map(
+      [...doubts].map(([photo, some]) => {
+        const says = some.some((doubt) => doubt.type === "tag" && doubt.saysUnknown);
+        return [photo, says ? "모르겠음" : "애매"];
+      }),
+    ),
+  );
+  const days = $derived(new Map(result?.photos.map((photo, i) => [photo, result.days[i] ?? 0])));
   const confirmed = $derived(new Set(result?.confirmed));
   const posted = $derived(new Set(result?.posted));
   const photosOf = (section: number) => {
@@ -127,11 +139,12 @@
   }
   function describe(photo: PhotoId, index: number): string {
     const section = sections[index];
+    const day = days.get(photo);
     return [
       posted.has(photo) ? "게시일" : "",
-      section ? sectionName(section) : "",
+      day ? dayText(day) : section ? sectionName(section) : "",
       ...conditionWords,
-      unsure.has(photo) ? "애매" : confirmed.has(photo) ? "직접 확인" : "",
+      unsure.get(photo) ?? (confirmed.has(photo) ? "직접 확인" : ""),
     ]
       .filter(Boolean)
       .join(", ");
@@ -655,7 +668,7 @@
 {/if}
 
 {#snippet quickAnswer(photo: PhotoId)}
-  <QuickAnswer {photo} onanswer={() => answered(photo)} />
+  <QuickAnswer {photo} doubts={doubts.get(photo) ?? []} onanswer={() => answered(photo)} />
 {/snippet}
 
 <DateSetter

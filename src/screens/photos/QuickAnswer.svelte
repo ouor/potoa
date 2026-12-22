@@ -1,24 +1,49 @@
 <script lang="ts">
   import Check from "@lucide/svelte/icons/check";
   import X from "@lucide/svelte/icons/x";
-  import { commands, type PhotoId } from "$lib/api";
+  import {
+    commands,
+    type Doubt,
+    type PersonId,
+    type PhotoId,
+    type Tag,
+    type TagValue,
+    type ValueId,
+  } from "$lib/api";
   import { change } from "$lib/app/changes";
   import { library } from "$lib/app/library.svelte";
-  import { josa, valueName } from "$lib/text";
+  import { findValue, josa, valueName } from "$lib/text";
   import { DropdownMenu } from "bits-ui";
-  import { unsureCondition, type UnsureCondition } from "./unsure";
   import { search } from "$lib/app/search.svelte";
 
   /** "바다" and "아님" over an unsure photo. Empty when more than one condition is unsure. */
-  let { photo, onanswer }: { photo: PhotoId; onanswer: () => void } = $props();
-  let asked = $state.raw<UnsureCondition | null>(null);
+  type Props = { photo: PhotoId; doubts: Doubt[]; onanswer: () => void };
+  let { photo, doubts, onanswer }: Props = $props();
 
+  type Asked = { type: "person"; id: PersonId } | { type: "value"; tag: Tag; value: TagValue };
+  const doubt = $derived(doubts.length === 1 ? doubts[0] : undefined);
+  const tag = $derived(doubt?.type === "tag" ? library.tag(doubt.id) : undefined);
+  const wanted = $derived(
+    search.query.values.filter((value) => value.tag === tag?.id).map((value) => value.value),
+  );
+  /** Of several values asked for, the one the AI saw. */
+  let guess = $state<ValueId | null>(null);
   $effect(() => {
+    const [id, unclear] = [tag?.id, wanted.length > 1];
     let current = true;
-    void unsureCondition(photo, search.query, library.tags).then((found) => {
-      if (current) asked = found;
+    guess = null;
+    if (id === undefined || !unclear) return;
+    void commands.getPhoto(photo).then((detail) => {
+      if (!current || detail.status === "error") return;
+      guess = detail.data.tags.find((answer) => answer.tag === id)?.value ?? null;
     });
     return () => (current = false);
+  });
+  const asked = $derived.by((): Asked | null => {
+    if (doubt?.type === "person") return doubt;
+    const id = wanted.length > 1 ? wanted.find((value) => value === guess) : wanted[0];
+    const value = tag && id !== undefined ? findValue(tag, id) : undefined;
+    return tag && value ? { type: "value", tag, value } : null;
   });
 
   const name = $derived(

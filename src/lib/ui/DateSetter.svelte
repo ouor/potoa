@@ -13,7 +13,7 @@
   import { commands, unwrap, type DateSelection, type DateSource, type PhotoId } from "$lib/api";
   import { change } from "$lib/app/changes";
   import { errorWords } from "$lib/app/errors";
-  import { dateText, isRealDate, josa, photoCount, todayLike } from "$lib/text";
+  import { dateText, isRealDate, josa, photoCount, rangeText, todayLike } from "$lib/text";
   import { untrack } from "svelte";
   import Button from "./Button.svelte";
   import Checkbox from "./Checkbox.svelte";
@@ -63,6 +63,12 @@
   const total = $derived(photos?.length ?? 0);
   const captured = $derived(from("capture"));
   /** Nothing else to change: asking about them again would only be in the way. */
+  const capturedText = $derived.by(() => {
+    const range = known?.captured;
+    if (!range) return "촬영일 대신 정한 날짜로 보여줘요";
+    const text = rangeText(range.first.slice(0, 10), range.last.slice(0, 10));
+    return `촬영일은 ${josa(text, "이에요/예요")}`;
+  });
   const onlyCaptured = $derived(captured > 0 && captured === total);
   const changing = $derived(total - (includeCaptured || onlyCaptured ? 0 : captured));
 
@@ -215,13 +221,13 @@
       <Notice tone="danger" title={failure} />
     {/if}
     {#if onlyCaptured}
-      <p class="sub">촬영일 대신 정한 날짜로 보여줘요. 언제든 촬영일로 되돌릴 수 있어요</p>
+      <p class="sub">{capturedText}. 바꿔도 언제든 촬영일로 되돌릴 수 있어요</p>
     {:else if captured > 0}
       <Checkbox
         checked={includeCaptured}
         onchange={(next) => (includeCaptured = next)}
         help={includeCaptured
-          ? "촬영일 대신 정한 날짜로 보여줘요. 언제든 촬영일로 되돌릴 수 있어요"
+          ? `${capturedText}. 바꿔도 언제든 촬영일로 되돌릴 수 있어요`
           : `고르지 않으면 촬영일을 그대로 두고 나머지 ${photoCount(total - captured)}만 정해요`}
       >
         <b>촬영일이 있는 {photoCount(captured)}도 바꾸기</b>

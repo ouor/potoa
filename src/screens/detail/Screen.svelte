@@ -1,12 +1,14 @@
 <script lang="ts">
   import AtSign from "@lucide/svelte/icons/at-sign";
   import Calendar from "@lucide/svelte/icons/calendar";
+  import Check from "@lucide/svelte/icons/check";
   import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import FileX from "@lucide/svelte/icons/file-x";
   import MapPin from "@lucide/svelte/icons/map-pin";
   import Plus from "@lucide/svelte/icons/plus";
+  import X from "@lucide/svelte/icons/x";
   import {
     commands,
     pictureUrl,
@@ -108,7 +110,7 @@
   const strangers = $derived(detail?.faces.filter((face) => typeof face.person !== "number") ?? []);
   const nameOf = (person: PersonId | null | undefined) =>
     people.find((candidate) => candidate.id === person)?.name;
-  const given = (name: string, particle: "을/를" | "으로/로") =>
+  const given = (name: string, particle: "이/가" | "을/를" | "으로/로") =>
     `‘${name}’${josa.pick(name, particle)}`;
 
   async function addPerson(person: { id: PersonId; name: string }) {
@@ -127,13 +129,24 @@
   }
 
   async function replace(
-    old: { id: PersonId; face: FaceId | null },
+    old: { id: PersonId; name: string; face: FaceId | null },
     person: { id: PersonId; name: string },
   ) {
     changing = null;
     if (old.face !== null) return nameFace(old.face, person);
     if (photo === undefined) return;
-    if (await attempt(commands.setPerson([photo], old.id, false))) await addPerson(person);
+    await change(
+      commands.replacePerson([photo], old.id, person.id),
+      () => `${given(old.name, "을/를")} ${given(person.name, "으로/로")} 바꿨어요`,
+    );
+  }
+
+  async function confirmPerson(person: { id: PersonId; name: string }, right: boolean) {
+    if (photo === undefined) return;
+    await change(
+      commands.setPerson([photo], person.id, right),
+      () => `${given(person.name, "이/가")} ${right ? "맞다고" : "아니라고"} 했어요`,
+    );
   }
 
   async function removePerson(person: { id: PersonId; name: string }) {
@@ -406,6 +419,25 @@
             </span>
           </div>
         {/each}
+        {#each detail.unsurePeople as person (person.id)}
+          <div class="person">
+            <FaceImage face={null} />
+            <b class="ellipsis">아마 {person.name}</b>
+            <StatusMark state="unsure" />
+            <span class="confirm">
+              <IconButton
+                icon={Check}
+                label="{josa(person.name, '이/가')} 맞아요"
+                onclick={() => confirmPerson(person, true)}
+              />
+              <IconButton
+                icon={X}
+                label="{josa(person.name, '이/가')} 아니에요"
+                onclick={() => confirmPerson(person, false)}
+              />
+            </span>
+          </div>
+        {/each}
         {#each strangers as face (face.id)}
           <div
             class={["person", { near: near === face.id }]}
@@ -421,7 +453,7 @@
             </PersonPicker>
           </div>
         {/each}
-        {#if people.length + strangers.length === 0}
+        {#if people.length + strangers.length + detail.unsurePeople.length === 0}
           <p class="meta">이 사진에서 찾은 사람이 없어요</p>
         {/if}
       </section>
@@ -647,6 +679,10 @@
 
   .person b {
     flex: 1;
+  }
+
+  .confirm {
+    display: flex;
   }
 
   .more {
