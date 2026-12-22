@@ -105,7 +105,9 @@
     if (wanted === name) return (edits = false);
     error = nameError(wanted);
     if (error) return;
-    const outcome = await attempt(commands.nameGroup(group, wanted));
+    const outcome = await attempt(
+      commands.nameGroup({ group, faces: faces.map(({ face }) => face) }, wanted),
+    );
     if (!outcome) return;
     if (outcome.type === "taken") return askMerge(outcome.by);
     edits = false;
@@ -131,7 +133,7 @@
   async function detach() {
     const back = name ? `. 다시 ${josa(name, "으로/로")} 돌아가지 않아요` : "";
     const done = await change(
-      commands.moveFaces(chosen, { type: "newGroup" }),
+      commands.moveFaces(chosen, group, { type: "newGroup" }),
       ({ count: moved }) => `얼굴 ${count(moved)}개를 떼어냈어요${back}`,
     );
     if (done) selected = new Set();
@@ -139,7 +141,7 @@
 
   async function move(target: FaceTarget, to: string) {
     const done = await change(
-      commands.moveFaces(chosen, target),
+      commands.moveFaces(chosen, group, target),
       ({ count: moved }) => `얼굴 ${count(moved)}개를 ${josa(to, "으로/로")} 옮겼어요`,
     );
     if (done) selected = new Set();

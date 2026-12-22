@@ -7,7 +7,7 @@ use potoa_core::{
     criteria::TagDefinition,
     date::PartialDate,
     ids::{
-        ChangeId, ClusterId, CopyPreviewId, CopyRunId, FaceId, FileId, FolderId, JobId, PersonId, PhotoId,
+        ChangeId, CopyPreviewId, CopyRunId, FaceId, FileId, FolderId, JobId, PersonId, PhotoId,
         SavePreviewId, SaveRunId, TagId, ValueId,
     },
     ports::AssetId,
@@ -21,7 +21,9 @@ use potoa_engine::{
     jobs::{JobsOverview, ResumeMode},
     library::{EditQuestion, Folder, LibrarySummary, PairAnswer, ProblemFile},
     models::Model,
-    people::{FaceQuestion, FaceTarget, Group, GroupDetail, NameOutcome, PairQuestion, PeopleOverview},
+    people::{
+        FaceQuestion, FaceTarget, Group, GroupDetail, NameOutcome, PairQuestion, PeopleOverview, SeenGroup,
+    },
     photos::{DateSelection, PhotoDetail},
     review::{ReviewGroup, ReviewList, ReviewOutcome, ReviewPage, ReviewSubmission},
     save::{InterruptedChoice, SavePreview, SaveRun, SaveTarget},
@@ -79,6 +81,7 @@ commands! {
     resume_job(job: JobId, mode: ResumeMode) -> ();
     cancel_job(job: JobId) -> ();
     start_faces() -> JobId;
+    set_faces_enabled(enabled: bool) -> ();
     start_new_photos() -> JobId;
 
     // library
@@ -145,13 +148,13 @@ commands! {
     // people
     get_people() -> PeopleOverview;
     get_group(group: Group) -> GroupDetail;
-    name_group(group: Group, name: String) -> NameOutcome;
+    name_group(group: SeenGroup, name: String) -> NameOutcome;
     remove_name(person: PersonId) -> ();
     create_person(name: String) -> PersonId;
-    merge_groups(groups: Vec<Group>, keep: Option<PersonId>) -> Change;
-    move_faces(faces: Vec<FaceId>, target: FaceTarget) -> Change;
+    merge_groups(groups: Vec<SeenGroup>, keep: Option<PersonId>) -> Change;
+    move_faces(faces: Vec<FaceId>, from: Option<Group>, target: FaceTarget) -> Change;
     next_pair_question() -> Option<PairQuestion>;
-    answer_pair_question(clusters: [ClusterId; 2], answer: PairAnswer) -> Change;
+    answer_pair_question(sides: [SeenGroup; 2], answer: PairAnswer) -> Change;
     answer_face_question(question: FaceQuestion, is_same: bool) -> Change;
     has_damaged_database() -> bool;
     delete_faces(names_too: bool) -> Vec<String>;

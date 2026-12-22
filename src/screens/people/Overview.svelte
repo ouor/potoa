@@ -13,6 +13,7 @@
   import { isTyping } from "$lib/app/keys";
   import { attempt, followLibrary, library } from "$lib/app/library.svelte";
   import { navigation } from "$lib/app/navigation.svelte";
+  import { settings } from "$lib/app/settings.svelte";
   import { count, photoCount } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import EmptyState from "$lib/ui/EmptyState.svelte";
@@ -57,6 +58,12 @@
   const hidden = $derived(overview?.hidden ?? []);
   const job = $derived(library.jobs?.jobs.find(({ kind }) => kind === "faces"));
   const nothing = $derived(people.length + unnamed.length + hidden.length === 0);
+
+  async function startFaces() {
+    if ((await attempt(commands.setFacesEnabled(true))) === undefined) return;
+    void settings.load();
+    await attempt(commands.startFaces());
+  }
 
   // Choosing groups to merge
 
@@ -187,9 +194,7 @@
             text="얼굴을 찾으면 같은 사람끼리 모아 드려요. 사진은 이 PC 밖으로 나가지 않아요"
           >
             {#snippet actions()}
-              <Button variant="primary" onclick={() => attempt(commands.startFaces())}>
-                얼굴 찾기 시작
-              </Button>
+              <Button variant="primary" onclick={startFaces}>얼굴 찾기 시작</Button>
             {/snippet}
           </EmptyState>
         {:else if overview.stage === "running"}

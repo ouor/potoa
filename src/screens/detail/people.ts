@@ -15,7 +15,7 @@ export const given = (name: string, particle: "이/가" | "을/를" | "으로/�
 
 export async function nameFace(face: FaceId, person: { id: PersonId; name: string }) {
   await change(
-    commands.moveFaces([face], { type: "person", id: person.id }),
+    commands.moveFaces([face], null, { type: "person", id: person.id }),
     () => `이 얼굴을 ${given(person.name, "으로/로")} 정했어요`,
   );
 }

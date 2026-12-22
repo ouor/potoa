@@ -27,7 +27,7 @@ use potoa_engine::{
     review::{ReviewList, ReviewSubmission, WrongPhoto},
     save::SaveTarget,
     search::{Condition, Doubt, SectionKind, SuggestionTarget},
-    system::{Settings, Theme},
+    system::Theme,
     tags::{Applied, DraftOutcome},
 };
 
@@ -323,45 +323,46 @@ fn faces_wait_for_an_answer() {
     app.rescan();
     let settings = app.engine.get_settings().unwrap();
     assert_eq!(settings.faces_enabled, None);
-    // Other settings are no answer.
-    app.engine.update_settings(settings.clone()).unwrap();
     let stage = || app.engine.get_people().unwrap().stage;
     let looked = || app.count("SELECT count(*) FROM face_scan");
+    let answer = || app.engine.get_settings().unwrap().faces_enabled;
     assert_eq!((stage(), looked()), (FaceStage::NotStarted, 0));
+    assert_eq!(
+        app.engine.start_faces().unwrap_err().code,
+        ErrorCode::InvalidInput
+    );
 
+    app.engine.set_faces_enabled(true).unwrap();
     app.engine.start_faces().unwrap();
     app.settle();
     assert_eq!((stage(), looked()), (FaceStage::Done, 2));
-    // A window that has not read the settings again.
-    app.engine.update_settings(settings).unwrap();
-    assert_eq!(app.engine.get_settings().unwrap().faces_enabled, Some(true));
+    let old = app.engine.get_settings().unwrap();
 
     app.engine.delete_faces(false).unwrap();
+    assert_eq!((stage(), answer()), (FaceStage::NotStarted, None));
+    // A window that has not read the settings again. Other settings are no answer.
+    app.engine.update_settings(old).unwrap();
     app.file("3.jpg", "hash=3");
     app.rescan();
-    assert_eq!((stage(), looked()), (FaceStage::NotStarted, 0));
-    assert_eq!(app.engine.get_settings().unwrap().faces_enabled, None);
+    assert_eq!((stage(), looked(), answer()), (FaceStage::NotStarted, 0, None));
+
+    app.engine.set_faces_enabled(false).unwrap();
+    app.engine.update_settings(settings).unwrap();
+    app.engine.delete_faces(false).unwrap();
+    assert_eq!((stage(), answer()), (FaceStage::Off, Some(false)));
 }
 
 #[test]
 fn faces_follow_an_import() {
     let app = App::new();
-    let settings = Settings {
-        faces_enabled: Some(true),
-        ..app.engine.get_settings().unwrap()
-    };
-    app.engine.update_settings(settings).unwrap();
+    app.engine.set_faces_enabled(true).unwrap();
     app.faces.put(1, &[0.0]);
     app.file("1.jpg", "hash=1");
     app.add(&app.photos());
     let people = app.engine.get_people().unwrap();
     assert_eq!((people.stage, people.hidden.len()), (FaceStage::Done, 1));
 
-    let settings = Settings {
-        faces_enabled: Some(false),
-        ..app.engine.get_settings().unwrap()
-    };
-    app.engine.update_settings(settings).unwrap();
+    app.engine.set_faces_enabled(false).unwrap();
     app.faces.put(2, &[0.0]);
     app.file("2.jpg", "hash=2");
     app.rescan();

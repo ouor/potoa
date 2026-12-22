@@ -10,11 +10,12 @@ import type {
   PairSide,
   FaceStage,
   PersonId,
+  SeenGroup,
 } from "../bindings";
 import { byId, changed, emit, fail, ok, photos, startJob, type Answers } from "./core";
 import { dateOf, PEOPLE, type Photo } from "./library";
 import { jobScene, scene } from "./scenes";
-import { answerFaces, onlyNewBackup } from "./settings";
+import { askAboutFacesAgain, mayLookForFaces, onlyNewBackup } from "./settings";
 
 /** Groups of faces without a name. Faces of named people follow from `photo.people`. */
 let clusters = new Map<ClusterId, FaceId[]>();
@@ -74,6 +75,12 @@ function facesOf(group: Group): FaceId[] {
     const index = known(photo).indexOf(group.id);
     return index >= 0 && index < photo.picture.faces.length ? [photo.id * 10 + index] : [];
   });
+}
+
+/** All faces that were on the screen are still in the group. */
+function isSeen({ group, faces }: SeenGroup) {
+  const now = new Set(facesOf(group));
+  return faces.every((face) => now.has(face)) && (group.type === "person" || faces.length > 0);
 }
 
 const newId = () => Math.max(0, ...names.keys()) + 1;
@@ -176,7 +183,7 @@ export const peopleAnswers: Answers = {
     clusters = new Map();
     asked = new Set();
     stage = "notStarted";
-    answerFaces(null);
+    askAboutFacesAgain();
     if (namesToo) names.clear();
     for (const photo of photos) {
       const byHand = [...photo.people].filter(([, state]) => !["auto", "unsure"].includes(state));
@@ -189,7 +196,7 @@ export const peopleAnswers: Answers = {
   },
   hasDamagedDatabase: () => ok(keptDamaged),
   startFaces: () => {
-    if (!answerFaces(true)) return fail("invalidInput", "facesEnabled");
+    if (!mayLookForFaces()) return fail("invalidInput", "facesEnabled");
     stage = "running";
     return startJob("faces", 40, { done: () => (stage = "done") });
   },
@@ -208,7 +215,9 @@ export const peopleAnswers: Answers = {
         .sort((a, b) => (b.date?.value ?? "").localeCompare(a.date?.value ?? "")),
     });
   },
-  nameGroup: async (group, name) => {
+  nameGroup: async (seen, name) => {
+    if (!isSeen(seen)) return fail("stale");
+    const { group } = seen;
     const taken = [...names].find(([id, other]) => {
       return other === name && !(group.type === "person" && group.id === id);
     });
@@ -236,7 +245,9 @@ export const peopleAnswers: Answers = {
     void regroup("newPerson", 1, [], () => names.set(id, name), name);
     return ok(id);
   },
-  mergeGroups: (groups, keep) => {
+  mergeGroups: (seen, keep) => {
+    if (!seen.every(isSeen)) return fail("stale");
+    const groups = seen.map(({ group }) => group);
     const people = groups.flatMap((group) => (group.type === "person" ? [group.id] : []));
     const target = keep ?? people[0] ?? null;
     const faces = groups.flatMap(facesOf);
@@ -258,7 +269,8 @@ export const peopleAnswers: Answers = {
       }
     });
   },
-  moveFaces: (faces, target) => {
+  moveFaces: (faces, from, target) => {
+    if (from && !isSeen({ group: from, faces })) return fail("stale");
     const touched = [...new Set(faces.map(photoOf))];
     return regroup("split", faces.length, touched, () => {
       let person = target.type === "person" ? target.id : null;
@@ -287,7 +299,8 @@ export const peopleAnswers: Answers = {
     const strong = sides.every((s) => s.dates && s.dates.from.source !== "post");
     return ok({ sides, yearsApart: strong && found[0] % 2 === 0 ? 3 : null });
   },
-  answerPairQuestion: ([, cluster], answer) => {
+  answerPairQuestion: ([, { group }], answer) => {
+    const cluster = group.id;
     if (!questions().some(([id]) => id === cluster)) return fail("stale");
     const faces = clusters.get(cluster) ?? [];
     const [person] = names.keys();

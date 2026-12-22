@@ -2,7 +2,7 @@
 
 use potoa_core::{AppError, AppResult, ErrorCode};
 use potoa_store::{
-    StoreResult, Transaction, backup, faces,
+    StoreResult, Transaction, backup,
     settings::{self, Stored},
 };
 use serde::{Deserialize, Serialize};
@@ -16,8 +16,8 @@ use crate::{Context, Engine};
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub theme: Theme,
-    /// Whether to look for faces. `None`: not asked yet, and so nothing starts. In
-    /// `update_settings` it keeps the answer there is.
+    /// Whether to look for faces. `None`: not asked yet, and so nothing starts. Only
+    /// `set_faces_enabled` changes it.
     pub faces_enabled: Option<bool>,
     /// `None`: finished or left for good.
     pub setup_step: Option<SetupStep>,
@@ -77,7 +77,7 @@ impl Context {
 }
 
 fn read(db: &Transaction<'_>) -> StoreResult<Settings> {
-    let mut settings = match settings::get(db, SETTINGS)? {
+    Ok(match settings::get(db, SETTINGS)? {
         Stored::Value(settings) => settings,
         Stored::Nothing => Settings::default(),
         // Nothing starts that the user may have refused, and the setup does not come back.
@@ -89,15 +89,18 @@ fn read(db: &Transaction<'_>) -> StoreResult<Settings> {
                 ..Settings::default()
             }
         }
-    };
-    // Nobody is asked about a library whose faces were looked for already.
-    if settings.faces_enabled.is_none() && faces::has_scans(db)? {
-        settings.faces_enabled = Some(true);
-    }
-    Ok(settings)
+    })
 }
 
-pub(crate) fn put_faces_enabled(db: &Transaction<'_>, enabled: Option<bool>) -> StoreResult<()> {
+/// Unless they are switched off.
+pub(crate) fn ask_about_faces_again(db: &Transaction<'_>) -> StoreResult<()> {
+    match read(db)?.faces_enabled {
+        Some(false) => Ok(()),
+        _ => put_faces_enabled(db, None),
+    }
+}
+
+fn put_faces_enabled(db: &Transaction<'_>, enabled: Option<bool>) -> StoreResult<()> {
     let settings = Settings {
         faces_enabled: enabled,
         ..read(db)?
@@ -110,15 +113,22 @@ impl Engine {
         self.context.settings()
     }
 
-    /// Switching faces off ends the search for them. What was found stays.
+    /// All but `faces_enabled`: a window that has not read the settings again would bring
+    /// back an old answer.
     pub fn update_settings(&self, mut settings: Settings) -> AppResult<()> {
-        self.context.store.write(|db| {
-            if settings.faces_enabled.is_none() {
-                settings.faces_enabled = read(db)?.faces_enabled;
-            }
+        Ok(self.context.store.write(|db| {
+            settings.faces_enabled = read(db)?.faces_enabled;
             settings::set(db, SETTINGS, &settings)
-        })?;
-        if settings.faces_enabled == Some(false) {
+        })?)
+    }
+
+    /// The answer of the user, and the only way to give it. "Yes" starts nothing by itself:
+    /// see [`Engine::start_faces`]. "No" ends the search. What was found stays.
+    pub fn set_faces_enabled(&self, enabled: bool) -> AppResult<()> {
+        self.context
+            .store
+            .write(|db| put_faces_enabled(db, Some(enabled)))?;
+        if !enabled {
             self.stop_faces()?;
         }
         Ok(())

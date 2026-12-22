@@ -21,7 +21,7 @@ use potoa_core::{
 use potoa_engine::{
     Engine, Ports,
     library::PairAnswer,
-    people::{FaceTarget, Group, NameOutcome},
+    people::{FaceTarget, Group, NameOutcome, SeenGroup},
 };
 use potoa_faces::FaceModels;
 use potoa_media::Decoder;
@@ -106,6 +106,7 @@ fn photos_become_groups_of_people() {
     )
     .unwrap();
     let start = Instant::now();
+    engine.set_faces_enabled(true).unwrap();
     engine.start_faces().unwrap();
     while let Some(job) = engine.get_jobs().unwrap().jobs.first() {
         assert!(job.problem.is_none(), "{job:?}");
@@ -200,6 +201,7 @@ fn a_big_library_stays_usable() {
     let time = |what: &str, start: Instant| eprintln!("{what}: {:?}", start.elapsed());
 
     let start = Instant::now();
+    engine.set_faces_enabled(true).unwrap();
     engine.start_faces().unwrap();
     app.wait_at_most(Duration::from_secs(120), "groups", |app| app.jobs().is_empty());
     time(&format!("{count} faces grouped and stored"), start);
@@ -213,16 +215,21 @@ fn a_big_library_stays_usable() {
         overview.questions
     );
 
-    let group = |index: usize| Group::Cluster(overview.unnamed[index].id);
+    let group = |index: usize| SeenGroup {
+        group: Group::Cluster(overview.unnamed[index].id),
+        faces: vec![overview.unnamed[index].cover],
+    };
+    let named = |person| SeenGroup {
+        group: Group::Person(person),
+        faces: vec![],
+    };
     let start = Instant::now();
     let NameOutcome::Named { person, .. } = engine.name_group(group(0), "첫째".into()).unwrap() else {
         panic!("a free name");
     };
     time("name", start);
     let start = Instant::now();
-    engine
-        .merge_groups(vec![Group::Person(person), group(1)], None)
-        .unwrap();
+    engine.merge_groups(vec![named(person), group(1)], None).unwrap();
     time("merge with a name", start);
     let start = Instant::now();
     engine.undo(None).unwrap();
@@ -232,7 +239,7 @@ fn a_big_library_stays_usable() {
     time("one person", start);
     let start = Instant::now();
     engine
-        .move_faces(vec![faces[0].face], FaceTarget::NewGroup)
+        .move_faces(vec![faces[0].face], None, FaceTarget::NewGroup)
         .unwrap();
     time("move a face", start);
     let start = Instant::now();
@@ -240,10 +247,11 @@ fn a_big_library_stays_usable() {
     time("next question", start);
     if let Some(question) = question {
         let start = Instant::now();
-        let clusters = question.sides.map(|side| side.cluster);
-        engine
-            .answer_pair_question(clusters, PairAnswer::Different)
-            .unwrap();
+        let sides = question.sides.map(|side| SeenGroup {
+            group: Group::Cluster(side.cluster),
+            faces: side.faces,
+        });
+        engine.answer_pair_question(sides, PairAnswer::Different).unwrap();
         time("answer", start);
     }
 }

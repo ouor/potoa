@@ -1,6 +1,6 @@
 /** As strict as Rust, or the screens would hide answers that are given twice. */
 import { expect, test } from "vitest";
-import { commands, unwrap, type ReviewSubmission } from "$lib/api";
+import { commands, unwrap, type ReviewSubmission, type SeenGroup } from "$lib/api";
 
 test("a page submitted twice changes nothing the second time", async () => {
   const [group] = await unwrap(commands.listReviewGroups());
@@ -24,9 +24,12 @@ test("a page submitted twice changes nothing the second time", async () => {
 test("a question about two groups is answered once", async () => {
   const question = await unwrap(commands.nextPairQuestion());
   if (!question) throw new Error("no question");
-  const clusters = question.sides.map((side) => side.cluster) as [number, number];
-  await unwrap(commands.answerPairQuestion(clusters, "different"));
-  expect(await commands.answerPairQuestion(clusters, "same")).toMatchObject({
+  const sides = question.sides.map(({ cluster, faces }) => ({
+    group: { type: "cluster", id: cluster },
+    faces,
+  })) as [SeenGroup, SeenGroup];
+  await unwrap(commands.answerPairQuestion(sides, "different"));
+  expect(await commands.answerPairQuestion(sides, "same")).toMatchObject({
     error: { code: "stale" },
   });
 });

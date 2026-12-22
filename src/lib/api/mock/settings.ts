@@ -10,11 +10,11 @@ let settings: Settings = {
   dismissed: [],
 };
 
-export const answerFaces = (facesEnabled: boolean | null) => {
-  if (settings.facesEnabled === false) return false;
-  settings = { ...settings, facesEnabled };
-  return true;
-};
+export const mayLookForFaces = () => settings.facesEnabled === true;
+/** After all faces were deleted. */
+export function askAboutFacesAgain() {
+  if (settings.facesEnabled) settings = { ...settings, facesEnabled: null };
+}
 
 /** One this morning, and two from the days before. */
 let backups = [4, 28, 52].map((hours) => ({ madeAt: Date.now() - hours * 3_600_000 }));
@@ -24,7 +24,11 @@ export const settingsAnswers: Answers = {
   getAppVersion: () => Promise.resolve("0.0.0-mock"),
   getSettings: () => (scene.unread === "settings" ? fail("internal") : ok(settings)),
   updateSettings: (next) => {
-    settings = { ...next, facesEnabled: next.facesEnabled ?? settings.facesEnabled };
+    settings = { ...next, facesEnabled: settings.facesEnabled };
+    return ok(null);
+  },
+  setFacesEnabled: (facesEnabled) => {
+    settings = { ...settings, facesEnabled };
     return ok(null);
   },
   listBackups: () => ok(scene.noBackups ? [] : backups),

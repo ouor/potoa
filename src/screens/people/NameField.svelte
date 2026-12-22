@@ -9,7 +9,7 @@
 
   /** The name of one group: Enter saves it and goes on to the next. */
   type Props = {
-    cluster: Pick<ClusterCard, "id" | "photos">;
+    cluster: Pick<ClusterCard, "id" | "photos" | "cover">;
     people: PersonCard[];
     /** After saving, with the element to find the next field from. */
     onnamed: (field: HTMLElement | null, person: PersonId) => void;
@@ -36,7 +36,12 @@
     error = nameError(typed);
     if (error) return;
     working = true;
-    const outcome = await attempt(commands.nameGroup({ type: "cluster", id: cluster.id }, typed));
+    const outcome = await attempt(
+      commands.nameGroup(
+        { group: { type: "cluster", id: cluster.id }, faces: [cluster.cover] },
+        typed,
+      ),
+    );
     working = false;
     if (!outcome) return;
     if (outcome.type === "taken") return ontaken(outcome.by, field);

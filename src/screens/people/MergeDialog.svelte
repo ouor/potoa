@@ -43,7 +43,7 @@
     const person: PersonId | null = kept ? kept.group.id : null;
     const done = await change(
       commands.mergeGroups(
-        sides.map((side) => side.group),
+        sides.map(({ group, cover }) => ({ group, faces: cover ? [cover] : [] })),
         person,
       ),
       () =>

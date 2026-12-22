@@ -1,5 +1,11 @@
 <script lang="ts">
-  import { commands, type PairAnswer, type PairQuestion, type PairSide } from "$lib/api";
+  import {
+    commands,
+    type PairAnswer,
+    type PairQuestion,
+    type PairSide,
+    type SeenGroup,
+  } from "$lib/api";
   import { Answers } from "$lib/app/answers.svelte";
   import { change } from "$lib/app/changes";
   import { answerKey, isTyping } from "$lib/app/keys";
@@ -39,12 +45,17 @@
     { value: "unknown", label: "모르겠음", toast: "이 질문은 넘어갈게요" },
   ];
 
+  const seen = ({ cluster, faces }: PairSide): SeenGroup => ({
+    group: { type: "cluster", id: cluster },
+    faces,
+  });
+
   async function answer(chosen: (typeof ANSWERS)[number]) {
     if (!question || !open) return;
     const [a, b] = question.sides;
     const recorded = await answers.give(
       "pair",
-      change(commands.answerPairQuestion([a.cluster, b.cluster], chosen.value), () => chosen.toast),
+      change(commands.answerPairQuestion([seen(a), seen(b)], chosen.value), () => chosen.toast),
     );
     // The groups may have changed meanwhile: ask what there is now.
     if (!recorded) library.changed(false);

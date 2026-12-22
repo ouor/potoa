@@ -530,6 +530,7 @@ fn one_unreadable_photo_never_stops_the_others() {
     app.decoder.fail("59.jpg", ErrorCode::FileCorrupt);
     app.finish_trial();
     assert_eq!((app.analyzed(), app.failed()), (58, 1));
+    app.engine().set_faces_enabled(true).unwrap();
     app.engine().start_faces().unwrap();
     app.wait_until_idle();
     assert_eq!(app.count("SELECT count(*) FROM face_scan"), 59);
@@ -545,6 +546,7 @@ fn a_lost_drive_stops_the_job_until_the_user_goes_on_without_it() {
         }
         let engine = app.engine();
         let job = if faces {
+            engine.set_faces_enabled(true).unwrap();
             engine.start_faces()
         } else {
             engine.start_trial(None)

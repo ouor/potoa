@@ -11,6 +11,7 @@ export const commands = {
 	resumeJob: (job: JobId, mode: ResumeMode, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("resume_job", { job, mode }, options)),
 	cancelJob: (job: JobId, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("cancel_job", { job }, options)),
 	startFaces: (options?: InvokeOptions) => typedError<JobId, AppError>(__TAURI_INVOKE("start_faces", undefined, options)),
+	setFacesEnabled: (enabled: boolean, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("set_faces_enabled", { enabled }, options)),
 	startNewPhotos: (options?: InvokeOptions) => typedError<JobId, AppError>(__TAURI_INVOKE("start_new_photos", undefined, options)),
 	listFolders: (options?: InvokeOptions) => typedError<Folder[], AppError>(__TAURI_INVOKE("list_folders", undefined, options)),
 	removeFolder: (folder: FolderId, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("remove_folder", { folder }, options)),
@@ -63,13 +64,13 @@ export const commands = {
 	undoReview: (options?: InvokeOptions) => typedError<ReviewSubmission, AppError>(__TAURI_INVOKE("undo_review", undefined, options)),
 	getPeople: (options?: InvokeOptions) => typedError<PeopleOverview, AppError>(__TAURI_INVOKE("get_people", undefined, options)),
 	getGroup: (group: Group, options?: InvokeOptions) => typedError<GroupDetail, AppError>(__TAURI_INVOKE("get_group", { group }, options)),
-	nameGroup: (group: Group, name: string, options?: InvokeOptions) => typedError<NameOutcome, AppError>(__TAURI_INVOKE("name_group", { group, name }, options)),
+	nameGroup: (group: SeenGroup, name: string, options?: InvokeOptions) => typedError<NameOutcome, AppError>(__TAURI_INVOKE("name_group", { group, name }, options)),
 	removeName: (person: PersonId, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("remove_name", { person }, options)),
 	createPerson: (name: string, options?: InvokeOptions) => typedError<PersonId, AppError>(__TAURI_INVOKE("create_person", { name }, options)),
-	mergeGroups: (groups: Group[], keep: PersonId | null, options?: InvokeOptions) => typedError<Change, AppError>(__TAURI_INVOKE("merge_groups", { groups, keep }, options)),
-	moveFaces: (faces: FaceId[], target: FaceTarget, options?: InvokeOptions) => typedError<Change, AppError>(__TAURI_INVOKE("move_faces", { faces, target }, options)),
+	mergeGroups: (groups: SeenGroup[], keep: PersonId | null, options?: InvokeOptions) => typedError<Change, AppError>(__TAURI_INVOKE("merge_groups", { groups, keep }, options)),
+	moveFaces: (faces: FaceId[], from: Group | null, target: FaceTarget, options?: InvokeOptions) => typedError<Change, AppError>(__TAURI_INVOKE("move_faces", { faces, from, target }, options)),
 	nextPairQuestion: (options?: InvokeOptions) => typedError<PairQuestion | null, AppError>(__TAURI_INVOKE("next_pair_question", undefined, options)),
-	answerPairQuestion: (clusters: [ClusterId, ClusterId], answer: PairAnswer, options?: InvokeOptions) => typedError<Change, AppError>(__TAURI_INVOKE("answer_pair_question", { clusters, answer }, options)),
+	answerPairQuestion: (sides: [SeenGroup, SeenGroup], answer: PairAnswer, options?: InvokeOptions) => typedError<Change, AppError>(__TAURI_INVOKE("answer_pair_question", { sides, answer }, options)),
 	answerFaceQuestion: (question: FaceQuestion, isSame: boolean, options?: InvokeOptions) => typedError<Change, AppError>(__TAURI_INVOKE("answer_face_question", { question, isSame }, options)),
 	hasDamagedDatabase: (options?: InvokeOptions) => typedError<boolean, AppError>(__TAURI_INVOKE("has_damaged_database", undefined, options)),
 	deleteFaces: (namesToo: boolean, options?: InvokeOptions) => typedError<string[], AppError>(__TAURI_INVOKE("delete_faces", { namesToo }, options)),
@@ -922,14 +923,24 @@ export type SectionKind = { type: "month"; year: number; month: number } | { typ
 relativePath: string };
 
 /**
+ *  A group as somebody saw it. While a window is open, new faces are grouped, and the
+ *  number alone no longer says who it shows.
+ */
+export type SeenGroup = {
+	group: Group,
+	/**  Those on the screen, at least the cover. Only a person can have none. */
+	faces: FaceId[],
+};
+
+/**
  *  Also stored. A new field needs `#[serde(default)]`, or the settings of older versions can
  *  no longer be read; a test keeps their form.
  */
 export type Settings = {
 	theme: Theme,
 	/**
-	 *  Whether to look for faces. `None`: not asked yet, and so nothing starts. In
-	 *  `update_settings` it keeps the answer there is.
+	 *  Whether to look for faces. `None`: not asked yet, and so nothing starts. Only
+	 *  `set_faces_enabled` changes it.
 	 */
 	facesEnabled?: boolean | null,
 	/**  `None`: finished or left for good. */

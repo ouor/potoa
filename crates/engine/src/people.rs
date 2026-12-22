@@ -18,7 +18,7 @@ use specta_typescript::Number;
 
 use crate::{Change, Engine, jobs::JobKind, library::PairAnswer, system};
 
-pub use potoa_store::people::{FaceQuestion, FaceTarget, Group};
+pub use potoa_store::people::{FaceQuestion, FaceTarget, Group, SeenGroup};
 
 /// Fractions of the upright photo.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
@@ -189,10 +189,11 @@ impl Engine {
         })
     }
 
-    /// Also renames a person.
-    pub fn name_group(&self, group: Group, name: String) -> AppResult<NameOutcome> {
+    /// Also renames a person. Like all that change a group, `Stale` when it is not what the
+    /// user saw any more.
+    pub fn name_group(&self, group: SeenGroup, name: String) -> AppResult<NameOutcome> {
         self.change(|db| {
-            Ok(match people::name_group(db, group, &name)? {
+            Ok(match people::name_group(db, &group, &name)? {
                 Naming::Named(person, change) => NameOutcome::Named { person, change },
                 Naming::Taken(by) => NameOutcome::Taken { by },
             })
@@ -210,13 +211,19 @@ impl Engine {
     }
 
     /// `keep` is the person whose name stays, when more than one has a name.
-    pub fn merge_groups(&self, groups: Vec<Group>, keep: Option<PersonId>) -> AppResult<Change> {
+    pub fn merge_groups(&self, groups: Vec<SeenGroup>, keep: Option<PersonId>) -> AppResult<Change> {
         self.change(|db| people::merge(db, &groups, keep))
     }
 
-    /// The faces never go back by themselves.
-    pub fn move_faces(&self, faces: Vec<FaceId>, target: FaceTarget) -> AppResult<Change> {
-        self.change(|db| people::move_faces(db, &faces, &target))
+    /// The faces never go back by themselves. `from` is the group they were chosen in. `None`
+    /// for a face in a photo, where only the face itself was seen.
+    pub fn move_faces(
+        &self,
+        faces: Vec<FaceId>,
+        from: Option<Group>,
+        target: FaceTarget,
+    ) -> AppResult<Change> {
+        self.change(|db| people::move_faces(db, &faces, from, &target))
     }
 
     pub fn next_pair_question(&self) -> AppResult<Option<PairQuestion>> {
@@ -232,11 +239,12 @@ impl Engine {
         })
     }
 
-    pub fn answer_pair_question(&self, clusters: [ClusterId; 2], answer: PairAnswer) -> AppResult<Change> {
+    /// `sides`: the clusters of the question with the faces that were shown.
+    pub fn answer_pair_question(&self, sides: [SeenGroup; 2], answer: PairAnswer) -> AppResult<Change> {
         self.change(|db| match answer {
-            PairAnswer::Same => people::answer_same(db, clusters),
-            PairAnswer::Different => people::answer_not_same(db, clusters, PairVerdict::Different),
-            PairAnswer::Unknown => people::answer_not_same(db, clusters, PairVerdict::Unknown),
+            PairAnswer::Same => people::answer_same(db, &sides),
+            PairAnswer::Different => people::answer_not_same(db, &sides, PairVerdict::Different),
+            PairAnswer::Unknown => people::answer_not_same(db, &sides, PairVerdict::Unknown),
         })
     }
 
@@ -251,17 +259,14 @@ impl Engine {
     /// program has them open: the faces are gone only when there are none. Can be called
     /// again. After that nothing looks for faces before the user says so once more.
     pub fn delete_faces(&self, names_too: bool) -> AppResult<Vec<String>> {
+        // Before the search is stopped: an import that ends now must not start it again.
+        self.context.store.write(system::ask_about_faces_again)?;
         self.stop_faces()?;
-        let faces_enabled = self.get_settings()?.faces_enabled;
         self.change_for_good(|db| {
             if names_too {
                 people::delete_names(db)?;
             }
-            faces::delete_all(db)?;
-            if faces_enabled != Some(false) {
-                system::put_faces_enabled(db, None)?;
-            }
-            Ok(())
+            faces::delete_all(db)
         })?;
         let left = backup::make_only(&self.context.store)?;
         Ok(left.iter().map(|path| path.display().to_string()).collect())

@@ -22,6 +22,11 @@
 
   const on = $derived(settings.current?.facesEnabled === true);
 
+  async function change(enabled: boolean) {
+    await attempt(commands.setFacesEnabled(enabled));
+    await settings.load();
+  }
+
   async function ask() {
     namesToo = false;
     const people = await attempt(commands.getPeople());
@@ -38,6 +43,7 @@
     const done = await attempt(commands.deleteFaces(namesToo));
     working = false;
     if (done === undefined) return;
+    void settings.load();
     library.changed(true);
     ondeleted();
     left = done;
@@ -53,12 +59,7 @@
       <b>얼굴로 사람 묶기</b>
       <p class="meta">끄면 새 얼굴을 찾지 않아요. 붙여 둔 이름은 남아요</p>
     </div>
-    <Switch
-      label="얼굴로 사람 묶기"
-      checked={on}
-      disabled={!settings.current}
-      onchange={(facesEnabled) => settings.change({ facesEnabled })}
-    />
+    <Switch label="얼굴로 사람 묶기" checked={on} disabled={!settings.current} onchange={change} />
   </li>
   <li>
     <div class="grow">

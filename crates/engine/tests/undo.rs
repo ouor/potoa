@@ -14,7 +14,7 @@ use potoa_core::{
 };
 use potoa_engine::{
     Change, ChangeKind,
-    people::{Group, NameOutcome},
+    people::{Group, NameOutcome, SeenGroup},
     tags::Tag,
 };
 
@@ -125,22 +125,24 @@ fn about(name: &str) -> Option<String> {
     Some(name.to_owned())
 }
 
+/// Without faces.
+fn seen(person: PersonId) -> SeenGroup {
+    SeenGroup {
+        group: Group::Person(person),
+        faces: vec![],
+    }
+}
+
 #[test]
 fn names_and_new_people_are_undone() {
     let (app, person) = app();
     decide(&app);
-    let renamed = app
-        .engine
-        .name_group(Group::Person(person), "둘째".into())
-        .unwrap();
+    let renamed = app.engine.name_group(seen(person), "둘째".into()).unwrap();
     let NameOutcome::Named { change, .. } = renamed else {
         panic!()
     };
     assert_eq!((change.kind, change.about), (ChangeKind::Name, about("둘째")));
-    let same = app
-        .engine
-        .name_group(Group::Person(person), "둘째".into())
-        .unwrap();
+    let same = app.engine.name_group(seen(person), "둘째".into()).unwrap();
     assert!(matches!(same, NameOutcome::Named { change, .. } if change.count == 0));
     assert_eq!(app.engine.undo(None).unwrap().about, about("둘째"));
     assert_eq!(names(&app), ["첫째"]);
@@ -268,7 +270,7 @@ fn what_is_no_decision_about_the_library_leaves_the_last_one() {
     app.engine.update_settings(settings).unwrap();
     // Somebody has that name: the user is asked first.
     let second = app.person("둘째", &[], "human");
-    let asked = app.engine.name_group(Group::Person(second), "첫째".into());
+    let asked = app.engine.name_group(seen(second), "첫째".into());
     assert_eq!(asked.unwrap(), NameOutcome::Taken { by: person });
     app.engine.set_person(vec![PHOTO], person, None).unwrap();
     assert_eq!(app.engine.get_last_change().unwrap(), Some(decision));

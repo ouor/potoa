@@ -6,7 +6,7 @@ test("another name for a person is there at once, and undo takes it back", async
   if (!person) throw new Error("nobody");
   const nameOf = async () =>
     (await unwrap(commands.getGroup({ type: "person", id: person.id }))).name;
-  await commands.nameGroup({ type: "person", id: person.id }, "새이름");
+  await commands.nameGroup({ group: { type: "person", id: person.id }, faces: [] }, "새이름");
   expect(await nameOf()).toBe("새이름");
   await commands.undo(null);
   expect(await nameOf()).toBe(person.name);

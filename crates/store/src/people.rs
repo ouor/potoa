@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::{
-    StoreResult,
+    StoreError, StoreResult,
     convert::{Db, read_photo_date},
     faces::{add_cluster, put_in_cluster, rebuild_people, update_questions},
     photos::decide_person,
@@ -109,6 +109,49 @@ pub fn resolve(db: &Transaction<'_>, group: Group) -> StoreResult<Group> {
     }
 }
 
+/// A group as somebody saw it. While a window is open, new faces are grouped, and the
+/// number alone no longer says who it shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SeenGroup {
+    pub group: Group,
+    /// Those on the screen, at least the cover. Only a person can have none.
+    pub faces: Vec<FaceId>,
+}
+
+/// Every command about a group comes through here or [`check_faces`]. `Stale`: it is gone,
+/// got a name meanwhile, or does not have all these faces any more. More faces are fine.
+fn seen(db: &Transaction<'_>, seen: &SeenGroup) -> StoreResult<Group> {
+    if seen.faces.is_empty() && matches!(seen.group, Group::Cluster(_)) {
+        return Err(AppError::invalid("faces", "none seen").into());
+    }
+    check_faces(db, &seen.faces, |face| face.group() == Some(seen.group))?;
+    match resolve(db, seen.group) {
+        Ok(group) if group == seen.group => Ok(group),
+        Ok(_) | Err(StoreError::Refused(_)) => Err(changed()),
+        Err(error) => Err(error),
+    }
+}
+
+fn check_faces(
+    db: &Transaction<'_>,
+    faces: &[FaceId],
+    is_there: impl Fn(&FaceRow) -> bool,
+) -> StoreResult<()> {
+    for face in faces {
+        match face_row(db, *face) {
+            Ok(row) if is_there(&row) => {}
+            Ok(_) | Err(StoreError::Refused(_)) => return Err(changed()),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+fn changed() -> StoreError {
+    AppError::new(ErrorCode::Stale, "not the group that was seen").into()
+}
+
 pub fn name_of(db: &Transaction<'_>, person: PersonId) -> StoreResult<String> {
     db.prepare_cached("SELECT name FROM person WHERE id = ?1")?
         .query_row([person.0], |row| row.get(0))
@@ -156,8 +199,8 @@ pub enum Naming {
 }
 
 /// Names a cluster or renames a person.
-pub fn name_group(db: &Transaction<'_>, group: Group, name: &str) -> StoreResult<Naming> {
-    let group = resolve(db, group)?;
+pub fn name_group(db: &Transaction<'_>, group: &SeenGroup, name: &str) -> StoreResult<Naming> {
+    let group = seen(db, group)?;
     let (name, owner) = check_name(db, name)?;
     if let Some(owner) = owner
         && group != Group::Person(owner)
@@ -266,8 +309,12 @@ fn faces_in(db: &Transaction<'_>, clusters: &[ClusterId]) -> StoreResult<Vec<Fac
 
 /// Makes one person or one cluster of several groups. `keep` says whose name stays when
 /// more than one has a name.
-pub fn merge(db: &Transaction<'_>, groups: &[Group], keep: Option<PersonId>) -> StoreResult<Change> {
-    merge_as(db, groups, keep, ChangeKind::Merge, groups.len())
+pub fn merge(db: &Transaction<'_>, groups: &[SeenGroup], keep: Option<PersonId>) -> StoreResult<Change> {
+    let groups = groups
+        .iter()
+        .map(|group| seen(db, group))
+        .collect::<StoreResult<Vec<_>>>()?;
+    merge_as(db, &groups, keep, ChangeKind::Merge, groups.len())
 }
 
 fn merge_as(
@@ -402,6 +449,12 @@ struct FaceRow {
 }
 
 impl FaceRow {
+    fn group(&self) -> Option<Group> {
+        self.person
+            .map(Group::Person)
+            .or(self.cluster.map(Group::Cluster))
+    }
+
     fn before(&self, face: FaceId) -> Before {
         Before::Face {
             face,
@@ -439,8 +492,17 @@ pub enum FaceTarget {
 }
 
 /// Takes faces out of their groups and puts them together in a new cluster. They never go
-/// back by themselves, and nobody is asked whether they should.
-pub fn move_faces(db: &Transaction<'_>, faces: &[FaceId], target: &FaceTarget) -> StoreResult<Change> {
+/// back by themselves, and nobody is asked whether they should. `from` is the group they
+/// were seen in, if any: they are said not to belong to the rest of it.
+pub fn move_faces(
+    db: &Transaction<'_>,
+    faces: &[FaceId],
+    from: Option<Group>,
+    target: &FaceTarget,
+) -> StoreResult<Change> {
+    if from.is_some() {
+        check_faces(db, faces, |face| face.group() == from)?;
+    }
     move_as(db, faces, target, ChangeKind::Split)
 }
 
@@ -473,7 +535,7 @@ fn move_as(
         }
         before.push(row.before(face));
         moved.push(face);
-        let group = row.person.map(Group::Person).or(row.cluster.map(Group::Cluster));
+        let group = row.group();
         leaving.entry(group).or_default().push((face, row.photo));
     }
     if moved.is_empty() {
@@ -682,18 +744,18 @@ pub(crate) fn put_answer(
 }
 
 /// "같음"
-pub fn answer_same(db: &Transaction<'_>, clusters: [ClusterId; 2]) -> StoreResult<Change> {
-    check_question(db, clusters)?;
+pub fn answer_same(db: &Transaction<'_>, sides: &[SeenGroup; 2]) -> StoreResult<Change> {
+    let clusters = check_question(db, sides)?;
     merge_as(db, &clusters.map(Group::Cluster), None, ChangeKind::PairAnswer, 1)
 }
 
 /// "다름", or "모르겠음", which only stops the question.
 pub fn answer_not_same(
     db: &Transaction<'_>,
-    clusters: [ClusterId; 2],
+    sides: &[SeenGroup; 2],
     verdict: PairVerdict,
 ) -> StoreResult<Change> {
-    check_question(db, clusters)?;
+    let clusters = check_question(db, sides)?;
     let mut speaker =
         db.prepare_cached("SELECT face_id FROM shown_face WHERE cluster_id = ?1 ORDER BY face_id LIMIT 1")?;
     let mut faces = Vec::new();
@@ -708,12 +770,19 @@ pub fn answer_not_same(
 }
 
 /// The groups may have changed while the question was on the screen.
-fn check_question(db: &Transaction<'_>, [a, b]: [ClusterId; 2]) -> StoreResult<()> {
+/// Both sides are clusters, also of a person.
+fn check_question(db: &Transaction<'_>, sides: &[SeenGroup; 2]) -> StoreResult<[ClusterId; 2]> {
+    let [Group::Cluster(a), Group::Cluster(b)] = [sides[0].group, sides[1].group] else {
+        return Err(AppError::invalid("sides", "not clusters").into());
+    };
+    for (side, cluster) in sides.iter().zip([a, b]) {
+        check_faces(db, &side.faces, |face| face.cluster == Some(cluster))?;
+    }
     let is_open = open_questions(db)?
         .iter()
         .any(|open| *open == [a, b] || *open == [b, a]);
     if is_open {
-        Ok(())
+        Ok([a, b])
     } else {
         Err(AppError::new(ErrorCode::Stale, "no such question any more").into())
     }

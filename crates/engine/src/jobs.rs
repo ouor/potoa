@@ -24,7 +24,6 @@ use crate::{
     copy::work::CopyWork,
     import::{Import, ImportScope},
     save::work::FileWork,
-    system,
     trial::is_ready,
 };
 
@@ -349,16 +348,10 @@ impl Engine {
 
     /// Finds and groups faces in all photos that lack it. Before the first trial this
     /// starts by itself after an import, and later together with [`Engine::start_new_photos`].
-    /// To ask for it is also the answer that faces may be looked for, unless they are
-    /// switched off.
+    /// Only after [`Engine::set_faces_enabled`].
     pub fn start_faces(&self) -> AppResult<JobId> {
-        match self.get_settings()?.faces_enabled {
-            Some(true) => {}
-            Some(false) => return Err(AppError::invalid("facesEnabled", "switched off")),
-            None => self
-                .context
-                .store
-                .write(|db| system::put_faces_enabled(db, Some(true)))?,
+        if !self.context.may_look_for_faces()? {
+            return Err(AppError::invalid("facesEnabled", "no yes"));
         }
         self.start_job(JobKind::Faces, &(), None)
     }
