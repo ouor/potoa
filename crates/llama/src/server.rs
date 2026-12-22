@@ -1,0 +1,219 @@
+//! One llama-server process: starting, talking to and ending it.
+
+use std::{
+    ffi::OsString,
+    io::{BufRead, BufReader, Read},
+    net::TcpListener,
+    path::Path,
+    process::{Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use potoa_core::{AppError, AppResult, ErrorCode, ports::Device};
+use potoa_platform::BoundChild;
+use serde::{Serialize, de::DeserializeOwned};
+use ureq::Agent;
+
+const START_LIMIT: Duration = Duration::from_secs(180);
+
+pub struct Server {
+    process: BoundChild,
+    agent: Agent,
+    address: String,
+    key: String,
+    out_of_memory: Arc<AtomicBool>,
+}
+
+impl Server {
+    /// Returns when the model is loaded. `arguments` name the model and its sizes.
+    pub fn start(program: &Path, arguments: &[OsString], device: Device) -> AppResult<Self> {
+        if device != Device::Cpu && !has_gpu(program)? {
+            return Err(AppError::new(ErrorCode::GpuUnavailable, "no Vulkan device"));
+        }
+        let port = free_port()?;
+        let key = random_key()?;
+        let mut command = command(program);
+        command
+            .args(arguments)
+            .args(device_arguments(device))
+            .args(["-np", "1", "--host", "127.0.0.1", "--port", &port.to_string()])
+            .args(["--no-ui", "--offline", "--no-slots"])
+            .args(["--cors-origins", "localhost", "--no-cors-credentials"])
+            // Not on the command line, which other programs can read.
+            .env("LLAMA_API_KEY", &key)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        let mut process = BoundChild::spawn(&mut command).map_err(|e| failed("spawn", &e))?;
+        let out_of_memory = Arc::new(AtomicBool::new(false));
+        if let Some(log) = process.process().stderr.take() {
+            watch(log, out_of_memory.clone());
+        }
+        let mut server = Self {
+            process,
+            agent: Agent::config_builder()
+                .http_status_as_error(false)
+                .proxy(None)
+                .build()
+                .into(),
+            address: format!("http://127.0.0.1:{port}"),
+            key,
+            out_of_memory,
+        };
+        server.wait_until_ready()?;
+        Ok(server)
+    }
+
+    fn wait_until_ready(&mut self) -> AppResult<()> {
+        let deadline = Instant::now() + START_LIMIT;
+        while Instant::now() < deadline {
+            if let Ok(Some(status)) = self.process.process().try_wait() {
+                // Its last words can still be on their way through the pipe.
+                thread::sleep(Duration::from_millis(100));
+                return Err(self.failure(format!("the server ended with {:?}", status.code())));
+            }
+            let health = self
+                .agent
+                .get(format!("{}/health", self.address))
+                .config()
+                .timeout_global(Some(Duration::from_secs(2)))
+                .build()
+                .call();
+            if health.is_ok_and(|response| response.status().is_success()) {
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        Err(AppError::new(ErrorCode::ModelTimeout, "the server did not start"))
+    }
+
+    pub fn post<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &impl Serialize,
+        timeout: Duration,
+    ) -> AppResult<T> {
+        let mut response = self
+            .agent
+            .post(format!("{}{path}", self.address))
+            .header("Authorization", format!("Bearer {}", self.key))
+            .config()
+            .timeout_global(Some(timeout))
+            .build()
+            .send_json(body)
+            .map_err(|error| self.request_failure(&error))?;
+        if !response.status().is_success() {
+            return Err(self.failure(format!("status {}", response.status().as_u16())));
+        }
+        response
+            .body_mut()
+            .read_json()
+            .map_err(|error| self.request_failure(&error))
+    }
+
+    fn request_failure(&self, error: &ureq::Error) -> AppError {
+        match error {
+            ureq::Error::Timeout(_) => AppError::new(ErrorCode::ModelTimeout, "no answer in time"),
+            ureq::Error::Io(e) => self.failure(format!("connection: {:?}", e.kind())),
+            _ => self.failure("the answer is not what the server promises".into()),
+        }
+    }
+
+    /// Running out of memory shows only in the server's log.
+    fn failure(&self, detail: String) -> AppError {
+        let code = if self.out_of_memory.load(Ordering::Relaxed) {
+            ErrorCode::GpuOutOfMemory
+        } else {
+            ErrorCode::ModelFailed
+        };
+        AppError::new(code, detail)
+    }
+}
+
+fn device_arguments(device: Device) -> &'static [&'static str] {
+    match device {
+        Device::Gpu => &["-ngl", "99", "--fit", "off"],
+        // The server itself keeps as many layers in normal memory as it takes to leave
+        // 256 MB of the free graphics memory alone.
+        Device::GpuLowMemory => &["--fit", "on", "--fit-target", "256"],
+        Device::Cpu => &["--device", "none", "-ngl", "0", "--no-mmproj-offload"],
+    }
+}
+
+/// Settings of the user's own llama.cpp must not reach ours.
+fn command(program: &Path) -> Command {
+    let mut command = Command::new(program);
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("LLAMA_") {
+            command.env_remove(name);
+        }
+    }
+    command
+}
+
+/// Without a device the server would silently use the CPU.
+fn has_gpu(program: &Path) -> AppResult<bool> {
+    let mut child = BoundChild::spawn(
+        command(program)
+            .arg("--list-devices")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null()),
+    )
+    .map_err(|e| failed("spawn", &e))?;
+    let mut list = String::new();
+    if let Some(mut output) = child.process().stdout.take() {
+        output
+            .read_to_string(&mut list)
+            .map_err(|e| failed("device list", &e))?;
+    }
+    Ok(list.contains("Vulkan0:"))
+}
+
+/// Reads the log to the end, so the server never blocks on a full pipe, and keeps nothing.
+fn watch(log: impl Read + Send + 'static, out_of_memory: Arc<AtomicBool>) {
+    thread::spawn(move || {
+        let mut log = BufReader::new(log);
+        let mut line = Vec::new();
+        while log.read_until(b'\n', &mut line).is_ok_and(|read| read > 0) {
+            if tells_out_of_memory(&String::from_utf8_lossy(&line)) {
+                out_of_memory.store(true, Ordering::Relaxed);
+            }
+            line.clear();
+        }
+    });
+}
+
+fn tells_out_of_memory(line: &str) -> bool {
+    [
+        "OutOfDeviceMemory",
+        "OutOfHostMemory",
+        "out of memory",
+        "failed to allocate",
+        "unable to allocate",
+    ]
+    .iter()
+    .any(|sign| line.contains(sign))
+}
+
+/// Another program could take the port before the server does. That is very unlikely, and
+/// then the server ends with an error.
+fn free_port() -> AppResult<u16> {
+    TcpListener::bind(("127.0.0.1", 0))
+        .and_then(|listener| listener.local_addr())
+        .map(|address| address.port())
+        .map_err(|e| failed("port", &e))
+}
+
+fn random_key() -> AppResult<String> {
+    let mut bytes = [0_u8; 32];
+    getrandom::fill(&mut bytes).map_err(|_| AppError::new(ErrorCode::Internal, "no random numbers"))?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+fn failed(what: &str, error: &std::io::Error) -> AppError {
+    AppError::new(ErrorCode::ModelFailed, format!("{what}: {:?}", error.kind()))
+}
