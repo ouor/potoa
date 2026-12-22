@@ -289,10 +289,8 @@ impl Work for Tagging {
         let speeds: Vec<_> = self.speeds.iter().map(Speed::measured).collect();
         Progress {
             left: Some(self.plan.queue.len() as u32),
-            // The trial is what measures the speed.
-            seconds_left: (self.kind != JobKind::Trial)
-                .then(|| self.plan.seconds(&speeds, self.look_speed.any().unwrap_or(0.0)))
-                .flatten(),
+            // The first trial says it from its 20th photo on (PRD RUN-13).
+            seconds_left: self.plan.seconds(&speeds, self.look_speed.any().unwrap_or(0.0)),
             position: self.plan.queue.front().map(|todo| position(&todo.photo)),
             skipped: self.skipped.count(),
             files_changed: self.skipped.has_changed_files(),

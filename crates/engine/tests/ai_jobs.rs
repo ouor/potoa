@@ -846,3 +846,67 @@ fn a_file_that_changed_since_the_import_is_imported_again_before_it_is_analyzed(
     assert_eq!((app.analyzed(), app.failed()), (4, 0));
     assert!(!app.decoder.decoded().contains(&"3.jpg".to_owned()));
 }
+
+// What the user is told about time and work ----------------------------------
+
+/// The example of PRD REV-10.
+#[test]
+fn a_trial_says_how_many_reviews_the_whole_library_brings() {
+    let unsure = || {
+        let mut answers = builtin_answers().unwrap();
+        answers.insert("food".into(), RawAnswer::Yes(0.6));
+        Ok(answers)
+    };
+    let app = App::new(277, FakeModels::new((0..4).map(|_| unsure())));
+    app.finish_trial();
+    let food = app.count("SELECT id FROM tag WHERE builtin_key = 'food'");
+    let food = TagId(food);
+    let trial = || {
+        let tags = app.engine().get_trial().unwrap().tags;
+        let tag = tags.into_iter().find(|trial| trial.tag == food).unwrap();
+        (tag.to_review, tag.expected_reviews)
+    };
+    assert_eq!(app.engine().get_trial().unwrap().photos, 200);
+    // 4 + 4/200 * 77
+    assert_eq!(trial(), (4, 6));
+
+    let result = app.engine().get_trial_result(food).unwrap();
+    let mut open = result
+        .photos
+        .iter()
+        .filter(|photo| photo.state == TagState::Unsure);
+    let answered = open.next().unwrap();
+    app.engine()
+        .set_tag_value(vec![answered.photo], food, answered.value)
+        .unwrap();
+    // 3 + 4/200 * 77
+    assert_eq!(trial(), (3, 5));
+}
+
+#[test]
+fn a_trial_tells_the_time_from_the_20th_photo_and_keeps_what_it_did_when_it_is_left() {
+    let app = App::new(300, FakeModels::default().slow(Duration::from_millis(10)));
+    let job = app.engine().start_trial(None).unwrap();
+    app.wait("10 answers", |app| app.analyzed() >= 10);
+    app.engine().pause_job(job).unwrap();
+    let paused = app.wait_until_paused();
+    assert!(paused.done < 20);
+    assert_eq!(paused.seconds_left, None);
+    assert_eq!(app.engine().get_trial().unwrap().seconds, None);
+    app.engine().resume_job(job, ResumeMode::Normal).unwrap();
+
+    // Of this run: a pause starts the measurement again.
+    app.wait("the time", |app| app.jobs()[0].seconds_left.is_some());
+    assert!(app.jobs()[0].done < 60);
+    let whole = app.engine().get_trial().unwrap().seconds.unwrap();
+    assert!(whole >= app.jobs()[0].seconds_left.unwrap());
+
+    app.engine().cancel_job(job).unwrap();
+    app.wait("the lane", |app| app.models.loaded() == 0);
+    let done = app.analyzed();
+    assert_eq!(app.models.asked().len() as u32, done);
+    app.finish_trial();
+    app.engine().start_full_run().unwrap();
+    app.wait_until_idle();
+    assert_eq!((app.analyzed(), app.models.asked().len()), (300, 300));
+}
