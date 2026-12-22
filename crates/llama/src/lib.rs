@@ -8,10 +8,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use potoa_core::{
     AppError, AppResult, ErrorCode,
-    ports::{
-        AssetId, AssetStore, DecisionSession, DecisionSettings, Device, DraftSession, ModelHost,
-        ModelIdentity,
-    },
+    ports::{AssetId, AssetStore, DecisionSession, Device, DraftSession, ModelHost, ModelIdentity},
 };
 
 /// Raise when the shape of requests changes: old answers then count as outdated.
@@ -54,7 +51,7 @@ impl ModelHost for LlamaHost {
         }
     }
 
-    fn start_decision(&self, device: Device, _: DecisionSettings) -> AppResult<Box<dyn DecisionSession>> {
+    fn start_decision(&self, device: Device) -> AppResult<Box<dyn DecisionSession>> {
         let program = self.path(AssetId::LlamaServer)?;
         let model = self.path(AssetId::DecisionModel)?;
         let projector = self.path(AssetId::DecisionProjector)?;

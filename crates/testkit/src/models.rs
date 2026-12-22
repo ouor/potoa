@@ -7,10 +7,7 @@ use std::{
 use potoa_core::{
     AppResult,
     criteria::TagDefinition,
-    ports::{
-        DecisionSession, DecisionSettings, Device, DraftSession, Feedback, ModelHost, ModelIdentity,
-        Question, RawAnswer,
-    },
+    ports::{DecisionSession, Device, DraftSession, Feedback, ModelHost, ModelIdentity, Question, RawAnswer},
     tag::TagKind,
 };
 
@@ -109,7 +106,7 @@ impl ModelHost for FakeModels {
         }
     }
 
-    fn start_decision(&self, device: Device, _: DecisionSettings) -> AppResult<Box<dyn DecisionSession>> {
+    fn start_decision(&self, device: Device) -> AppResult<Box<dyn DecisionSession>> {
         Ok(Box::new(self.start(device)?))
     }
 

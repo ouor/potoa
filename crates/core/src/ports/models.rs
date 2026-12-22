@@ -7,19 +7,6 @@ use crate::{
     tag::TagKind,
 };
 
-/// Model settings that change answers. Every answer is stored with them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DecisionSettings {
-    /// Long side of the photo in pixels.
-    pub image_side: u32,
-}
-
-impl Default for DecisionSettings {
-    fn default() -> Self {
-        Self { image_side: 1024 }
-    }
-}
-
 /// One tag revision in the model's words. Keys are ours and come back in the answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Question {
@@ -104,10 +91,6 @@ pub struct ModelIdentity {
 pub trait ModelHost: Send + Sync {
     fn decision_identity(&self) -> ModelIdentity;
     /// Returns after the warm-up request, which can take 20 seconds and more.
-    fn start_decision(
-        &self,
-        device: Device,
-        settings: DecisionSettings,
-    ) -> AppResult<Box<dyn DecisionSession>>;
+    fn start_decision(&self, device: Device) -> AppResult<Box<dyn DecisionSession>>;
     fn start_draft(&self, device: Device) -> AppResult<Box<dyn DraftSession>>;
 }

@@ -16,7 +16,7 @@ use potoa_store::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::models::SETTINGS;
+use super::models::IMAGE_SIDE;
 
 /// The time of one question compared with all nine: reading the photo takes most of it.
 /// 160 and 186 ms in SPIKE.md.
@@ -69,7 +69,7 @@ impl QuestionSet {
                 purpose: "tags",
                 model,
                 runtime,
-                image_side: SETTINGS.image_side,
+                image_side: IMAGE_SIDE,
                 prompt_version,
                 question_set,
             },

@@ -18,7 +18,7 @@ use potoa_store::{
 
 use super::{
     JobKind, Progress, Step, Work,
-    models::{Reply, SETTINGS},
+    models::{IMAGE_SIDE, Reply},
     photo::{Unreadable, decode, position},
     plan::{Plan, QuestionSet, Scope, range},
     speed::Speed,
@@ -121,7 +121,7 @@ impl Tagging {
         if self.picture.as_ref().is_none_or(|picture| picture.photo != photo) {
             self.picture = None;
             let start = Instant::now();
-            match decode(&self.context, photo, SETTINGS.image_side) {
+            match decode(&self.context, photo, IMAGE_SIDE) {
                 Ok(image) => {
                     self.picture = Some(Picture {
                         photo,

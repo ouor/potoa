@@ -8,13 +8,14 @@ use std::{
 
 use potoa_core::{
     AppError, AppResult, ErrorCode,
-    ports::{DecisionSession, DecisionSettings, Device, DraftSession, ModelHost, Question, RawAnswer},
+    ports::{DecisionSession, Device, DraftSession, ModelHost, Question, RawAnswer},
 };
 
 const GPU_LIMIT: Duration = Duration::from_secs(60);
 const CPU_LIMIT: Duration = Duration::from_secs(600);
 
-pub(crate) const SETTINGS: DecisionSettings = DecisionSettings { image_side: 1024 };
+/// Long side of the photo in pixels. It changes answers, so it is stored with them.
+pub(crate) const IMAGE_SIDE: u32 = 1024;
 
 pub(crate) struct Models {
     host: Arc<dyn ModelHost>,
@@ -144,7 +145,7 @@ impl Models {
     fn decision<'a>(&self, loaded: &'a mut Loaded) -> AppResult<&'a mut dyn DecisionSession> {
         if !matches!(loaded.session, Session::Decision(_)) {
             loaded.session = Session::None;
-            let session = self.load(loaded, |device| self.host.start_decision(device, SETTINGS))?;
+            let session = self.load(loaded, |device| self.host.start_decision(device))?;
             loaded.session = Session::Decision(session);
         }
         match &mut loaded.session {

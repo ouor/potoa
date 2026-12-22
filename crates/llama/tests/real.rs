@@ -14,7 +14,7 @@ use std::{
 use potoa_assets::Assets;
 use potoa_core::{
     ErrorCode, builtin,
-    ports::{DecisionSettings, Device, ModelHost, Question, RawAnswer},
+    ports::{Device, ModelHost, Question, RawAnswer},
     tag::TagKind,
 };
 use potoa_llama::LlamaHost;
@@ -58,9 +58,7 @@ fn builtin_questions() -> Vec<Question> {
 #[ignore = "needs .local"]
 fn every_built_in_question_gets_a_probability() {
     let start = Instant::now();
-    let mut model = host()
-        .start_decision(Device::Gpu, DecisionSettings::default())
-        .unwrap();
+    let mut model = host().start_decision(Device::Gpu).unwrap();
     println!("ready after {:?}", start.elapsed());
     let mut all = BTreeMap::new();
     let start = Instant::now();
@@ -97,9 +95,7 @@ fn checked(probability: f64) -> f64 {
 #[test]
 #[ignore = "needs .local"]
 fn a_request_that_takes_too_long_leaves_the_session_usable() {
-    let mut model = host()
-        .start_decision(Device::Gpu, DecisionSettings::default())
-        .unwrap();
+    let mut model = host().start_decision(Device::Gpu).unwrap();
     let (_, jpeg) = &photos(1)[0];
     let late = model
         .ask(jpeg, &builtin_questions(), Duration::from_millis(5))
@@ -113,9 +109,7 @@ fn a_request_that_takes_too_long_leaves_the_session_usable() {
 fn less_memory_gives_the_same_answers() {
     let (_, jpeg) = &photos(1)[0];
     let ask = |device| {
-        let mut model = host()
-            .start_decision(device, DecisionSettings::default())
-            .unwrap();
+        let mut model = host().start_decision(device).unwrap();
         match model.ask(jpeg, &builtin_questions(), LIMIT).unwrap()["food"] {
             RawAnswer::Yes(yes) => yes,
             RawAnswer::Choice(_) => panic!("not a yes/no question"),

@@ -51,7 +51,13 @@ pub enum Strictness {
 pub struct PassScore(pub f64);
 
 impl PassScore {
-    /// First measured values (SPIKE.md). Change them here and nowhere else.
+    /// Change them here and nowhere else.
+    ///
+    /// Measured on 2026-12-22 with d1-2B Q4_K_M and mmproj Q8_0 (929bede), llama.cpp b13590
+    /// and photos of 1024 pixels. The normal values: 100 photos and the nine questions in
+    /// one request (`builtin:1`). The others: 300 COCO photos and six questions in one
+    /// request, "loose" for choices only. Tags that are asked alone were not measured.
+    /// Another model, photo size or shape of request needs new values.
     pub const fn of(kind: TagKind, strictness: Strictness) -> Self {
         Self(match (kind, strictness) {
             (TagKind::YesNo, Strictness::Strict) => 0.90,
