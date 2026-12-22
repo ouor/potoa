@@ -33,8 +33,14 @@ const STEPS: &[&str] = &[
 pub enum MigrateError {
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
-    #[error("migration failed")]
-    Failed(#[source] rusqlite_migration::Error),
+    /// The database is as it was. Nothing of the messages is kept: they can quote values.
+    #[error("migration from {from} failed")]
+    Failed {
+        from: usize,
+        /// `None`: unknown, or rows that refer to nothing.
+        step: Option<usize>,
+        sqlite: Option<rusqlite::ErrorCode>,
+    },
     #[error("made by a newer version of the app")]
     TooNew,
 }
@@ -61,12 +67,22 @@ fn version(connection: &Connection) -> rusqlite::Result<usize> {
 
 /// All steps that are missing, or none: they are one transaction.
 fn migrate(connection: &mut Connection, steps: &[&'static str]) -> Result<(), MigrateError> {
+    let from = version(connection)?;
     // Every step is checked for rows that refer to nothing.
-    let steps = steps.iter().map(|sql| M::up(sql).foreign_key_check()).collect();
+    let checked = steps.iter().map(|sql| M::up(sql).foreign_key_check()).collect();
     connection.pragma_update(None, "foreign_keys", false)?;
-    let migrated = Migrations::new(steps).to_latest(connection);
+    let migrated = Migrations::new(checked).to_latest(connection);
     connection.pragma_update(None, "foreign_keys", true)?;
-    migrated.map_err(MigrateError::Failed)
+    migrated.map_err(|error| {
+        let (step, sqlite) = match error {
+            rusqlite_migration::Error::RusqliteError { query, err } => (
+                steps.iter().position(|sql| *sql == query).map(|index| index + 1),
+                err.sqlite_error_code(),
+            ),
+            _ => (None, None),
+        };
+        MigrateError::Failed { from, step, sqlite }
+    })
 }
 
 #[cfg(test)]
@@ -225,14 +241,20 @@ mod tests {
     fn a_step_that_fails_changes_nothing() {
         let mut connection = with_data();
         let before = tables(&connection);
-        for bad in [
-            "DELETE FROM tag_value; SELECT * FROM nothing;",
+        for (bad, wrong_step) in [
+            (
+                "DELETE FROM tag_value; SELECT * FROM nothing;",
+                Some(STEPS.len() + 2),
+            ),
             // Answers that refer to no photo.
-            "DELETE FROM photo;",
+            ("DELETE FROM photo;", None),
         ] {
             let steps = [STEPS, &["CREATE TABLE fine (id INTEGER) STRICT;", bad]].concat();
             let error = migrate(&mut connection, &steps).unwrap_err();
-            assert!(matches!(error, MigrateError::Failed(_)));
+            assert!(matches!(
+                error,
+                MigrateError::Failed { from, step, .. } if from == STEPS.len() && step == wrong_step
+            ));
             assert_eq!(tables(&connection), before);
             assert_eq!(super::version(&connection).unwrap(), STEPS.len());
             assert!(foreign_keys_are_on(&connection));

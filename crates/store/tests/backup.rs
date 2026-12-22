@@ -281,3 +281,17 @@ fn the_newest_healthy_backup_is_used_and_without_one_nothing_moves() {
     let refused = backup::restore_at_next_start(&path).unwrap_err();
     assert_eq!(refused.code, ErrorCode::NotFound);
 }
+
+#[test]
+fn a_database_of_a_newer_version_is_told_apart_and_left_alone() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("potoa.db");
+    drop(Store::open(&path).unwrap());
+    let database = rusqlite::Connection::open(&path).unwrap();
+    database.pragma_update(None, "user_version", 9999).unwrap();
+    drop(database);
+    let error: potoa_core::AppError = Store::open(&path).err().unwrap().into();
+    assert_eq!(error.code, ErrorCode::DatabaseTooNew);
+    let refused = backup::start_new_at_next_start(&path).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::InvalidInput, "it is not damaged");
+}

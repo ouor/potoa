@@ -47,6 +47,8 @@ pub enum ErrorCode {
     RecordUnreadable,
     FolderDisconnected,
     DatabaseDamaged,
+    /// A newer version of the app made it.
+    DatabaseTooNew,
     Cancelled,
 }
 
@@ -68,7 +70,9 @@ impl ErrorCode {
     pub fn while_reading(self) -> ReadProblem {
         match self {
             Self::FileCorrupt | Self::FormatUnsupported => ReadProblem::Broken,
-            Self::DiskFull | Self::DatabaseDamaged | Self::Cancelled => ReadProblem::Stop,
+            Self::DiskFull | Self::DatabaseDamaged | Self::DatabaseTooNew | Self::Cancelled => {
+                ReadProblem::Stop
+            }
             _ => ReadProblem::NotNow,
         }
     }

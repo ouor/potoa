@@ -53,18 +53,25 @@ impl From<StoreError> for AppError {
     fn from(error: StoreError) -> Self {
         use rusqlite::ErrorCode as Sql;
         // Only the SQLite code is kept: messages can quote values.
-        let sqlite = match error {
+        let (what, sqlite) = match error {
             StoreError::Refused(error) => return error,
             StoreError::Json(_) => return Self::new(ErrorCode::Internal, "stored JSON"),
-            StoreError::Sqlite(e) | StoreError::Migrate(MigrateError::Sqlite(e)) => e.sqlite_error_code(),
-            StoreError::Migrate(_) => None,
+            StoreError::Migrate(MigrateError::TooNew) => {
+                return Self::new(ErrorCode::DatabaseTooNew, "made by a newer version");
+            }
+            StoreError::Sqlite(e) | StoreError::Migrate(MigrateError::Sqlite(e)) => {
+                ("database".to_owned(), e.sqlite_error_code())
+            }
+            StoreError::Migrate(MigrateError::Failed { from, step, sqlite }) => {
+                (format!("migration from {from}, step {step:?}"), sqlite)
+            }
         };
         let code = match sqlite {
             Some(Sql::DatabaseCorrupt | Sql::NotADatabase) => ErrorCode::DatabaseDamaged,
             Some(Sql::DiskFull) => ErrorCode::DiskFull,
             _ => ErrorCode::Internal,
         };
-        Self::new(code, format!("database {sqlite:?}"))
+        Self::new(code, format!("{what}: {sqlite:?}"))
     }
 }
 

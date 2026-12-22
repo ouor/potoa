@@ -51,6 +51,10 @@ export const ERROR_WORDS: Record<ErrorCode, Words> = {
     help: "작은 그림으로 계속 볼 수 있어요",
   },
   databaseDamaged: { title: "앱 정보가 손상됐어요", help: "사진은 그대로예요" },
+  databaseTooNew: {
+    title: "더 새로운 버전에서 쓰던 앱 정보예요",
+    help: "앱을 최신 버전으로 업데이트해 주세요. 사진과 앱 정보는 그대로예요",
+  },
   cancelled: { title: "취소했어요" },
 };
 
