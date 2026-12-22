@@ -91,7 +91,7 @@
   },
   {
     "id": "placeData",
-    "name": "GeoNames, Natural Earth",
+    "name": "GeoNames, Natural Earth (포토아에 맞게 고침)",
     "version": "2026-12-22",
     "source": "https://www.geonames.org",
     "license": "CC-BY-4.0 AND public domain",
