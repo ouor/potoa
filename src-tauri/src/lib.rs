@@ -23,7 +23,8 @@ pub fn run() {
         .setup(move |app| {
             api.mount_events(app)?;
             let folders = backend::Folders::of(app.handle())?;
-            log::start(&folders.data)?;
+            // Another program can hold the file. That is no reason not to show photos.
+            let _ = log::start(&folders.data);
             app.manage(backend::Backend::start(app.handle(), &folders));
             window::open(app.handle(), &folders.data)?;
             Ok(())

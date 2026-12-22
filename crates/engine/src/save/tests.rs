@@ -494,6 +494,26 @@ fn the_commands_lead_through_a_save_and_an_interruption() {
 
 #[test]
 #[ignore = "needs .local"]
+fn a_cancelled_job_ends_its_save() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::new(folder.path());
+    let run = library.begin(NOTHING);
+    library.sql(&format!(
+        "INSERT INTO job (id, kind, status, scope, created_at) VALUES (77, 'save', 'running', '{{\"run\":{}}}', 0)",
+        run.0
+    ));
+    drop(library);
+    let library = Library::open(folder.path(), testing::ports());
+    assert_eq!(library.run(run).status, SaveStatus::Interrupted);
+    library.engine.cancel_job(potoa_core::ids::JobId(77)).unwrap();
+    assert_eq!(library.run(run).status, SaveStatus::Done);
+    let preview = library.engine.preview_save(SaveTarget::AllChanges, NOTHING);
+    let job = library.engine.start_save(preview.unwrap().id);
+    assert!(job.is_ok());
+}
+
+#[test]
+#[ignore = "needs .local"]
 fn real_photos_from_import_to_restore() {
     let folder = tempfile::tempdir().unwrap();
     let library = Library::open(folder.path(), testing::ports());
