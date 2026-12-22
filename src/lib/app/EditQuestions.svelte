@@ -125,11 +125,7 @@
   {/if}
   {#snippet actions()}
     {#each [...ANSWERS].reverse() as choice (choice.value)}
-      <Button
-        variant={choice.value === "same" ? "primary" : "secondary"}
-        disabled={working}
-        onclick={() => answer(choice.value)}
-      >
+      <Button disabled={working} onclick={() => answer(choice.value)}>
         {choice.label}<Kbd>{ANSWERS.indexOf(choice) + 1}</Kbd>
       </Button>
     {/each}
