@@ -17,7 +17,7 @@
 <style>
   .selection {
     position: absolute;
-    right: var(--page-x);
+    right: var(--grid-end, var(--page-x));
     bottom: var(--sp-4);
     left: var(--page-x);
     z-index: var(--z-sticky);

@@ -217,7 +217,13 @@
     {#if onlyCaptured}
       <p class="sub">촬영일 대신 정한 날짜로 보여줘요. 언제든 촬영일로 되돌릴 수 있어요</p>
     {:else if captured > 0}
-      <Checkbox checked={includeCaptured} onchange={(next) => (includeCaptured = next)}>
+      <Checkbox
+        checked={includeCaptured}
+        onchange={(next) => (includeCaptured = next)}
+        help={includeCaptured
+          ? "촬영일 대신 정한 날짜로 보여줘요. 언제든 촬영일로 되돌릴 수 있어요"
+          : `고르지 않으면 촬영일을 그대로 두고 나머지 ${photoCount(total - captured)}만 정해요`}
+      >
         <b>촬영일이 있는 {photoCount(captured)}도 바꾸기</b>
       </Checkbox>
     {/if}

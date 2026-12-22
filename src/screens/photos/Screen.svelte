@@ -563,6 +563,45 @@
               {/if}
             {/snippet}
           </PhotoGrid>
+          {#if selected.size > 0}
+            <SelectionBar count={selected.size} onclear={stopSelecting}>
+              <PersonPicker onpick={setPerson} creates={!removesPeople}>
+                {#snippet top()}
+                  <div class="mode">
+                    <Segmented
+                      label="할 일"
+                      options={[
+                        { value: "add", label: "사진에 붙이기" },
+                        { value: "remove", label: "사진에서 빼기" },
+                      ]}
+                      value={removesPeople ? "remove" : "add"}
+                      onchange={(mode) => (removesPeople = mode === "remove")}
+                    />
+                  </div>
+                {/snippet}
+                {#snippet trigger(props)}
+                  <Button {...props} icon={UserPlus}>인물 정하기</Button>
+                {/snippet}
+              </PersonPicker>
+              <TagValueMenu onpick={setTag}>
+                {#snippet trigger(props)}
+                  <Button {...props} icon={TagIcon}>태그 정하기</Button>
+                {/snippet}
+              </TagValueMenu>
+              <Button icon={Calendar} title="D" onclick={() => setDates(chosen)}>
+                날짜 정하기
+              </Button>
+              <Button
+                icon={FilePen}
+                onclick={() => {
+                  navigation.saveTarget = { type: "photos", photos: chosen };
+                  navigation.open("save");
+                }}
+              >
+                저장 화면으로
+              </Button>
+            </SelectionBar>
+          {/if}
         </div>
         {#if !results && undatedStart !== 0}
           <YearRail
@@ -610,42 +649,6 @@
           <span>사진을 눌러 고르세요. Shift를 누르면 이어서 고를 수 있어요</span>
           <Button size="s" variant="ghost" onclick={stopSelecting}>그만 고르기</Button>
         </div>
-      {:else if selected.size > 0}
-        <SelectionBar count={selected.size} onclear={stopSelecting}>
-          <PersonPicker onpick={setPerson} creates={!removesPeople}>
-            {#snippet top()}
-              <div class="mode">
-                <Segmented
-                  label="할 일"
-                  options={[
-                    { value: "add", label: "사진에 붙이기" },
-                    { value: "remove", label: "사진에서 빼기" },
-                  ]}
-                  value={removesPeople ? "remove" : "add"}
-                  onchange={(mode) => (removesPeople = mode === "remove")}
-                />
-              </div>
-            {/snippet}
-            {#snippet trigger(props)}
-              <Button {...props} icon={UserPlus}>인물 정하기</Button>
-            {/snippet}
-          </PersonPicker>
-          <TagValueMenu onpick={setTag}>
-            {#snippet trigger(props)}
-              <Button {...props} icon={TagIcon}>태그 정하기</Button>
-            {/snippet}
-          </TagValueMenu>
-          <Button icon={Calendar} title="D" onclick={() => setDates(chosen)}>날짜 정하기</Button>
-          <Button
-            icon={FilePen}
-            onclick={() => {
-              navigation.saveTarget = { type: "photos", photos: chosen };
-              navigation.open("save");
-            }}
-          >
-            저장 화면으로
-          </Button>
-        </SelectionBar>
       {/if}
     </div>
   </div>
@@ -730,6 +733,7 @@
   }
 
   .grid {
+    position: relative;
     flex: 1;
     min-width: 0;
   }

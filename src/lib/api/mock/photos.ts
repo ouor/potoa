@@ -54,6 +54,8 @@ function suggestions(text: string, query: SearchQuery): Suggestion[] {
       }),
   );
   if (text === "") values.sort((a, b) => b.photos - a.photos);
+  // The typed label itself comes before others of the same tag.
+  else values.sort((a, b) => Number(has(b.label)) - Number(has(a.label)));
 
   const typed = /^(\d{4})(?:\D*(\d{1,2}))?\D*$/.exec(text.trim());
   const known = new Set(photos.flatMap((p) => dateOf(p)?.value.slice(0, 7) ?? []));

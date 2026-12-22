@@ -29,6 +29,7 @@
 
   let people = $state.raw<PersonCard[]>([]);
   let text = $state("");
+  let input = $state<HTMLElement | null>(null);
   const name = $derived(text.trim());
   const found = $derived(
     people.filter((p) => !without.includes(p.id) && p.name.includes(name)).slice(0, 50),
@@ -57,10 +58,20 @@
 <Popover.Root bind:open>
   <Popover.Trigger>{#snippet child({ props })}{@render trigger(props)}{/snippet}</Popover.Trigger>
   <Popover.Portal>
-    <Popover.Content class="menu person-menu" sideOffset={6} collisionPadding={12}>
+    <Popover.Content
+      class="menu person-menu"
+      sideOffset={6}
+      collisionPadding={12}
+      onOpenAutoFocus={(event) => {
+        // The name field and not what is above it, so that typing works at once.
+        event.preventDefault();
+        input?.focus();
+      }}
+    >
       {@render top?.()}
       <Command.Root shouldFilter={false} label="사람 고르기">
         <Command.Input
+          bind:ref={input}
           class="person-search"
           bind:value={text}
           placeholder={creates ? "이름 찾기 또는 새 이름" : "이름 찾기"}
