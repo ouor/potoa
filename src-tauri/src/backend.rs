@@ -35,14 +35,16 @@ pub struct Folders {
 
 impl Folders {
     /// A debug build keeps everything in `.local` of the repository, away from an
-    /// installed app.
+    /// installed app. `POTOA_DEV_ASSETS` lets another checkout share the programs and
+    /// models, but never the data.
     pub fn of(app: &AppHandle) -> tauri::Result<Self> {
         let folders = if cfg!(debug_assertions) {
             let local = Path::new(env!("CARGO_MANIFEST_DIR")).with_file_name(".local");
+            let assets = std::env::var_os("POTOA_DEV_ASSETS").map_or(local.clone(), PathBuf::from);
             Self {
                 data: local.join("dev-data"),
-                bundled: local.clone(),
-                downloaded: local,
+                bundled: assets.clone(),
+                downloaded: assets,
             }
         } else {
             let data = app.path().app_local_data_dir()?;
