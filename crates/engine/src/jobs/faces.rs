@@ -18,7 +18,7 @@ use potoa_store::{
 };
 
 use super::{
-    Progress, Step, Work,
+    Position, Progress, Step, Work,
     photo::{Look, Skipped, Suspects, look, position},
     speed::Speed,
 };
@@ -130,7 +130,7 @@ impl FindFaces {
     fn group(&self) -> AppResult<Step> {
         let store = &self.context.store;
         let free = store.read(faces::free_faces)?;
-        // Takes seconds in a big library, so outside of any transaction.
+        // Can take a minute in a big library, so outside of any transaction.
         let groups = group(free.faces.clone(), &free.apart, GroupingScores::default().join);
         let stored = store.write(|db| faces::put_groups(db, &free, groups))?;
         Ok(if stored { Step::Finished } else { Step::More })
@@ -165,6 +165,8 @@ impl Work for FindFaces {
         if photos.is_empty() {
             return self.group();
         }
+        // What somebody is waiting to see comes first.
+        self.context.pictures.let_pass();
         self.look_at(&photos)?;
         Ok(Step::More)
     }
@@ -174,8 +176,11 @@ impl Work for FindFaces {
         let ms = self.speed.measured();
         Progress {
             left: Some(left),
-            seconds_left: ms.map(|ms| (ms * f64::from(left) / 1000.0).ceil() as u32),
-            position: self.queue.front().map(position),
+            // Nothing says how long the grouping takes.
+            seconds_left: ms
+                .filter(|_| left > 0)
+                .map(|ms| (ms * f64::from(left) / 1000.0).ceil() as u32),
+            position: Some(self.queue.front().map_or(Position::Grouping, position)),
             skipped: self.skipped.count(),
             files_changed: self.skipped.has_changed_files(),
             tag: None,

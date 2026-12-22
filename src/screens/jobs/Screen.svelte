@@ -13,7 +13,7 @@
   import EditQuestions from "$lib/app/EditQuestions.svelte";
   import { ERROR_WORDS } from "$lib/app/errors";
   import { startFullRun } from "$lib/app/full-run";
-  import { analyzedPhotos, jobWords, trialSize } from "$lib/app/job-words";
+  import { analyzedPhotos, isGrouping, jobWords, trialSize } from "$lib/app/job-words";
   import JobProblem from "$lib/app/JobProblem.svelte";
   import { isTyping } from "$lib/app/keys";
   import { attempt, followLibrary, library } from "$lib/app/library.svelte";
@@ -80,6 +80,9 @@
   const pause = (id: number) => run(() => attempt(commands.pauseJob(id)));
   const resume = (id: number) => run(() => attempt(commands.resumeJob(id, "normal")));
 
+  /** Its photos are all done, so their number says nothing any more. */
+  const grouping = $derived(job?.status === "running" && isGrouping(job));
+
   function explain({ kind, status, position }: Job): string {
     if (status !== "running") return "";
     switch (kind) {
@@ -95,6 +98,8 @@
       case "tags":
       case "faces": {
         const first = "최근 사진부터 분석해요. 끝난 사진은 바로 찾을 수 있어요";
+        if (position?.type === "grouping")
+          return "사진은 모두 봤어요. 찾은 얼굴을 서로 비교해 같은 사람끼리 묶고 있어요";
         if (kind === "faces") return "얼굴을 모두 찾은 뒤에 같은 사람끼리 한꺼번에 묶어요";
         if (!position) return first;
         if (position.type === "undated") return `${first}. 지금은 날짜 모르는 사진을 보고 있어요`;
@@ -164,11 +169,13 @@
       {/if}
       <div class="line">
         <b class="big">{words.look === "problem" ? "멈췄어요" : words.title}</b>
-        <span>
-          {typeof job.total === "number"
-            ? `${count(job.done)} / ${count(job.total)}${writes ? "개" : "장"}`
-            : `${photoCount(job.done)} 찾음`}
-        </span>
+        {#if !grouping}
+          <span>
+            {typeof job.total === "number"
+              ? `${count(job.done)} / ${count(job.total)}${writes ? "개" : "장"}`
+              : `${photoCount(job.done)} 찾음`}
+          </span>
+        {/if}
         {#if job.status === "running" && typeof job.secondsLeft === "number"}
           <span class="sub">{leftText(job.secondsLeft)}</span>
         {/if}
@@ -188,7 +195,7 @@
           {/if}
         </span>
       </div>
-      {#if typeof job.total === "number"}
+      {#if typeof job.total === "number" && !grouping}
         <ProgressBar value={job.done} max={job.total} label={words.title} />
       {/if}
       {#if explain(job)}<p class="sub">{explain(job)}</p>{/if}

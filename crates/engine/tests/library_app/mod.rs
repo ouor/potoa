@@ -4,7 +4,10 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -24,10 +27,22 @@ use potoa_store::{
 use potoa_testkit::{FakeDecoder, FakeDisk, FakeFaces, FakeModels, FakePower, FakeWorld};
 use tempfile::TempDir;
 
-struct Silent;
+/// Whether the window heard of any job.
+#[derive(Default)]
+pub struct Told(AtomicBool);
 
-impl EventSink for Silent {
-    fn emit(&self, _: Event) {}
+impl EventSink for Told {
+    fn emit(&self, event: Event) {
+        if matches!(event, Event::Jobs { overview } if !overview.jobs.is_empty()) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+impl Told {
+    pub fn take(&self) -> bool {
+        self.0.swap(false, Ordering::SeqCst)
+    }
 }
 
 struct Jeju;
@@ -49,6 +64,7 @@ impl PlaceLookup for Jeju {
 
 pub struct App {
     pub engine: Engine,
+    pub told: Arc<Told>,
     store: Arc<Store>,
     pub disk: FakeDisk,
     pub faces: FakeFaces,
@@ -96,10 +112,12 @@ impl App {
             faces: Some(Arc::new(faces.clone())),
         };
         let cache = folder.path().join("cache");
-        let engine = Engine::new(store.clone(), ports, Arc::new(Silent), cache).unwrap();
+        let told = Arc::new(Told::default());
+        let engine = Engine::new(store.clone(), ports, told.clone(), cache).unwrap();
         fs::create_dir(folder.path().join("photos")).unwrap();
         Self {
             engine,
+            told,
             store,
             disk,
             faces,
@@ -166,6 +184,23 @@ impl App {
     pub fn add(&self, folder: &Path) -> usize {
         self.engine.add_folder(folder.to_owned()).unwrap();
         self.settle()
+    }
+
+    /// As at the start of the app. Returns how many files were read.
+    pub fn look_for_changes(&self) -> usize {
+        self.engine.look_for_changes().unwrap();
+        let open = "SELECT count(*) FROM job WHERE ended_at IS NULL";
+        let start = Instant::now();
+        while self
+            .store
+            .read(|db| Ok(db.query_row(open, [], |row| row.get::<_, u32>(0))?))
+            .unwrap()
+            > 0
+        {
+            assert!(start.elapsed() < Duration::from_secs(60));
+            thread::sleep(Duration::from_millis(5));
+        }
+        self.disk.take_read().len()
     }
 
     pub fn rescan(&self) -> usize {

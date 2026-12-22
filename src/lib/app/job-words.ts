@@ -36,6 +36,9 @@ const PROBLEMS: Partial<Record<ErrorCode, string>> = {
   folderInLibrary: "앱에 등록한 사진 폴더 안임",
 };
 
+/** All photos are looked at. What comes now has no numbers. */
+export const isGrouping = ({ position }: Job) => position?.type === "grouping";
+
 type Folders = Pick<Folder, "connected">[] | null;
 
 /**
@@ -120,9 +123,9 @@ export function jobWords(overview: JobsOverview, folders: Folders): JobWords {
       };
     case "running": {
       const words: JobWords = {
-        title: DOING[job.kind],
-        progress,
-        bar: counted,
+        title: isGrouping(job) ? "같은 사람끼리 묶는 중" : DOING[job.kind],
+        progress: isGrouping(job) ? undefined : progress,
+        bar: counted && !isGrouping(job),
         look: "running",
         action: "pause",
         actionLabel: files ? "멈추기" : "일시정지",
@@ -142,7 +145,7 @@ export const trialSize = (photos: number) => Math.min(200, photos || 200);
 export function announcement(overview: JobsOverview, folders: Folders): string {
   const words = jobWords(overview, folders);
   const job = overview.jobs[0];
-  if (!job?.total || job.status !== "running") return words.title;
+  if (!job?.total || job.status !== "running" || isGrouping(job)) return words.title;
   const tenth = Math.floor((job.done / job.total) * 10) * 10;
   return `${words.title} ${tenth}%`;
 }

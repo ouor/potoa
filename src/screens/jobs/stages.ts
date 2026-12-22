@@ -1,5 +1,5 @@
 import type { FaceStage, Folder, Job, JobsOverview } from "$lib/api";
-import { trialSize } from "$lib/app/job-words";
+import { isGrouping, trialSize } from "$lib/app/job-words";
 import { count, photoCount } from "$lib/text";
 
 export type Stage = { name: string; is: "done" | "now" | "later"; note: string };
@@ -15,6 +15,7 @@ export function stagesOf({ jobs, idle, photos }: JobsOverview, faces: FaceStage 
     if (!job) return null;
     if (job.status === "yielding" || job.status === "queued")
       return { name, is: "later", note: waits };
+    if (job.status === "running" && isGrouping(job)) return { name, is: "now", note: "묶는 중" };
     const part =
       typeof job.total === "number" && job.total > 0
         ? `${Math.floor((job.done / job.total) * 100)}%`

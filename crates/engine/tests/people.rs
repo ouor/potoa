@@ -14,7 +14,7 @@ use potoa_core::{
 };
 use potoa_engine::{
     ChangeKind,
-    jobs::JobStatus,
+    jobs::{JobStatus, Position},
     library::PairAnswer,
     people::{FaceStage, FaceTarget, Group, NameOutcome},
     system::Settings,
@@ -151,6 +151,7 @@ fn faces_are_found_grouped_and_named() {
     let overview = app.engine().get_people().unwrap();
     assert_eq!(overview.stage, FaceStage::NotStarted);
     app.scan();
+    assert!(app.events.positions().contains(&Position::Grouping));
     let overview = app.engine().get_people().unwrap();
     assert_eq!(overview.stage, FaceStage::Done);
     assert_eq!(overview.unnamed.len(), 1);

@@ -37,6 +37,13 @@ test("a running job says how far and how long", () => {
   expect(words(at({ kind: "import", total: null, done: 9120 })).progress).toBe("9,120장 찾음");
 });
 
+test("grouping faces has no numbers", () => {
+  const grouping = at({ kind: "faces", done: 14812, position: { type: "grouping" } });
+  expect(words(grouping)).toMatchObject({ title: "같은 사람끼리 묶는 중", bar: false });
+  expect(words(grouping).progress).toBeUndefined();
+  expect(announcement(grouping, folders)).toBe("같은 사람끼리 묶는 중");
+});
+
 test("a pause by the user and one by a problem differ", () => {
   expect(words(at({ status: "paused" }))).toMatchObject({
     title: "일시정지됨",

@@ -245,6 +245,38 @@ fn moved_deleted_and_unplugged_files() {
 }
 
 #[test]
+fn the_start_finds_changes_and_says_nothing_without_any() {
+    let app = App::new();
+    assert_eq!(app.look_for_changes(), 0, "no folder yet");
+    for name in ["a", "b", "c"] {
+        app.file(&format!("{name}.jpg"), &format!("hash={name}"));
+    }
+    app.add(&app.photos());
+    app.told.take();
+    assert_eq!(app.look_for_changes(), 0);
+    assert!(!app.told.take());
+
+    // Something that needs no reading.
+    fs::remove_file(app.photos().join("a.jpg")).unwrap();
+    assert_eq!(app.look_for_changes(), 0);
+    assert!(!app.told.take());
+    assert_eq!(app.all().photos.len(), 2);
+
+    fs::rename(app.photos().join("b.jpg"), app.photos().join("moved.jpg")).unwrap();
+    app.file("new.jpg", "hash=new");
+    assert_eq!(app.look_for_changes(), 2);
+    assert!(app.told.take(), "reading is shown");
+    assert_eq!(app.all().photos.len(), 3);
+
+    let elsewhere = app.folder.path().join("unplugged");
+    fs::rename(app.photos(), &elsewhere).unwrap();
+    assert_eq!(app.look_for_changes(), 0);
+    assert!(!app.told.take());
+    assert_eq!(app.all().photos.len(), 3);
+    assert!(!app.engine.list_folders().unwrap()[0].connected);
+}
+
+#[test]
 fn folders_inside_each_other_show_photos_once() {
     let app = App::new();
     app.file("a.jpg", "hash=a");

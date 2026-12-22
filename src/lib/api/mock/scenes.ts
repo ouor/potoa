@@ -70,6 +70,7 @@ export type JobScene = {
   status?: JobStatus;
   problem?: ErrorCode;
   counting?: boolean;
+  grouping?: boolean;
   unmeasured?: boolean;
   idle?: IdleState;
   /** Photos passed over, by the job that runs or by those that ended. */
@@ -94,6 +95,7 @@ export const JOB_SCENES = {
   },
   preparing: { label: "분석 준비", kind: "tags", status: "preparing" },
   faces: { label: "얼굴 찾기", kind: "faces", status: "running" },
+  grouping: { label: "얼굴 묶기", kind: "faces", status: "running", grouping: true },
   save: { label: "저장", kind: "save", status: "running" },
   restore: { label: "저장 되돌리기", kind: "restore", status: "running" },
   copy: { label: "폴더로 복사", kind: "copy", status: "running" },

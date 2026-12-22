@@ -73,11 +73,11 @@ export let job: Job | null = jobScene.kind
         copy: 1_250,
       }[jobScene.kind],
       total: totals[jobScene.kind],
-      secondsLeft: jobScene.unmeasured || jobScene.counting ? null : 10_200,
+      secondsLeft: jobScene.unmeasured || jobScene.counting || jobScene.grouping ? null : 10_200,
       problem: jobScene.problem ?? null,
       shortage: jobScene.problem === "diskFull" ? { drive: "C:", missing: 1.2e9 } : null,
       problemTag: jobScene.problem === "questionTooLong" ? 10 : null,
-      position: { type: "undated" },
+      position: { type: jobScene.grouping ? "grouping" : "undated" },
       skipped: jobScene.skipped ?? 0,
     }
   : null;

@@ -11,7 +11,10 @@ use std::{
 use potoa_core::{AppError, AppResult, DiskShortage, ErrorCode, ids::JobId};
 use potoa_store::{StoreResult, Transaction, jobs as rows, save};
 
-use super::{Job, JobKind, JobStatus, NewJob, Progress, ResumeMode, SkippedPhotos, Step, Work, open};
+use super::{
+    Job, JobKind, JobStatus, NewJob, Position, Progress, ResumeMode, SkippedPhotos, Step, Work, is_quiet,
+    open,
+};
 use crate::{Context, Event, import::ImportScope};
 
 const JOBS_EVENT_EVERY: Duration = Duration::from_millis(250);
@@ -68,6 +71,7 @@ struct Entry {
     id: JobId,
     kind: JobKind,
     scope: String,
+    quiet: bool,
     wish: Wish,
     mode: ResumeMode,
     /// Has run since the app or the user started it, so a wait means giving way.
@@ -83,6 +87,11 @@ struct Entry {
 }
 
 impl Entry {
+    /// Nobody has to know about it, at least so far.
+    fn is_hidden(&self) -> bool {
+        self.quiet && self.problem.is_none() && self.total.unwrap_or(0) == 0
+    }
+
     fn go_on(&mut self, mode: ResumeMode) {
         self.wish = Wish::Run;
         self.mode = mode;
@@ -252,6 +261,11 @@ impl Scheduler {
         }
     }
 
+    /// Also those that are not shown.
+    pub fn has(&self, kind: JobKind) -> bool {
+        self.shared.lock().jobs.iter().any(|job| job.kind == kind)
+    }
+
     pub fn jobs(&self) -> Vec<Job> {
         self.shared.lock().overview()
     }
@@ -298,6 +312,7 @@ fn recover(context: &Arc<Context>) -> AppResult<Vec<Entry>> {
         jobs.push(Entry {
             id: row.id,
             kind,
+            quiet: is_quiet(kind, &row.scope),
             scope: row.scope,
             wish,
             mode: ResumeMode::Normal,
@@ -345,7 +360,12 @@ impl State {
     }
 
     fn overview(&self) -> Vec<Job> {
-        let mut jobs: Vec<_> = self.jobs.iter().map(|entry| self.describe(entry)).collect();
+        let mut jobs: Vec<_> = self
+            .jobs
+            .iter()
+            .filter(|entry| !entry.is_hidden())
+            .map(|entry| self.describe(entry))
+            .collect();
         jobs.sort_by_key(|job| (job.kind.rank(), job.id));
         jobs
     }
@@ -467,6 +487,16 @@ impl Shared {
         }
     }
 
+    fn is_grouping(&self, job: JobId) -> bool {
+        let mut state = self.lock();
+        let position = state.entry(job).and_then(|entry| entry.progress.position);
+        position == Some(Position::Grouping)
+    }
+
+    fn is_hidden(&self, job: JobId) -> bool {
+        self.lock().entry(job).is_some_and(|entry| entry.is_hidden())
+    }
+
     fn set_running(&self, lane: Lane, running: Option<Running>) {
         let mut state = self.lock();
         state.running[lane as usize] = running;
@@ -549,6 +579,7 @@ impl Shared {
                 None => state.jobs.push(Entry {
                     id,
                     kind,
+                    quiet: is_quiet(kind, &job.scope),
                     scope: job.scope,
                     wish: Wish::Run,
                     mode: ResumeMode::Normal,
@@ -583,7 +614,9 @@ impl Shared {
 
     /// Unless the user cancelled it during its last step.
     fn finish(&self, job: JobId, kind: JobKind) -> AppResult<()> {
-        if kind == JobKind::Import && self.context.looks_for_faces_after_import()? {
+        // The app does not start such work by itself just because it was opened.
+        let found_nothing = self.is_hidden(job);
+        if kind == JobKind::Import && !found_nothing && self.context.looks_for_faces_after_import()? {
             // Before the import is gone, so that the app never looks idle in between.
             self.follow_with_faces(job)?;
         }
@@ -614,7 +647,13 @@ impl Shared {
         let import = files_changed && !std::mem::replace(&mut state.looked_at_changes, files_changed);
         drop(state);
         if import {
-            let everywhere = NewJob::new(&ImportScope { folder: None }, None)?;
+            let everywhere = NewJob::new(
+                &ImportScope {
+                    folder: None,
+                    quiet: false,
+                },
+                None,
+            )?;
             self.start_with(JobKind::Import, vec![everywhere], |_| Ok(()))?;
         }
         Ok(())
@@ -698,8 +737,10 @@ fn run_lane(shared: &Shared, lane: Lane) {
                 let result = catch_unwind(step)
                     .unwrap_or_else(|_| Err(AppError::new(ErrorCode::Internal, "a job panicked")));
                 let result = match result {
+                    Ok(Step::More) if shared.is_hidden(job) => continue,
                     Ok(Step::More) => {
-                        shared.announce_jobs(false);
+                        // The next step takes long, so nothing else would tell of it.
+                        shared.announce_jobs(shared.is_grouping(job));
                         shared.announce_results(kind, false);
                         continue;
                     }
@@ -760,6 +801,7 @@ mod tests {
             id: JobId(index as u32),
             kind,
             scope: String::new(),
+            quiet: false,
             wish: Wish::Run,
             mode: ResumeMode::Normal,
             started: false,

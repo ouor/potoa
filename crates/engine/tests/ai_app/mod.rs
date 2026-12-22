@@ -9,7 +9,7 @@ use std::{
 use potoa_core::{AppError, ErrorCode, criteria::TagDefinition, ids::TagId};
 use potoa_engine::{
     Engine, Event, EventSink, Ports,
-    jobs::{Job, JobKind, JobStatus},
+    jobs::{Job, JobKind, JobStatus, Position},
 };
 use potoa_store::{Store, tags};
 use potoa_testkit::{FakeDecoder, FakeFaces, FakeModels, FakePower, FakeWorld};
@@ -27,6 +27,15 @@ impl EventSink for Events {
 }
 
 impl Events {
+    pub fn positions(&self) -> Vec<Position> {
+        let events = self.0.lock().unwrap();
+        let jobs = events.iter().filter_map(|event| match event {
+            Event::Jobs { overview } => Some(&overview.jobs),
+            _ => None,
+        });
+        jobs.flatten().filter_map(|job| job.position).collect()
+    }
+
     /// Every status a job had, without repeats.
     pub fn statuses(&self, kind: JobKind) -> Vec<JobStatus> {
         let events = self.0.lock().unwrap();

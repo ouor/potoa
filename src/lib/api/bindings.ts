@@ -677,7 +677,9 @@ export type PhotoTag = {
 export type PlaceId = number;
 
 /**  "지금은 2024년 9월 사진을 보고 있어요" */
-export type Position = { type: "month"; year: number; month?: number | null } | { type: "undated" };
+export type Position = { type: "month"; year: number; month?: number | null } | { type: "undated" } | 
+/**  All photos are looked at: the same faces are put together, in one go. */
+{ type: "grouping" };
 
 export type ProblemFile = {
 	path: string,

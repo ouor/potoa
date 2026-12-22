@@ -106,6 +106,9 @@ impl Backend {
                 if let Err(error) = engine.back_up() {
                     tracing::warn!(%error, "no backup today");
                 }
+                if let Err(error) = engine.look_for_changes() {
+                    tracing::warn!(%error, "no look for changes");
+                }
             });
         }
         Self {

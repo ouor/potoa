@@ -19,7 +19,13 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use specta::Type;
 
 use self::{faces::FindFaces, tagging::Tagging};
-use crate::{Context, Engine, copy::work::CopyWork, import::Import, save::work::FileWork, trial::is_ready};
+use crate::{
+    Context, Engine,
+    copy::work::CopyWork,
+    import::{Import, ImportScope},
+    save::work::FileWork,
+    trial::is_ready,
+};
 
 pub(crate) use models::Models;
 pub(crate) use scheduler::Scheduler;
@@ -99,6 +105,11 @@ pub(crate) fn open(
     }
 }
 
+/// An import that nobody asked for. It stays unseen until it finds something to read.
+pub(crate) fn is_quiet(kind: JobKind, scope: &str) -> bool {
+    kind == JobKind::Import && read_scope::<ImportScope>(scope).is_ok_and(|scope| scope.quiet)
+}
+
 fn read_scope<T: DeserializeOwned>(scope: &str) -> AppResult<T> {
     serde_json::from_str(scope).map_err(|_| AppError::new(ErrorCode::Internal, "stored job scope"))
 }
@@ -167,8 +178,13 @@ pub struct SkippedPhotos {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Position {
-    Month { year: i16, month: Option<u8> },
+    Month {
+        year: i16,
+        month: Option<u8>,
+    },
     Undated,
+    /// All photos are looked at: the same faces are put together, in one go.
+    Grouping,
 }
 
 /// The status bar in one value.

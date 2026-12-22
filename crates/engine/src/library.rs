@@ -153,8 +153,25 @@ impl Engine {
         self.start_import(None)
     }
 
+    /// For the start of the app: finds what changed while it was closed (PRD IMP-8). Nobody
+    /// sees it unless there is something to read.
+    pub fn look_for_changes(&self) -> AppResult<()> {
+        let has_folders = !self.read(library::folders)?.is_empty();
+        // One that the last run left open looks through the folders again anyway.
+        let is_looking = self.jobs.has(JobKind::Import);
+        if has_folders && !is_looking {
+            let scope = ImportScope {
+                folder: None,
+                quiet: true,
+            };
+            self.start_job(JobKind::Import, &scope, None)?;
+        }
+        Ok(())
+    }
+
     fn start_import(&self, folder: Option<FolderId>) -> AppResult<()> {
-        self.start_job(JobKind::Import, &ImportScope { folder }, None)?;
+        let scope = ImportScope { folder, quiet: false };
+        self.start_job(JobKind::Import, &scope, None)?;
         Ok(())
     }
 

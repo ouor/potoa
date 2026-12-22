@@ -44,6 +44,9 @@ const FILES: usize = 20;
 pub(crate) struct ImportScope {
     /// `None`: all folders on the list.
     pub folder: Option<FolderId>,
+    /// The app looks by itself. See [`crate::jobs::is_quiet`].
+    #[serde(default)]
+    pub quiet: bool,
 }
 
 /// First looks through the folders, then reads what is new or changed. A renamed file is
