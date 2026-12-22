@@ -1,8 +1,16 @@
 <script lang="ts">
+  import { undo } from "$lib/app/changes";
+  import { isTyping } from "$lib/app/keys";
+  import { library } from "$lib/app/library.svelte";
+  import { MENUS, navigation, type Screen } from "$lib/app/navigation.svelte";
+  import { settings } from "$lib/app/settings.svelte";
   import Sidebar from "$lib/app/Sidebar.svelte";
   import StatusBar from "$lib/app/StatusBar.svelte";
-  import { navigation, type Screen } from "$lib/app/navigation.svelte";
-  import type { Component } from "svelte";
+  import { sayError } from "$lib/app/toasts.svelte";
+  import { Tooltip } from "bits-ui";
+  import { onMount, tick, type Component } from "svelte";
+  import { Toaster } from "svelte-sonner";
+  import Detail from "./screens/detail/Screen.svelte";
   import Jobs from "./screens/jobs/Screen.svelte";
   import People from "./screens/people/Screen.svelte";
   import Photos from "./screens/photos/Screen.svelte";
@@ -21,32 +29,115 @@
     jobs: Jobs,
   };
   const Current = $derived(screens[navigation.screen]);
+
+  onMount(() => {
+    settings.load().catch(sayError);
+    return library.start();
+  });
+
+  let frame = $state<HTMLDivElement | null>(null);
+
+  /** F6 goes round the menu, the content and the status bar. */
+  function nextArea(step: number) {
+    const areas = [...(frame?.querySelectorAll<HTMLElement>("[data-area]") ?? [])];
+    const visible = areas.filter((area) => !area.closest("[inert]"));
+    const now = visible.findIndex((area) => area.contains(document.activeElement));
+    const area = visible[(now + step + visible.length) % visible.length];
+    const first = area?.querySelector<HTMLElement>(
+      "[aria-current=page], input, button:not(:disabled, [tabindex='-1']), [tabindex='0']",
+    );
+    first?.focus();
+  }
+
+  async function findPhotos() {
+    navigation.open("photos");
+    await tick();
+    document.querySelector<HTMLInputElement>("[data-search]")?.focus();
+  }
+
+  function keydown(event: KeyboardEvent) {
+    if (event.defaultPrevented) return;
+    const modal = document.querySelector("[role=dialog], [role=alertdialog]");
+    if (modal) return;
+    const menu = event.ctrlKey && /^Digit([1-6])$/.exec(event.code)?.[1];
+    if (menu) navigation.open(MENUS[Number(menu) - 1] ?? "photos");
+    else if (event.ctrlKey && event.code === "KeyF") void findPhotos();
+    else if (event.key === "F6") nextArea(event.shiftKey ? -1 : 1);
+    else if (isTyping(event)) return;
+    else if (event.ctrlKey && event.code === "KeyZ") void undo();
+    else if (event.key === "/" && !event.ctrlKey) void findPhotos();
+    else return;
+    event.preventDefault();
+  }
 </script>
 
-<div class="frame">
-  <Sidebar />
-  <main><Current /></main>
-  <StatusBar />
-</div>
+<svelte:window onkeydown={keydown} />
+
+<Tooltip.Provider delayDuration={500}>
+  <div class="frame" bind:this={frame}>
+    <!-- Below the detail view everything keeps its place, but cannot be reached. -->
+    <div class="side" data-area inert={!!navigation.viewer}><Sidebar /></div>
+    <main data-area inert={!!navigation.viewer}><Current /></main>
+    {#if navigation.viewer}
+      {const viewer = $derived(navigation.viewer)}
+      <div class="viewer" data-area>
+        <Detail
+          photos={viewer.photos}
+          index={viewer.index}
+          onmove={(index) => (viewer.index = index)}
+        />
+      </div>
+    {/if}
+    <div class="status" data-area><StatusBar /></div>
+  </div>
+</Tooltip.Provider>
+
+<Toaster
+  position="bottom-center"
+  visibleToasts={1}
+  offset={{ bottom: "56px" }}
+  containerAriaLabel="알림"
+  toastOptions={{ unstyled: true, classes: { toast: "toast" } }}
+/>
 
 <style>
   .frame {
     display: grid;
-    grid-template: 1fr var(--statusbar) / var(--sidebar) 1fr;
+    grid-template: minmax(0, 1fr) var(--statusbar) / var(--sidebar) minmax(0, 1fr);
     height: 100%;
   }
 
-  .frame > :global(footer) {
-    grid-column: 1 / -1;
+  .side,
+  .status {
+    display: grid;
+  }
+
+  .status {
+    grid-area: 2 / 1 / auto / -1;
   }
 
   main {
+    position: relative;
     overflow: auto;
+  }
+
+  .viewer {
+    z-index: calc(var(--z-sticky) + 5);
+    grid-area: 1 / 1 / auto / -1;
+    min-height: 0;
+  }
+
+  .side {
+    grid-area: 1 / 1;
+  }
+
+  main {
+    grid-area: 1 / 2;
   }
 
   @media (max-width: 1159px) {
     .frame {
-      grid-template-columns: var(--sidebar-rail) 1fr;
+      grid-template-columns: var(--sidebar-rail) minmax(0, 1fr);
     }
   }
 </style>
