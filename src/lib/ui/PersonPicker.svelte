@@ -35,11 +35,12 @@
   );
   const isNew = $derived(creates && name !== "" && !people.some((p) => p.name === name));
 
-  async function opened(next: boolean) {
-    open = next;
+  // Also when it is opened from outside, without the trigger.
+  $effect(() => {
+    if (!open) return;
     text = "";
-    if (next) people = (await attempt(commands.getPeople()))?.people ?? [];
-  }
+    void attempt(commands.getPeople()).then((overview) => (people = overview?.people ?? []));
+  });
 
   function pick(person: { id: PersonId; name: string }) {
     open = false;
@@ -53,7 +54,7 @@
   }
 </script>
 
-<Popover.Root bind:open={() => open, opened}>
+<Popover.Root bind:open>
   <Popover.Trigger>{#snippet child({ props })}{@render trigger(props)}{/snippet}</Popover.Trigger>
   <Popover.Portal>
     <Popover.Content class="menu person-menu" sideOffset={6} collisionPadding={12}>

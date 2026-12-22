@@ -54,6 +54,8 @@
   let near = $state<FaceId | null>(null);
   let dating = $state.raw<PhotoId[] | null>(null);
   let changing = $state<number | null>(null);
+  /** Chosen in the menu; the picker opens once the menu has given the focus back. */
+  let changesNext: number | null = null;
   let root = $state<HTMLDivElement | null>(null);
 
   onMount(() => root?.focus());
@@ -376,11 +378,18 @@
                   <Ellipsis size={16} strokeWidth={1.75} />
                 </DropdownMenu.Trigger>
                 <DropdownMenu.Portal>
-                  <DropdownMenu.Content class="menu" sideOffset={4} align="end">
-                    <DropdownMenu.Item
-                      class="menu-item"
-                      onSelect={() => setTimeout(() => (changing = person.id))}
-                    >
+                  <DropdownMenu.Content
+                    class="menu"
+                    sideOffset={4}
+                    align="end"
+                    onCloseAutoFocus={(event) => {
+                      if (changesNext === null) return;
+                      event.preventDefault();
+                      changing = changesNext;
+                      changesNext = null;
+                    }}
+                  >
+                    <DropdownMenu.Item class="menu-item" onSelect={() => (changesNext = person.id)}>
                       다른 사람으로 바꾸기
                     </DropdownMenu.Item>
                     <DropdownMenu.Item class="menu-item" onSelect={() => removePerson(person)}>
