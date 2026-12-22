@@ -374,7 +374,10 @@ export const tagAnswers: Answers = {
   estimateApply: (id, target) => {
     const tag = findTag(id);
     if (!tag) return fail("notFound");
-    const left = open(tag, target.type === "search" ? target.query : undefined).length;
+    const query = target.type === "search" ? target.query : undefined;
+    // Once its question is edited, a built-in tag is asked about every photo again.
+    const all = query ? search(photos, query).photos : photos;
+    const left = isSeparate(tag) ? open(tag, query).length : all.length;
     return ok({ photos: left, seconds: trials.size > 0 ? Math.round(left * ALONE) : null });
   },
   applyTag: (id, target) => {
