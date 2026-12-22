@@ -48,6 +48,17 @@ QUESTIONS = {
     },
 }
 
+# Every built-in tag of the app, for photos whose answers a person will check afterwards.
+QUESTIONS["ko-all"] = QUESTIONS["ko"] | {
+    "venue": {"type": "choice", "instructions": "사진을 찍은 장소의 종류는 무엇인가?",
+              "criteria": {"home": "집 안", "restaurant": "식당이나 카페", "sea": "바다나 해변", "mountain": "산이나 숲",
+                           "city": "도심의 거리나 건물", "none": "해당 없음"}},
+    "selfie": {"type": "noul", "instructions": "찍은 사람이 직접 자신을 찍은 셀카인가?"},
+    "event": {"type": "choice", "instructions": "어떤 행사의 사진인가?",
+              "criteria": {"birthday": "생일", "wedding": "결혼식", "graduation": "졸업식", "none": "해당 없음"}},
+    "poor": {"type": "noul", "instructions": "사진이 흔들렸거나 너무 어두운가?"},
+}
+
 
 def encode(path: Path, side: int) -> str:
     """Resize so the long side equals `side`; small photos are enlarged to keep the cost realistic."""
