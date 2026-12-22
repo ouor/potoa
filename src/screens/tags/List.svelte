@@ -4,6 +4,7 @@
   import Plus from "@lucide/svelte/icons/plus";
   import { commands, type Tag } from "$lib/api";
   import { attempt, library } from "$lib/app/library.svelte";
+  import { change } from "$lib/app/changes";
   import { settings } from "$lib/app/settings.svelte";
   import { say } from "$lib/app/toasts.svelte";
   import { trial } from "$lib/app/trial.svelte";
@@ -49,18 +50,14 @@
     dialog = true;
   }
 
-  async function toggle(tag: Tag, on: boolean, quiet = false) {
-    if ((await attempt(commands.setTagEnabled(tag.id, on))) === undefined) return;
-    library.changed(true);
-    if (quiet) return;
+  async function toggle(tag: Tag, on: boolean) {
     const name = josa(tag.name, "을/를");
     const waiting = tag.counts.toReview;
     const more =
       on && waiting > 0 ? `. 직접 볼 사진 ${photoCount(waiting)}이 검토함에 들어갔어요` : "";
-    say(on ? `${name} 켰어요${more}` : `${name} 껐어요. 결과는 그대로 남아 있어요`, {
-      label: "취소",
-      run: () => void toggle(tag, !on, true),
-    });
+    await change(commands.setTagEnabled(tag.id, on), () =>
+      on ? `${name} 켰어요${more}` : `${name} 껐어요. 결과는 그대로 남아 있어요`,
+    );
   }
 
   async function tryTag(tag: Tag) {

@@ -1,7 +1,8 @@
 <script lang="ts">
   import { CommandError, commands, type Tag, type TagDefinition } from "$lib/api";
-  import { attempt, library } from "$lib/app/library.svelte";
-  import { say, sayError } from "$lib/app/toasts.svelte";
+  import { change } from "$lib/app/changes";
+  import { library } from "$lib/app/library.svelte";
+  import { sayError } from "$lib/app/toasts.svelte";
   import { trial } from "$lib/app/trial.svelte";
   import { durationText, josa, photoCount } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
@@ -63,18 +64,12 @@
   }
 
   async function reset() {
-    const before = saved;
     const { id, name } = tag;
-    if ((await attempt(commands.resetTag(id))) === undefined) return;
-    edited = null;
-    library.changed(true);
-    say(`${josa(name, "을/를")} 처음 기준으로 되돌렸어요`, {
-      label: "취소",
-      run: async () => {
-        await attempt(commands.updateTag(id, before));
-        library.changed(true);
-      },
-    });
+    const done = await change(
+      commands.resetTag(id),
+      () => `${josa(name, "을/를")} 처음 기준으로 되돌렸어요`,
+    );
+    if (done) edited = null;
   }
 </script>
 

@@ -1,6 +1,8 @@
-import { cleanup, render, screen } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, expect, test } from "vitest";
+import { commands } from "$lib/api";
+import { undo } from "$lib/app/changes";
 import { library } from "$lib/app/library.svelte";
 import { navigation } from "$lib/app/navigation.svelte";
 import Screen from "./Screen.svelte";
@@ -42,4 +44,18 @@ test("the menu asks before a changed question is lost", async () => {
   expect(tagsView.current).toBe("trial");
   tagsView.giveUp();
   expect(tagsView.current).toBe("list");
+});
+
+test("taking back a switched tag leaves nothing for Ctrl+Z to switch again", async () => {
+  library.changed(true);
+  navigation.openMenu("tags");
+  render(Screen);
+  const toggle = await screen.findByRole("switch", { name: /음식/ });
+  const before = toggle.getAttribute("aria-checked");
+  await fireEvent.click(toggle);
+  await waitFor(() => expect(toggle.getAttribute("aria-checked")).not.toBe(before));
+  await undo();
+  await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe(before));
+  const last = await commands.getLastChange();
+  expect(last.status === "ok" && last.data).toBeNull();
 });

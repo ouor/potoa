@@ -1,7 +1,7 @@
 <script lang="ts">
   import { commands, type Strictness, type StrictnessPreview, type Tag } from "$lib/api";
-  import { attempt, library } from "$lib/app/library.svelte";
-  import { say } from "$lib/app/toasts.svelte";
+  import { change } from "$lib/app/changes";
+  import { attempt } from "$lib/app/library.svelte";
   import { count, josa, photoCount } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import Segmented from "$lib/ui/Segmented.svelte";
@@ -27,20 +27,14 @@
   }
 
   async function use(level: Strictness) {
-    const { id, strictness: before, name } = tag;
+    const { id, name } = tag;
     busy = true;
-    const done = await attempt(commands.setStrictness(id, level));
+    const done = await change(
+      commands.setStrictness(id, level),
+      () => `${josa(name, "을/를")} ‘${nameOf(level)}’로 바꿨어요`,
+    );
     busy = false;
-    if (done === undefined) return;
-    looked = null;
-    library.changed(true);
-    say(`${josa(name, "을/를")} ‘${nameOf(level)}’로 바꿨어요`, {
-      label: "취소",
-      run: async () => {
-        await attempt(commands.setStrictness(id, before));
-        library.changed(true);
-      },
-    });
+    if (done) looked = null;
   }
 
   const EXPLAINED: Record<Strictness, string> = {
