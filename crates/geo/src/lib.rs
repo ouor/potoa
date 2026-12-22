@@ -1,14 +1,17 @@
 //! Coordinates to Korean place names, from data inside the app. Never online.
 //!
 //! Korea: the nearest settlement of GeoNames, which knows its city. Everywhere else: the
-//! region of Natural Earth around the point. The data comes from `tools/build-places.py`.
+//! region of Natural Earth around the point, and the city of GeoNames that reaches it. The
+//! data comes from `tools/build-places.py`.
 
+mod cities;
 mod korea;
 mod names;
 mod world;
 
 use std::{collections::HashSet, fs, path::Path};
 
+use cities::Cities;
 use korea::Korea;
 use potoa_core::{
     AppError, AppResult, ErrorCode,
@@ -16,7 +19,7 @@ use potoa_core::{
     ports::{PlaceLookup, PlaceNames},
 };
 use serde::Deserialize;
-use world::World;
+use world::{Region, World};
 
 const KOREA: &str = "KR";
 /// Photos are taken on piers, beaches and boats, just outside the simplified borders.
@@ -25,6 +28,7 @@ const NEAR_KM: f64 = 20.0;
 pub struct Places {
     korea: Korea,
     world: World,
+    cities: Cities,
     names: HashSet<String>,
 }
 
@@ -32,6 +36,7 @@ pub struct Places {
 struct Data {
     korea: korea::Data,
     world: Vec<world::Region>,
+    cities: cities::Data,
 }
 
 impl Places {
@@ -40,10 +45,12 @@ impl Places {
         let data: Data = serde_json::from_slice(&bytes)
             .map_err(|_| AppError::new(ErrorCode::Internal, "place data is damaged"))?;
         let world = World::new(data.world);
+        let cities = Cities::new(data.cities);
         Ok(Self {
-            names: names::collect(&data.korea, &world),
+            names: names::collect(&data.korea, &world, &cities),
             korea: Korea::new(data.korea),
             world,
+            cities,
         })
     }
 }
@@ -57,11 +64,16 @@ impl PlaceLookup for Places {
             return Some(place);
         }
         let region = around.or_else(|| self.world.nearest(at, NEAR_KM))?;
+        // Some regions, like London, consist of several parts.
+        let city = self.cities.around(at, |index| {
+            let is_same = |other: &Region| (&other.country, &other.name) == (&region.country, &region.name);
+            self.world.regions().get(index).is_some_and(is_same)
+        });
         Some(PlaceNames {
             country_code: region.country.clone(),
             country: region.country_name.clone(),
             region: region.name.clone(),
-            city: None,
+            city: city.map(str::to_owned),
         })
     }
 

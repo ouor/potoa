@@ -20,47 +20,32 @@ fn places() -> Places {
     Places::open(&data.unwrap()).unwrap()
 }
 
+/// Every line: what it is, coordinates, and what the name starts with.
+const SAMPLES: &str = include_str!("samples.txt");
+
 #[test]
 #[ignore = "needs .local"]
 fn coordinates_have_korean_names() {
     let places = places();
-    for (what, latitude, longitude, expected) in [
-        ("경복궁", 37.5796, 126.9770, "대한민국/서울특별시/종로구"),
-        ("해운대 해변", 35.1587, 129.1604, "대한민국/부산광역시/해운대구"),
-        (
-            "성산일출봉",
-            33.4581,
-            126.9425,
-            "대한민국/제주특별자치도/서귀포시",
-        ),
-        ("한라수목원", 33.4700, 126.4930, "대한민국/제주특별자치도/제주시"),
-        ("정부세종청사", 36.5040, 127.2650, "대한민국/세종특별자치시/-"),
-        ("경포해변", 37.8056, 128.9080, "대한민국/강원특별자치도/강릉시"),
-        (
-            "전주한옥마을",
-            35.8150,
-            127.1530,
-            "대한민국/전북특별자치도/전주시",
-        ),
-        ("독도", 37.2412, 131.8671, "대한민국/경상북도/울릉군"),
-        ("인천공항", 37.4602, 126.4407, "대한민국/인천광역시/중구"),
-        ("쓰시마", 34.2040, 129.2880, "일본/나가사키현/-"),
-        ("평양", 39.0194, 125.7381, "북한/평양직할시/-"),
-        ("도쿄 타워", 35.6586, 139.7454, "일본/도쿄도/-"),
-        ("에펠탑", 48.8584, 2.2945, "프랑스/파리/-"),
-        ("타임스 스퀘어", 40.7580, -73.9855, "미국/뉴욕/-"),
-        ("오페라 하우스", -33.8568, 151.2153, "호주/뉴사우스웨일스/-"),
-        ("피지", -17.8000, 178.0000, "피지"),
-        ("타이베이", 25.0339, 121.5645, "대만"),
-        ("싱가포르", 1.2868, 103.8545, "싱가포르"),
-    ] {
-        let at = Coordinates { latitude, longitude };
+    let mut wrong = Vec::new();
+    for line in SAMPLES.lines() {
+        let [what, at, expected] = line.split('|').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let (latitude, longitude) = at.split_once(',').unwrap();
+        let at = Coordinates {
+            latitude: latitude.parse().unwrap(),
+            longitude: longitude.parse().unwrap(),
+        };
         let found = places.lookup(at).unwrap();
-        let part = |name: Option<String>| name.unwrap_or("-".to_owned());
-        let text = format!("{}/{}/{}", found.country, part(found.region), part(found.city));
-        println!("{what}: {} {text}", found.country_code);
-        assert!(text.starts_with(expected), "{what}: {text}");
+        let parts = [Some(found.country), found.region, found.city];
+        let text = parts.into_iter().flatten().collect::<Vec<_>>().join(" ");
+        println!("{what}: {text}");
+        if !text.starts_with(expected) {
+            wrong.push(format!("{what}: {text}"));
+        }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
     for (latitude, longitude) in [(30.0, -40.0), (0.0, 0.0), (36.0, 124.0)] {
         assert_eq!(
             places.lookup(Coordinates { latitude, longitude }),
@@ -88,6 +73,10 @@ fn words_that_are_places() {
         "해운대구",
         "수원",
         "전라북도",
+        "전라남도",
+        "광주",
+        "교토",
+        "피렌체",
         "한국",
         "일본",
         "도쿄",
@@ -124,21 +113,21 @@ fn fifteen_thousand_lookups_are_quick() {
     let start = std::time::Instant::now();
     let places = places();
     println!("open {:?}", start.elapsed());
-    let start = std::time::Instant::now();
-    for index in 0..15_000 {
-        let step = f64::from(index % 150) / 100.0;
-        let at = if index % 3 == 0 {
-            Coordinates {
-                latitude: 35.0 + step,
-                longitude: 139.0,
-            }
-        } else {
-            Coordinates {
-                latitude: 35.5 + step,
-                longitude: 127.5,
-            }
-        };
-        places.lookup(at);
+    for (what, latitude, longitude) in [
+        ("Korea", 35.5, 127.5),
+        ("Japan", 35.0, 139.0),
+        ("France", 48.0, 2.3),
+        ("Alaska", 61.0, -150.0),
+        ("Atlantic", 30.0, -40.0),
+    ] {
+        let start = std::time::Instant::now();
+        for index in 0..1_000 {
+            let step = f64::from(index % 150) / 100.0;
+            places.lookup(Coordinates {
+                latitude: latitude + step,
+                longitude,
+            });
+        }
+        println!("{what}: {:?} for one photo", start.elapsed() / 1_000);
     }
-    println!("lookups {:?}", start.elapsed());
 }

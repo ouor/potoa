@@ -95,10 +95,10 @@
     "version": "2026-12-22",
     "source": "https://www.geonames.org",
     "license": "CC-BY-4.0 AND public domain",
-    "bytes": 8860463,
+    "bytes": 10423874,
     "downloaded": false,
     "path": "geo/places.json",
-    "sha256": "0d3242c89b410afd098f2a86b6c1816f920ee4b5f00210524d00403f32be0143"
+    "sha256": "0dabff1506d81a0de6f17add068bdbcf40853136b048714913f50ac816b01850"
   },
   {
     "id": "decisionModel",
