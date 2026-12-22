@@ -1,6 +1,6 @@
 //! The commands the UI can call. Each one forwards to the engine on a worker thread.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use potoa_core::{
     AppError, AppResult, ErrorCode,
@@ -39,7 +39,7 @@ use tauri::{AppHandle, State, Wry};
 use tauri_plugin_dialog::DialogExt;
 use tauri_specta::{Builder, ErrorHandlingMode, collect_commands, collect_events};
 
-use crate::backend::Backend;
+use crate::backend::{Backend, dev_photos};
 
 /// The one event of the app, see [`Event`].
 #[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
@@ -175,11 +175,18 @@ fn get_app_version(app: AppHandle) -> String {
     app.package_info().version.to_string()
 }
 
-/// Opens the folder dialog and adds the folder. `None`: the user cancelled.
+/// Opens the folder dialog and adds the folder. `None`: the user cancelled. A debug build
+/// first adds the test photos without asking, see [`dev_photos`].
 #[tauri::command]
 async fn choose_folder(app: AppHandle, backend: State<'_, Backend>) -> AppResult<Option<FolderId>> {
     let engine = backend.engine()?;
     blocking(move || {
+        if let Some(photos) = dev_photos() {
+            let listed = engine.list_folders()?;
+            if !listed.iter().any(|folder| Path::new(&folder.path) == photos) {
+                return engine.add_folder(photos).map(Some);
+            }
+        }
         let chosen = app.dialog().file().blocking_pick_folder();
         chosen
             .map(|folder| engine.add_folder(to_path(folder)?))

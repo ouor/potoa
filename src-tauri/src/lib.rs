@@ -11,9 +11,12 @@ use tauri::{Manager, RunEvent};
 
 pub fn run() {
     let api = commands::api();
-    let app = tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    if backend::dev_data().is_none() {
         // Must be first: a second start only brings the first window to the front.
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| window::focus(app)))
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| window::focus(app)));
+    }
+    let app = builder
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(api.invoke_handler())
         .register_asynchronous_uri_scheme_protocol("photo", photo_protocol::answer)

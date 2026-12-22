@@ -24,6 +24,23 @@ use tauri_specta::Event as _;
 
 use crate::commands::AppEvent;
 
+/// `POTOA_DEV_DATA`: another data folder for a second app that runs beside the first one,
+/// for tests. Only in debug builds.
+pub fn dev_data() -> Option<PathBuf> {
+    let folder = std::env::var_os("POTOA_DEV_DATA").map(PathBuf::from);
+    folder.filter(|_| cfg!(debug_assertions))
+}
+
+/// Debug builds take the `test` folder of the repository as the first photo folder, without
+/// a dialog. `POTOA_DEV_PHOTOS` names another one.
+pub fn dev_photos() -> Option<PathBuf> {
+    let folder = std::env::var_os("POTOA_DEV_PHOTOS").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).with_file_name("test"),
+        PathBuf::from,
+    );
+    (cfg!(debug_assertions) && folder.is_dir()).then_some(folder)
+}
+
 pub struct Folders {
     /// Database, cache, logs and browser profile.
     pub data: PathBuf,
@@ -42,7 +59,7 @@ impl Folders {
             let local = Path::new(env!("CARGO_MANIFEST_DIR")).with_file_name(".local");
             let assets = std::env::var_os("POTOA_DEV_ASSETS").map_or(local.clone(), PathBuf::from);
             Self {
-                data: local.join("dev-data"),
+                data: dev_data().unwrap_or_else(|| local.join("dev-data")),
                 bundled: assets.clone(),
                 downloaded: assets,
             }

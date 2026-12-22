@@ -12,7 +12,7 @@
 
 | 명령 | 하는 일 |
 | --- | --- |
-| `pnpm app` | 앱 실행. 자료는 `.local/dev-data`에만 저장 |
+| `pnpm app` | 앱 실행. 자료는 `.local/dev-data`에만 저장. [폴더 고르기]를 처음 누르면 창 없이 `test` 폴더를 추가 |
 | `pnpm dev:mock` | Rust 없이 가짜 자료로 화면만 실행(http://localhost:1420) |
 | `cargo test --workspace` | Rust 시험 |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Rust 검사 |
