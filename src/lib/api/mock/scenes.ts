@@ -20,6 +20,8 @@ export type LibraryScene = {
   faces?: "off" | "none";
   /** `searchPhotos` fails. */
   broken?: boolean;
+  /** Folders, tags and the summary cannot be read, or the settings. */
+  unread?: "library" | "settings";
   /** The database cannot be read. */
   damaged?: boolean;
   noBackups?: boolean;
@@ -50,6 +52,8 @@ export const LIBRARY_SCENES = {
   facesoff: { ...usual, label: "사람 묶기 꺼짐", faces: "off" },
   nofaces: { ...usual, label: "얼굴 없음", faces: "none" },
   broken: { ...usual, label: "불러오기 오류", broken: true },
+  unread: { ...usual, label: "폴더와 태그 오류", unread: "library" },
+  nosettings: { ...usual, label: "설정 오류", unread: "settings" },
   damaged: { ...usual, label: "앱 정보 손상", damaged: true },
   lost: { ...usual, label: "앱 정보 손상, 백업 없음", damaged: true, noBackups: true },
 } satisfies Record<string, LibraryScene>;

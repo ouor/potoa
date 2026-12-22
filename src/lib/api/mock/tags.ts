@@ -315,7 +315,8 @@ function reword(tag: Tag, definition: TagDefinition) {
 }
 
 export const tagAnswers: Answers = {
-  listTags: () => ok(TAGS.map((tag) => ({ ...tag }))),
+  listTags: () =>
+    scene.unread === "library" ? fail("internal") : ok(TAGS.map((tag) => ({ ...tag }))),
   setTagEnabled: (id, enabled) => {
     const tag = findTag(id);
     if (!tag) return fail("notFound");

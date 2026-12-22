@@ -122,7 +122,7 @@ const licenses: License[] = [
 ];
 
 export const setupAnswers: Answers = {
-  listFolders: () => ok([...folders]),
+  listFolders: () => (scene.unread === "library" ? fail("internal") : ok([...folders])),
   chooseFolder: () => {
     const next = known.find((folder) => !folders.includes(folder));
     if (!next) return ok(null);

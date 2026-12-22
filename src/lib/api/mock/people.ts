@@ -72,23 +72,22 @@ function regroup(
 ) {
   const before = { clusters: new Map(clusters), names: new Map(names), asked };
   let applied = false;
-  return changed(
-    kind,
-    touched,
-    () => {
-      if (!applied) apply();
-      applied = true;
+  const once = () => {
+    if (!applied) apply();
+    applied = true;
+  };
+  const change = changed(kind, touched, once, {
+    count,
+    about,
+    back: () => {
+      ({ clusters, asked } = before);
+      names.clear();
+      before.names.forEach((name, id) => names.set(id, name));
     },
-    {
-      count,
-      about,
-      back: () => {
-        ({ clusters, asked } = before);
-        names.clear();
-        before.names.forEach((name, id) => names.set(id, name));
-      },
-    },
-  );
+  });
+  // A new or another name alone touches no photo.
+  once();
+  return change;
 }
 
 /** Moves faces out of wherever they are, to a person or a new group. */

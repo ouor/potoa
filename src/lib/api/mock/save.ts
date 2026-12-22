@@ -179,7 +179,7 @@ if (saveScene !== "first" && !scene.noFolders) {
       restored: 33,
       restoredAt: now - 99 * HOUR,
       restoreSkipped: files(["D:\\가족사진\\2019\\IMG_2201.JPG"], "fileChanged").concat(
-        files(["D:\\가족사진\\2019\\DSC01188.xmp"], "fileChanged"),
+        files(["D:\\가족사진\\2019\\DSC01188.xmp"], "formatUnsupported"),
       ),
       restoreWaiting: 5,
     }),
@@ -254,10 +254,20 @@ function begin(run: SaveRun, kind: "save" | "restore", total: number, already = 
   return started;
 }
 
+const retryable = (run: SaveRun) => {
+  const lasting = [...run.failed, ...run.skipped].filter(
+    ({ code }) => code === "formatUnsupported" || code === "fileCorrupt",
+  );
+  return Math.max(0, run.planned - run.saved - lasting.length);
+};
 const isOpen = (run: SaveRun) => !["done", "restored"].includes(run.status);
 function listed(): SaveRun[] {
   const newest = runs.find((run) => isOpen(run) || (run.status === "done" && run.saved > 0));
-  return runs.map((run) => ({ ...run, canRestore: run === newest && !isOpen(run) }));
+  return runs.map((run, i) => ({
+    ...run,
+    canRestore: run === newest && !isOpen(run),
+    retryable: i === 0 && run.status === "done" ? retryable(run) : 0,
+  }));
 }
 
 export const saveAnswers: Answers = {

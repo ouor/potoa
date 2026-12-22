@@ -1,6 +1,6 @@
 /** Settings, versions, licences and backups. */
 import type { Settings } from "../bindings";
-import { ok, type Answers } from "./core";
+import { fail, ok, type Answers } from "./core";
 import { scene, SETUP_SCENES, setupName, themeName } from "./scenes";
 
 let settings: Settings = {
@@ -16,7 +16,7 @@ export const onlyNewBackup = () => (backups = [{ madeAt: Date.now() }]);
 
 export const settingsAnswers: Answers = {
   getAppVersion: () => Promise.resolve("0.0.0-mock"),
-  getSettings: () => ok(settings),
+  getSettings: () => (scene.unread === "settings" ? fail("internal") : ok(settings)),
   updateSettings: (next) => {
     settings = next;
     return ok(null);
