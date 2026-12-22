@@ -558,6 +558,11 @@
       grid-template-columns: minmax(0, 1fr) 340px;
     }
 
+    /* Room for "아마 해당 없음". */
+    .tag {
+      grid-template-columns: 72px minmax(0, 1fr) 82px;
+    }
+
     .view {
       margin-inline: 60px;
     }

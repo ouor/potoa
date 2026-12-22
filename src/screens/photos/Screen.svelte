@@ -197,7 +197,10 @@
         search.query.values.some((value) => value.tag === tag.id),
     ),
   );
-  const notAnalyzed = $derived(partialTags.length === 0 ? (result?.notAnalyzed ?? 0) : 0);
+  /** As of now, also while newer photos wait to be shown. */
+  const notAnalyzed = $derived(
+    partialTags.length === 0 ? ((search.waiting ?? result)?.notAnalyzed ?? 0) : 0,
+  );
 
   // Choosing photos
 

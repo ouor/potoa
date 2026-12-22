@@ -37,7 +37,7 @@
   <Select.Trigger aria-label={`${label}: ${shown}`}>
     {#snippet child({ props })}
       <button {...props} class={["select", size, { unsure }]}>
-        <span class="ellipsis">{shown}</span>
+        <span class="ellipsis" title={shown}>{shown}</span>
         <ChevronDown size={16} strokeWidth={1.75} />
       </button>
     {/snippet}

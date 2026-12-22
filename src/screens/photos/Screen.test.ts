@@ -116,3 +116,15 @@ test("the button copies the photos on screen, not those found since", async () =
   expect(last).toBeDefined();
   copies.shown = null;
 });
+
+test("photos analysed since are not called left out", async () => {
+  const { result } = search;
+  if (!result) throw new Error("no result");
+  const left = /아직 분석 안 된 사진/;
+  search.result = { ...result, notAnalyzed: 414 };
+  await settle();
+  expect(screen.getByText(left)).toBeTruthy();
+  search.waiting = { ...result, photos: [...result.photos, 999_999], notAnalyzed: 0 };
+  await tick();
+  expect(screen.queryByText(left)).toBeNull();
+});
