@@ -67,7 +67,7 @@
     });
     const isSure = ({ state }: TrialPhoto) => state === "auto" || state === "human";
     const rest = [
-      by("해당 안 됨", "notApplicable", (photo) => photo.state === "notApplicable"),
+      by("안 본 사진 (스크린샷·문서)", "notApplicable", (photo) => photo.state === "notApplicable"),
       by("분석 실패", "failed", ({ state }) => state === "failed" || state === "notAnalyzed"),
     ];
     return [
@@ -107,7 +107,7 @@
     if (onlyChanged) return `값이 바뀐 사진 ${photoCount(photos.length)}`;
     const number = photoCount(photos.length);
     if (tab?.key === "unsure") return `AI가 애매해한 사진 ${number}`;
-    if (tab?.key === "notApplicable") return `스크린샷이나 문서라서 묻지 않은 사진 ${number}`;
+    if (tab?.key === "notApplicable") return `스크린샷이나 문서라서 안 본 사진 ${number}`;
     if (tab?.key === "failed") return `분석하지 못한 사진 ${number}`;
     const value = tag.values.find(({ id }) => `${id}` === tab?.key);
     return value ? `${josa(valueName(tag, value), "으로/로")} 보이는 사진 ${number}` : number;
@@ -116,10 +116,8 @@
     if (onlyChanged && comparison && comparison.changed > photos.length)
       return "직접 답한 사진은 빼고 보여줘요";
     if (fixed) return "";
-    if (isUnsureTab) return "사진을 누르면 맞는 값을 고를 수 있어요. 다 고르지 않아도 돼요";
-    return tag.kind === "yesNo"
-      ? "틀린 사진을 누르면 반대 값이 돼요"
-      : "틀린 사진을 누르면 맞는 값을 고를 수 있어요";
+    if (isUnsureTab) return "누르면 맞는 값을 고를 수 있어요. 다 고르지 않아도 돼요";
+    return tag.kind === "yesNo" ? "누르면 반대 값이 돼요" : "누르면 맞는 값을 고를 수 있어요";
   });
 
   // Correcting
@@ -235,7 +233,7 @@
     const parts: string[] = [];
     if (result.notWorthReviewing > 0)
       parts.push(
-        `${none ? `‘${none.label}’${josa.pick(none.label, "으로/로")} 보이는 ` : "값이 없어 보이는 "}${photoCount(result.notWorthReviewing)}은 직접 볼 필요가 없어 뺐어요.`,
+        `그중 ${none ? `‘${none.label}’${josa.pick(none.label, "으로/로")} 보이는 ` : "값이 없어 보이는 "}${photoCount(result.notWorthReviewing)}은 볼 필요가 없어요.`,
       );
     parts.push(
       tag.builtin
@@ -290,7 +288,9 @@
     {:else if result.share > MANY && !editing}
       <Notice
         tone="unsure"
-        title="{photoCount(shown.length)} 중 {photoCount(result.toReview)}이 애매해요"
+        title="{photoCount(shown.length)} 중 {photoCount(
+          result.toReview + result.notWorthReviewing,
+        )}이 애매해요"
         text={warning}
       >
         {#snippet actions()}<Button onclick={() => (editing = true)}>기준 고치기</Button>{/snippet}

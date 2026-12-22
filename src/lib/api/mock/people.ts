@@ -54,7 +54,7 @@ export function faceQuestion(photo: Photo): FaceQuestion | null {
   return notPerson.has(`${face}:${person}`) ? null : { face, person };
 }
 
-if (scene.analyzed > 0 && !scene.faces) {
+function group() {
   const strangers = photos.flatMap((photo) =>
     photo.picture.faces.slice(known(photo).length).map((_, i) => {
       return photo.id * 10 + known(photo).length + i;
@@ -69,6 +69,9 @@ if (scene.analyzed > 0 && !scene.faces) {
   }
 }
 
+export const clusterOf = (face: FaceId): ClusterId | null =>
+  [...clusters].find(([, faces]) => faces.includes(face))?.[0] ?? null;
+
 function facesOf(group: Group): FaceId[] {
   if (group.type === "cluster") return clusters.get(group.id) ?? [];
   return photos.flatMap((photo) => {
@@ -76,6 +79,8 @@ function facesOf(group: Group): FaceId[] {
     return index >= 0 && index < photo.picture.faces.length ? [photo.id * 10 + index] : [];
   });
 }
+
+if (scene.analyzed > 0 && !scene.faces) group();
 
 /** All faces that were on the screen are still in the group. */
 function isSeen({ group, faces }: SeenGroup) {
@@ -152,8 +157,10 @@ function span(faces: FaceId[]): DateSpan | null {
 }
 
 const cards = () => [...clusters].map(card).sort((a, b) => b.photos - a.photos);
-const unnamed = () => (stage === "done" ? cards().filter((c) => c.photos >= 3) : []);
-export const countPeopleToDo = () => unnamed().length + (stage === "done" ? questions().length : 0);
+/** Groups come while the search still goes on. */
+const shows = () => stage === "done" || !!jobScene.groups;
+const unnamed = () => (shows() ? cards().filter((c) => c.photos >= 3) : []);
+export const countPeopleToDo = () => unnamed().length + (shows() ? questions().length : 0);
 
 export const peopleAnswers: Answers = {
   getPeople: () => {
@@ -173,10 +180,10 @@ export const peopleAnswers: Answers = {
     }));
     return ok({
       stage,
-      people: stage === "done" && !scene.faces ? people.sort((a, b) => b.photos - a.photos) : [],
+      people: shows() && !scene.faces ? people.sort((a, b) => b.photos - a.photos) : [],
       unnamed: unnamed(),
-      hidden: stage === "done" ? cards().filter((c) => c.photos < 3) : [],
-      questions: stage === "done" ? questions().length : 0,
+      hidden: shows() ? cards().filter((c) => c.photos < 3) : [],
+      questions: shows() ? questions().length : 0,
     });
   },
   deleteFaces: (namesToo) => {
@@ -198,7 +205,13 @@ export const peopleAnswers: Answers = {
   startFaces: () => {
     if (!mayLookForFaces()) return fail("invalidInput", "facesEnabled");
     stage = "running";
-    return startJob("faces", 40, { done: () => (stage = "done") });
+    return startJob("faces", 40, {
+      done: () => {
+        stage = "done";
+        if (clusters.size === 0 && !scene.faces) group();
+        emit({ type: "libraryChanged" });
+      },
+    });
   },
   getGroup: (group) => {
     const name = group.type === "person" ? (names.get(group.id) ?? null) : null;

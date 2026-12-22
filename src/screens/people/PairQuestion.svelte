@@ -31,12 +31,17 @@
   const open = $derived(answers.isOpen("pair", asOf));
   let wide = $state(0);
 
-  followLibrary(async (isCurrent) => {
+  /** Groups that are made again meanwhile do not change the question below the pointer. */
+  let isWanted = true;
+  followLibrary(async (isCurrent, own) => {
+    if (own) isWanted = true;
+    if (!isWanted) return;
     const asked = library.made;
     const next = await commands.nextPairQuestion();
     if (!isCurrent()) return;
     question = next.status === "ok" ? next.data : null;
     asOf = asked;
+    isWanted = question === null;
   });
 
   const ANSWERS: { value: PairAnswer; label: string; toast: string }[] = [
@@ -58,7 +63,9 @@
       change(commands.answerPairQuestion([seen(a), seen(b)], chosen.value), () => chosen.toast),
     );
     // The groups may have changed meanwhile: ask what there is now.
-    if (!recorded) library.changed(false);
+    if (recorded) return;
+    isWanted = true;
+    library.changed(false);
   }
 
   function keydown(event: KeyboardEvent) {

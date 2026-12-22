@@ -1,7 +1,7 @@
 <script lang="ts">
   import { copies } from "$lib/app/copies.svelte";
   import CopyDialog from "$lib/app/copy/Dialog.svelte";
-  import { undo } from "$lib/app/changes";
+  import { undo, withdrawOutdated } from "$lib/app/changes";
   import { isTyping } from "$lib/app/keys";
   import { library } from "$lib/app/library.svelte";
   import { MENUS, navigation, type Screen } from "$lib/app/navigation.svelte";
@@ -44,6 +44,9 @@
   $effect(() => setup.tellWhenRead());
   $effect(() => saves.follow());
   $effect(() => copies.follow());
+  $effect(() => {
+    if (library.change.count > 0) void withdrawOutdated();
+  });
 
   let frame = $state<HTMLDivElement | null>(null);
 

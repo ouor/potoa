@@ -33,6 +33,17 @@ class SettingsStore {
     return (this.#saving = this.#saving.then(() => this.#save(change)));
   }
 
+  /** After a command that changed whether faces are looked for: no other setting does. */
+  readFaces(): Promise<void> {
+    return (this.#saving = this.#saving.then(async () => {
+      const answer = await commands.getSettings();
+      if (answer.status === "error" || !this.current || !this.#saved) return;
+      const { facesEnabled } = answer.data;
+      this.#saved = { ...this.#saved, facesEnabled };
+      this.current = { ...this.current, facesEnabled };
+    }));
+  }
+
   async #save(change: Partial<Settings>) {
     const saved = this.#saved;
     if (!saved) return;

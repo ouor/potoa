@@ -11,7 +11,7 @@ export const ERROR_WORDS: Record<ErrorCode, Words> = {
   stale: { title: "그사이 내용이 바뀌었어요", help: "바뀐 내용을 확인하고 다시 해 보세요" },
   trialRequired: { title: "먼저 사진 일부로 시험해 주세요" },
   modelMissing: {
-    title: "분석 프로그램이 필요해요",
+    title: "사진을 알아보는 AI가 필요해요",
     help: "사진 보기와 날짜로 찾기는 지금도 할 수 있어요",
   },
   modelFailed: { title: "여러 번 해 봤지만 분석하지 못했어요" },

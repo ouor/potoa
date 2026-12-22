@@ -4,10 +4,11 @@
   import { attempt, library } from "$lib/app/library.svelte";
   import LoadProblem from "$lib/app/LoadProblem.svelte";
   import { setup } from "$lib/app/setup.svelte";
-  import { trial } from "$lib/app/trial.svelte";
+  import { BEFORE_TRIAL, trial } from "$lib/app/trial.svelte";
   import { photoCount, valuesText } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import Checkbox from "$lib/ui/Checkbox.svelte";
+  import Faces from "./Faces.svelte";
 
   /** Step 3: which tags to search by. All nine are analyzed either way. */
   trial.follow();
@@ -39,9 +40,12 @@
 </script>
 
 <header>
-  <h1>어떤 사진을 찾고 싶나요?</h1>
-  <p>켠 태그로 사진을 찾을 수 있어요. 꺼 둔 태그도 함께 분석하니 나중에 켜면 바로 쓸 수 있어요</p>
+  <h1>무엇으로 사진을 찾을까요?</h1>
 </header>
+<Faces />
+<p class="sub">
+  켠 태그로 사진을 찾을 수 있어요. 꺼 둔 태그도 함께 분석하니 나중에 켜면 바로 쓸 수 있어요
+</p>
 {#if library.error && tags.length === 0}
   <LoadProblem title="태그를 불러오지 못했어요" />
 {/if}
@@ -59,29 +63,40 @@
     </li>
   {/each}
 </ul>
-<p class="meta">
-  태그를 꺼도 분석 시간은 줄지 않아요. 사람 이름은 태그가 아니어도 찾을 수 있어요. 날짜와 장소는
-  사진에 적혀 있으면 찾을 수 있어요
-</p>
-<div class="buttons">
-  <Button variant="primary" size="l" busy={starting && "준비하는 중"} onclick={next}>
-    {trial.overview?.finished || trial.running ? "다음" : `${photoCount(trial.size)}으로 시험하기`}
-  </Button>
-  <Button variant="ghost" size="l" onclick={() => setup.go("models")}>이전</Button>
+<p class="meta">날짜와 장소는 사진에 적혀 있으면 태그 없이도 찾을 수 있어요</p>
+<div class="foot">
+  {#if !trial.overview?.finished && !trial.running}
+    <p class="meta">
+      {BEFORE_TRIAL}{trial.why ? `. ${trial.why}` : ""}
+    </p>
+  {/if}
+  <div class="buttons">
+    <Button variant="primary" size="l" busy={starting && "준비하는 중"} onclick={next}>
+      {trial.overview?.finished || trial.running
+        ? "다음"
+        : `${photoCount(trial.size)}으로 시험하기`}
+    </Button>
+    <Button variant="ghost" size="l" onclick={() => setup.go("models")}>이전</Button>
+  </div>
 </div>
-{#if !trial.overview?.finished && !trial.running}
-  <p class="meta">
-    모든 사진을 분석하기 전에 {photoCount(trial.size)}만 먼저 해 보고, AI가 맞게 했는지 확인해요{trial.why
-      ? `. ${trial.why}`
-      : ""}
-  </p>
-{/if}
 
 <style>
   ul {
     display: grid;
     grid-template-columns: 1fr 1fr;
     column-gap: var(--sp-10);
+  }
+
+  /* In sight on a low window too. */
+  .foot {
+    display: grid;
+    position: sticky;
+    bottom: 0;
+    gap: var(--sp-3);
+    margin-bottom: calc(-1 * var(--sp-6));
+    padding: var(--sp-4) 0 var(--sp-6);
+    border-top: 1px solid var(--line);
+    background: var(--bg);
   }
 
   li {

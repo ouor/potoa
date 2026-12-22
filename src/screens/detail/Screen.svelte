@@ -203,7 +203,10 @@
                 {#if nameOf(face.person)}
                   <span class="name">{nameOf(face.person)}</span>
                 {:else}
-                  <PersonPicker onpick={(person) => nameFace(face.id, person)}>
+                  <PersonPicker
+                    likely={shown.peopleWithoutFace}
+                    onpick={(person) => nameFace(face.id, person)}
+                  >
                     {#snippet trigger(props)}
                       <button type="button" {...props} class="name">누구인가요?</button>
                     {/snippet}

@@ -10,7 +10,7 @@ import { trial } from "./trial.svelte";
 
 export const STEPS: { step: SetupStep; name: string }[] = [
   { step: "folder", name: "사진 폴더" },
-  { step: "models", name: "분석 프로그램 받기" },
+  { step: "models", name: "사진을 알아보는 AI 받기" },
   { step: "tags", name: "찾고 싶은 태그" },
   {
     step: "trial",

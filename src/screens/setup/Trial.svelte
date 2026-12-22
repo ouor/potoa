@@ -2,16 +2,15 @@
   import FlaskConical from "@lucide/svelte/icons/flask-conical";
   import { commands } from "$lib/api";
   import { errorWords } from "$lib/app/errors";
-  import { startFullRun } from "$lib/app/full-run";
+  import { screenWhileAnalyzing, startFullRun } from "$lib/app/full-run";
   import { library } from "$lib/app/library.svelte";
   import { setup } from "$lib/app/setup.svelte";
-  import { trial } from "$lib/app/trial.svelte";
+  import { BEFORE_TRIAL, trial } from "$lib/app/trial.svelte";
   import TrialProgress from "$lib/app/TrialProgress.svelte";
   import { count, josa, photoCount, roughCount, takesText } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import EmptyState from "$lib/ui/EmptyState.svelte";
   import Notice from "$lib/ui/Notice.svelte";
-  import { isSeparate } from "../tags/status";
   import { tagsView } from "../tags/view.svelte";
 
   /** Step 4: the trial while it runs (`trial`) and what to do with its result (`ready`). */
@@ -20,8 +19,6 @@
   /** The tag that would make the most work, if one is worth a warning. */
   const worst = $derived(overview?.tags.find((tag) => tag.warn));
   const worstTag = $derived(worst && library.tag(worst.tag));
-  /** Tags with other questions need to be told where they apply, which S6 asks. */
-  const hasOther = $derived(library.tags.some((tag) => isSeparate(tag) && tag.applied === "later"));
 
   let starting = $state(false);
   async function begin() {
@@ -37,9 +34,16 @@
   }
   async function applyAll() {
     starting = true;
+    const next = screenWhileAnalyzing();
     const started = await startFullRun();
     starting = false;
-    if (started) setup.leave();
+    if (started) setup.leave(next);
+  }
+  /** The trial was of all photos there are. */
+  function goOn() {
+    const next = screenWhileAnalyzing();
+    setup.finish();
+    setup.leave(next);
   }
   const stop = async () => {
     if (trial.job) await commands.cancelJob(trial.job.id);
@@ -52,60 +56,62 @@
   <header>
     <h1>먼저 {photoCount(trial.size)}만 분석하고 있어요</h1>
     <p>
-      받은 곳과 폴더를 골고루 섞어 골랐어요. 끝나면 맞게 했는지 함께 볼게요{trial.why
-        ? `. ${trial.why}`
-        : ""}
+      받은 곳과 폴더를 골고루 섞어 골랐어요{trial.why ? `. ${trial.why}` : ""}
     </p>
   </header>
-  <TrialProgress note="다 끝나면 전체 예상 시간도 알려드려요">
+  <TrialProgress>
     {#snippet actions()}
       {#if trial.job?.problem === "gpuUnavailable"}
         <Button variant="ghost" onclick={() => setup.leave()}>나중에</Button>
       {:else}
         <Button variant="ghost" onclick={stop}>그만두기</Button>
+        <span class="meta">지금까지 한 것은 남아요</span>
       {/if}
     {/snippet}
   </TrialProgress>
 {:else if overview?.finished}
   <header>
-    <h1>시험이 끝났어요</h1>
-    <p>결과를 훑어보고 틀린 게 많은 태그만 고치면 돼요</p>
+    {#if overview.remaining > 0}
+      <h1>시험이 끝났어요</h1>
+      <p>
+        남은 {photoCount(overview.remaining)}을 분석하면
+        <b>
+          {typeof overview.seconds === "number" ? takesText(overview.seconds) : "시간이 꽤 걸려요"}
+        </b>. PC를 껐다 켜도 이어서 해요
+      </p>
+    {:else}
+      <h1>사진을 모두 분석했어요</h1>
+      <p>이제 태그로 찾을 수 있어요</p>
+    {/if}
   </header>
   {#if worst && worstTag}
     <Notice
       tone="unsure"
       title="{josa(worstTag.name, '은/는')} {photoCount(overview.photos)} 중 {photoCount(
-        worst.toReview,
+        worst.toReview + worst.notWorthReviewing,
       )}이 애매해요"
-      text="그대로 적용하면 직접 볼 사진이 약 {roughCount(
+      text="모두 분석하면 확인할 태그가 약 {roughCount(
         worst.expectedReviews,
-      )}장 생겨요. 기준을 고치면 줄어들 수 있지만, 그 태그만 따로 분석하느라 시간이 더 걸려요"
+      )}개 생겨요. 결과를 먼저 보고 기준을 고치면 줄어들 수 있어요"
     />
   {/if}
-  {#if overview.remaining > 0}
-    <p>
-      남은 {photoCount(overview.remaining)}을 분석하면
-      <b>
-        {typeof overview.seconds === "number" ? takesText(overview.seconds) : "시간이 꽤 걸려요"}
-      </b>. PC를 껐다 켜도 이어서 해요
-    </p>
-  {/if}
   <div class="buttons">
-    <Button variant="primary" size="l" onclick={showResult}>시험 결과 보기</Button>
-    {#if !hasOther}
-      <Button size="l" busy={starting && "시작하는 중"} onclick={applyAll}>
+    {#if overview.remaining > 0}
+      <Button variant="primary" size="l" busy={starting && "시작하는 중"} onclick={applyAll}>
         모든 사진 분석하기
       </Button>
-      <span class="sub">사진 파일은 바뀌지 않아요</span>
+      <Button size="l" onclick={showResult}>결과 먼저 보기</Button>
+    {:else}
+      <Button variant="primary" size="l" onclick={goOn}>사진 찾으러 가기</Button>
+      <Button size="l" onclick={showResult}>결과 보기</Button>
     {/if}
   </div>
-{:else if overview}
+  <p class="meta">어느 쪽을 골라도 사진 파일은 바뀌지 않아요</p>
+{:else if overview && !trial.ending}
   <header>
     <h1>먼저 {count(trial.size)}장으로 시험해 볼까요?</h1>
     <p>
-      사진을 골고루 섞어 골라요. 결과를 보고 전체에 적용할지 정하면 돼요{trial.why
-        ? `. ${trial.why}`
-        : ""}
+      {BEFORE_TRIAL}{trial.why ? `. ${trial.why}` : ""}
     </p>
   </header>
   <div class="buttons">

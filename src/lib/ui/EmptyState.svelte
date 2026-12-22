@@ -31,6 +31,7 @@
     margin: auto;
     padding: var(--sp-8);
     text-align: center;
+    text-wrap: balance;
   }
 
   .actions {

@@ -2,6 +2,10 @@ import { CommandError, commands, type TagId, type TrialOverview } from "$lib/api
 import { trialSize } from "./job-words";
 import { attempt, library } from "./library.svelte";
 
+/** Before it starts (RUN-13). */
+export const BEFORE_TRIAL =
+  "시작하면 곧 걸리는 시간을 알려드려요. 분석하는 동안 PC가 느려질 수 있어요. 언제든 멈췄다 이어서 할 수 있어요";
+
 /** The trial of 200 photos: the first run, the tags screen and making a tag share it. */
 class Trial {
   overview = $state.raw<TrialOverview | null>(null);
@@ -23,6 +27,9 @@ class Trial {
     return this.overview?.tags.some((tried) => tried.tag === tag) ?? false;
   }
 
+  /** The trial has just ended and its result is being read. */
+  ending = $state(false);
+
   async load() {
     const request = ++this.#request;
     const answer = await commands.getTrial();
@@ -38,13 +45,21 @@ class Trial {
   follow() {
     let wasRunning = true;
     let seen = -1;
-    $effect(() => {
+    $effect.pre(() => {
       const { count, own } = library.change;
       const ended = wasRunning && !this.running;
       wasRunning = this.running;
       if (this.running || (!ended && count !== seen && !own)) return;
       seen = count;
-      void this.load();
+      this.ending = ended;
+      void this.load().then(() => (this.ending = false));
+    });
+    // How long all photos take is measured anew all the time (RUN-13).
+    const part = $derived(
+      typeof this.job?.secondsLeft === "number" ? Math.floor(this.job.done / 20) : null,
+    );
+    $effect(() => {
+      if (part !== null) void this.load();
     });
   }
 

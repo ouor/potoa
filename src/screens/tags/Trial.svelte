@@ -5,9 +5,9 @@
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import { commands } from "$lib/api";
   import { errorWords } from "$lib/app/errors";
-  import { startFullRun } from "$lib/app/full-run";
+  import { screenWhileAnalyzing, startFullRun } from "$lib/app/full-run";
   import { attempt, followLibrary, library } from "$lib/app/library.svelte";
-  import { navigation } from "$lib/app/navigation.svelte";
+  import { navigation, type Screen } from "$lib/app/navigation.svelte";
   import { trial } from "$lib/app/trial.svelte";
   import TrialProgress from "$lib/app/TrialProgress.svelte";
   import { josa, photoCount, roughCount, takesText } from "$lib/text";
@@ -16,7 +16,7 @@
   import EmptyState from "$lib/ui/EmptyState.svelte";
   import { untrack } from "svelte";
   import ApplyScope from "./ApplyScope.svelte";
-  import { isSeparate, MANY, percent } from "./status";
+  import { isSeparate, MANY } from "./status";
   import TrialPhotos from "./TrialPhotos.svelte";
   import { tagsView } from "./view.svelte";
 
@@ -73,7 +73,10 @@
 
   let dialog = $state(false);
   let starting = $state(false);
+  /** Known before the start, which ends the first run. */
+  let next: Screen = "photos";
   async function apply() {
+    next = screenWhileAnalyzing();
     if (applying.length > 0) {
       dialog = true;
       return;
@@ -81,7 +84,7 @@
     starting = true;
     const started = await startFullRun();
     starting = false;
-    if (started) navigation.open("photos");
+    if (started) navigation.open(next);
   }
 
   const left = $derived(
@@ -107,7 +110,7 @@
     if (needsFullRun)
       return {
         title: left,
-        text: "사진 파일은 바뀌지 않아요. PC를 껐다 켜도 이어서 해요",
+        text: "PC를 껐다 켜도 이어서 해요",
       };
     return analysis
       ? { title: "전체에 적용하고 있어요", text: "아래에서 진행 상황을 볼 수 있어요" }
@@ -146,7 +149,7 @@
       <h1>{photoCount(trial.size)} 시험 결과</h1>
       {#if !trial.running && rows.length > 0}
         <p class="sub">
-          틀린 사진을 눌러 고쳐 주세요. 다 보지 않아도 전체에 적용할 수 있어요{trial.why
+          틀린 사진만 눌러 주세요. 다시 누르면 취소돼요. 사진 파일은 바뀌지 않아요{trial.why
             ? `. ${trial.why}`
             : ""}
         </p>
@@ -181,7 +184,7 @@
   {:else if overview}
     <div class="split">
       <nav aria-label="태그별 결과">
-        {#each rows as { tag, share, expectedReviews } (tag.id)}
+        {#each rows as { tag, share, toReview, notWorthReviewing, expectedReviews } (tag.id)}
           {const many = $derived(share > MANY)}
           <button
             aria-current={tag.id === chosen?.tag.id ? "true" : undefined}
@@ -190,18 +193,17 @@
             <span>{tag.name}</span>
             <span class={["share", many ? "many" : "meta"]}>
               {#if many}<CircleHelp size={16} strokeWidth={1.75} aria-label="많음" />{/if}
-              {percent(share)}
+              애매 {photoCount(toReview + notWorthReviewing)}
             </span>
             {#if tag.id === chosen?.tag.id}
               <span class="meta all">
-                직접 볼 사진 {expectedReviews > 0 ? `약 ${roughCount(expectedReviews)}장` : "없음"}
+                {expectedReviews > 0
+                  ? `모두 분석하면 확인할 태그 약 ${roughCount(expectedReviews)}개`
+                  : "확인할 태그가 없어요"}
               </span>
             {/if}
           </button>
         {/each}
-        <p class="meta">
-          %는 {photoCount(overview.photos)} 중 직접 볼 애매한 사진이에요. 많을수록 직접 볼 사진이 늘어요
-        </p>
       </nav>
       {#if chosen}
         {#key chosen.tag.id}
@@ -263,7 +265,7 @@
   ondone={(all) => {
     dialog = false;
     tagsView.openList();
-    if (all) navigation.open("photos");
+    if (all) navigation.open(next);
   }}
 />
 <ConfirmDialog
@@ -352,10 +354,6 @@
   .all {
     grid-column: 1 / -1;
     color: var(--text-2);
-  }
-
-  nav > p {
-    padding: var(--sp-4) var(--sp-3);
   }
 
   .share {

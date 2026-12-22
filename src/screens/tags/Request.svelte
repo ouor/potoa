@@ -30,7 +30,10 @@
     label = "";
     if (!redirect?.query) return;
     void queryText(redirect.query).then((text) => {
-      if (redirect === maker.redirect) label = text;
+      if (redirect !== maker.redirect) return;
+      // A region and its parts are found by the shortest name.
+      const names = redirect.to === "placeSearch" ? text.split(" 또는 ") : [text];
+      label = names.reduce((a, b) => (b.length < a.length ? b : a));
     });
   });
 

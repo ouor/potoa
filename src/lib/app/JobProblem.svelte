@@ -35,7 +35,7 @@
 <Notice tone="danger" title={words.title} {text}>
   {#snippet actions()}
     {#if problem === "modelMissing"}
-      <Button size="s" onclick={() => setup.openModels()}>분석 프로그램 받기</Button>
+      <Button size="s" onclick={() => setup.openModels()}>AI 받기</Button>
     {:else if problem === "gpuUnavailable"}
       <Button size="s" onclick={() => resume("withoutGpu")}>느리게 계속</Button>
     {:else}

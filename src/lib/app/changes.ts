@@ -4,16 +4,29 @@ import { photoCount } from "$lib/text";
 import { say, withdraw } from "./toasts.svelte";
 
 /** The "취소" on screen, for the last step only. */
-let last: Parameters<typeof withdraw>[0] | null = null;
+let last: { id: Change["id"]; action: Parameters<typeof withdraw>[0] } | null = null;
 
 /**
  * Call after a step that can be taken back but says nothing, instead of
  * `library.changed(true)`: an older "취소" on screen would no longer work.
  */
 export function changedQuietly() {
-  if (last) withdraw(last);
+  if (last) withdraw(last.action);
   last = null;
   library.changed(true);
+}
+
+/**
+ * After a change that may not be from here: once groups of faces were made again, merging or
+ * moving them can no longer be taken back, so the "취소" goes too.
+ */
+export async function withdrawOutdated() {
+  const offer = last;
+  if (!offer) return;
+  const newest = await commands.getLastChange();
+  if (newest.status === "error" || newest.data?.id === offer.id || last !== offer) return;
+  withdraw(offer.action);
+  last = null;
 }
 
 /**
@@ -35,8 +48,9 @@ export async function change(
 /** Says what was done, with a "취소" that takes back only this. */
 export function offerBack({ id }: Change, text: string) {
   library.changed(true);
-  last = { label: "취소", run: () => void undo(id) };
-  say(text, last);
+  const action = { label: "취소", run: () => void undo(id) };
+  last = { id, action };
+  say(text, action);
 }
 
 /** Says what it was: after a save or an analysis it is not what the user did last. */

@@ -2,23 +2,22 @@
   import Pause from "@lucide/svelte/icons/pause";
   import Play from "@lucide/svelte/icons/play";
   import { commands, pictureUrl, type PhotoId, type TagId } from "$lib/api";
-  import { count, photoCount } from "$lib/text";
+  import { count, leftText, photoCount, takesText } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import ProgressBar from "$lib/ui/ProgressBar.svelte";
   import type { Snippet } from "svelte";
   import JobProblem from "./JobProblem.svelte";
+  import { bringButtons } from "./controls.svelte";
   import { attempt, library } from "./library.svelte";
   import { trial } from "./trial.svelte";
 
   type Props = {
     /** The tag that is tried, or `null` for the built-in ones. */
     tag?: TagId | null;
-    /** On the right above the bar. */
-    note?: string;
     /** Beside the pause button. */
     actions?: Snippet;
   };
-  let { tag = null, note, actions }: Props = $props();
+  let { tag = null, actions }: Props = $props();
 
   /** Asking for the photos that are done costs a query, so not at every step. */
   const PAUSE = 2_000;
@@ -43,6 +42,13 @@
     });
   });
 
+  $effect(() => bringButtons("trial"));
+
+  /** From the 20th photo on, at the speed of this PC (RUN-13). */
+  const left = $derived(job?.secondsLeft ?? null);
+  const hasMore = $derived((library.summary?.photos ?? 0) > trial.size);
+  const all = $derived(left === null ? null : (trial.overview?.seconds ?? null));
+
   const words = $derived.by(() => {
     switch (job?.status) {
       case "queued":
@@ -65,9 +71,18 @@
     <div class="line">
       <b>{count(job.done)} / {photoCount(job.total ?? trial.size)}</b>
       {#if words}<span class="sub">{words}</span>{/if}
-      {#if note}<span class="sub end">{note}</span>{/if}
+      {#if left !== null && !words}<span class="sub end">{leftText(left)}</span>{/if}
     </div>
     <ProgressBar value={job.done} max={job.total ?? trial.size} label="시험" />
+    {#if tag === null && hasMore}
+      <p class="sub">
+        {#if all === null}
+          곧 걸리는 시간을 알려드려요
+        {:else}
+          모든 사진을 분석하면 <b>{takesText(all)}</b>
+        {/if}
+      </p>
+    {/if}
   </div>
   {#if job.problem}<JobProblem {job} problem={job.problem} />{/if}
   {#if recent.length > 0}

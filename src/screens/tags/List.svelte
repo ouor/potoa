@@ -17,7 +17,7 @@
   import ApplyScope from "./ApplyScope.svelte";
   import { maker } from "./maker.svelte";
   import TagSettings from "./TagSettings.svelte";
-  import { isOutdated, isSeparate, MANY, percent, progressOf } from "./status";
+  import { isOutdated, isSeparate, MANY, progressOf } from "./status";
   import { tagsView } from "./view.svelte";
 
   /** S4: all tags on the left, the settings of one on the right. */
@@ -229,7 +229,7 @@
           <span class={["share", share > MANY ? "many" : "meta"]}>
             {#if tag.enabled && analyzed > 0}
               {#if share > MANY}<CircleHelp size={16} strokeWidth={1.75} />{/if}
-              애매 {percent(share)}
+              확인할 태그 {count(tag.counts.toReview)}개
             {/if}
           </span>
           <ChevronRight size={18} strokeWidth={1.75} />
@@ -301,7 +301,7 @@
   li {
     position: relative;
     display: grid;
-    grid-template-columns: 44px minmax(0, 1fr) 150px 96px 18px;
+    grid-template-columns: 44px minmax(0, 1fr) 150px 140px 18px;
     align-items: center;
     gap: var(--sp-3);
     min-height: 60px;
@@ -357,9 +357,15 @@
 
   .share {
     display: inline-flex;
+    justify-content: end;
+    white-space: nowrap;
     align-items: center;
     gap: var(--sp-1);
     pointer-events: none;
+  }
+
+  .share :global(svg) {
+    flex: none;
   }
 
   .many {
@@ -381,7 +387,7 @@
     }
 
     li:not(.draft) {
-      grid-template-columns: 44px minmax(0, 1fr) 84px 18px;
+      grid-template-columns: 44px minmax(0, 1fr) 144px 18px;
     }
 
     .progress {

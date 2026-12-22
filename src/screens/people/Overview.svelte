@@ -5,22 +5,25 @@
     commands,
     unwrap,
     type ClusterCard,
+    type ClusterId,
     type Group,
     type PeopleOverview,
     type PersonId,
   } from "$lib/api";
   import { errorWords } from "$lib/app/errors";
+  import { findFaces } from "$lib/app/faces";
+  import { isGrouping } from "$lib/app/job-words";
   import { isTyping } from "$lib/app/keys";
-  import { attempt, followLibrary, library } from "$lib/app/library.svelte";
+  import { followLibrary, library } from "$lib/app/library.svelte";
   import { navigation } from "$lib/app/navigation.svelte";
-  import { settings } from "$lib/app/settings.svelte";
   import { count, photoCount } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import EmptyState from "$lib/ui/EmptyState.svelte";
   import FaceImage from "$lib/ui/FaceImage.svelte";
+  import Notice from "$lib/ui/Notice.svelte";
   import SelectionBar from "$lib/ui/SelectionBar.svelte";
   import { tick } from "svelte";
-  import { groupKey } from "./groups";
+  import { groupKey, settle } from "./groups";
   import MergeDialog, { type MergeSide } from "./MergeDialog.svelte";
   import NameField from "./NameField.svelte";
   import PairQuestion from "./PairQuestion.svelte";
@@ -37,18 +40,26 @@
   let hiddenLimit = $state(MORE);
   let page = $state<HTMLElement | null>(null);
 
+  /** Cards with a name being typed. */
+  const held = new Set<ClusterId>();
+  function hold(cluster: ClusterId) {
+    held.add(cluster);
+    return () => void held.delete(cluster);
+  }
+
   async function load(isCurrent = () => true) {
     try {
       const first = overview === null;
       const people = await unwrap(commands.getPeople());
       if (!isCurrent()) return;
-      overview = people;
+      overview = overview ? { ...people, ...settle(overview, people, held) } : people;
       failure = null;
       if (!first || !from) return;
       await tick();
       page?.querySelector<HTMLElement>(`[data-group="${groupKey(from)}"]`)?.focus();
     } catch (error) {
-      if (isCurrent()) failure = error;
+      // What is being typed is worth more than saying so.
+      if (isCurrent() && held.size === 0) failure = error;
     }
   }
   followLibrary(load);
@@ -57,13 +68,15 @@
   const unnamed = $derived(overview?.unnamed ?? []);
   const hidden = $derived(overview?.hidden ?? []);
   const job = $derived(library.jobs?.jobs.find(({ kind }) => kind === "faces"));
+  const analyzing = $derived(
+    library.jobs?.jobs.some(({ kind }) => kind === "faces" || kind === "tags") ?? false,
+  );
   const nothing = $derived(people.length + unnamed.length + hidden.length === 0);
 
-  async function startFaces() {
-    if ((await attempt(commands.setFacesEnabled(true))) === undefined) return;
-    void settings.load();
-    await attempt(commands.startFaces());
-  }
+  const grouping = $derived(!!job && isGrouping(job));
+  const isOff = $derived(overview?.stage === "off" || overview?.stage === "notStarted");
+  const ABOUT =
+    "비슷한 얼굴끼리 모아 드려요. 얼굴 정보는 이 PC에만 있고 설정에서 모두 지울 수 있어요";
 
   // Choosing groups to merge
 
@@ -72,6 +85,16 @@
   let merging = $state.raw<MergeSide[] | null>(null);
   /** The field with a taken name, to go back to. */
   let asking = $state.raw<HTMLElement | null>(null);
+
+  /** The card of that field. */
+  let taken: ClusterId | null = null;
+
+  let starting = $state(false);
+  async function start() {
+    starting = true;
+    await findFaces();
+    starting = false;
+  }
 
   const sides = $derived(
     new Map<string, MergeSide>([
@@ -98,12 +121,16 @@
     selected = new Set();
   }
 
-  function askTaken(cluster: ClusterCard, person: PersonId, field: HTMLElement | null) {
+  function askTaken(
+    { photos, cover }: ClusterCard,
+    now: ClusterId,
+    person: PersonId,
+    field: HTMLElement | null,
+  ) {
     const owner = sides.get(`person:${person}`);
-    const other = sides.get(`cluster:${cluster.id}`);
-    if (!owner || !other) return;
+    if (!owner) return;
     asking = field;
-    merging = [owner, other];
+    merging = [owner, { group: { type: "cluster", id: now }, name: null, photos, cover }];
   }
 
   /** The named group leaves the list, so the next field is looked up before that. */
@@ -152,7 +179,11 @@
           {cluster}
           {people}
           onnamed={(field) => void goOn(field)}
-          ontaken={(person, field) => askTaken(cluster, person, field)}
+          ontaken={(person, now, field) => {
+            taken = cluster.id;
+            askTaken(cluster, now, person, field);
+          }}
+          {hold}
         />
       </li>
     {/each}
@@ -164,7 +195,13 @@
     <header>
       <div>
         <h1>인물</h1>
-        {#if !nothing}<p class="sub">이름을 붙이면 그 사람 사진을 모두 찾을 수 있어요</p>{/if}
+        {#if !nothing}
+          <p class="sub">
+            {analyzing
+              ? "분석하는 동안 이름을 붙여 보세요"
+              : "이름을 붙이면 그 사람 사진을 모두 찾을 수 있어요"}
+          </p>
+        {/if}
       </div>
       {#if people.length + unnamed.length > 1}
         <Button aria-pressed={selecting} onclick={() => (selecting ? stop() : (selecting = true))}>
@@ -181,35 +218,32 @@
       </div>
     {:else if overview && nothing}
       <div class="empty">
-        {#if overview.stage === "off"}
-          <EmptyState icon={Users} title="얼굴로 사람 묶기가 꺼져 있어요">
+        {#if isOff}
+          <EmptyState icon={Users} title="얼굴로 사람을 찾을까요?" text={ABOUT}>
             {#snippet actions()}
-              <Button onclick={() => navigation.open("settings")}>설정 열기</Button>
-            {/snippet}
-          </EmptyState>
-        {:else if overview.stage === "notStarted"}
-          <EmptyState
-            icon={Users}
-            title="사진을 아직 분석하지 않았어요"
-            text="얼굴을 찾으면 같은 사람끼리 모아 드려요. 사진은 이 PC 밖으로 나가지 않아요"
-          >
-            {#snippet actions()}
-              <Button variant="primary" onclick={startFaces}>얼굴 찾기 시작</Button>
+              <Button variant="primary" disabled={starting} onclick={start}>얼굴 찾기 시작</Button>
             {/snippet}
           </EmptyState>
         {:else if overview.stage === "running"}
           <EmptyState
             icon={Users}
-            title="얼굴을 찾고 있어요"
-            text="{job
+            title={grouping ? "비슷한 얼굴을 모으고 있어요" : "얼굴을 찾고 있어요"}
+            text="{job && !grouping
               ? `${photoCount(job.done)}까지 봤어요. `
-              : ''}비슷한 얼굴이 모이는 대로 여기에 나타나요"
+              : ''}모이는 대로 여기에 나타나요. 분석하는 동안 이름을 붙여 보세요"
           />
         {:else}
           <EmptyState icon={Users} title="사진에서 얼굴을 찾지 못했어요" />
         {/if}
       </div>
     {:else if overview}
+      {#if isOff}
+        <Notice title="지금은 새 얼굴을 찾지 않아요" text={ABOUT}>
+          {#snippet actions()}
+            <Button size="s" disabled={starting} onclick={start}>얼굴 찾기 시작</Button>
+          {/snippet}
+        </Notice>
+      {/if}
       {#if overview.questions > 0 && !selecting}
         <PairQuestion questions={overview.questions} />
       {/if}
@@ -300,6 +334,10 @@
   }}
   onmerged={() => {
     void goOn(asking);
+    // Their names are given now, whatever is still in the fields.
+    if (taken !== null) held.delete(taken);
+    for (const { group } of merging ?? []) if (group.type === "cluster") held.delete(group.id);
+    taken = null;
     merging = null;
     asking = null;
     stop();

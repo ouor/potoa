@@ -21,7 +21,7 @@ export type Program = {
 
 const PROGRAMS: { key: Program["key"]; does: string; ids: AssetId[] }[] = [
   { key: "tags", does: "사진 태그", ids: ["decisionModel", "decisionProjector"] },
-  { key: "faces", does: "얼굴 묶기", ids: ["faceDetector", "faceRecognizer"] },
+  { key: "faces", does: "얼굴 찾기", ids: ["faceDetector", "faceRecognizer"] },
   { key: "drafts", does: "새 태그 초안 쓰기", ids: ["draftModel"] },
 ];
 

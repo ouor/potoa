@@ -194,6 +194,7 @@
       ? [
           {
             what: "확인할 태그",
+            tags: preview.toReview,
             photos: preview.unsure,
             why: "확인하면 쓸 수 있어요",
             go: () => navigation.open("review"),
@@ -361,9 +362,14 @@
           <section>
             <h3>쓰지 않는 것</h3>
             <ul class="left-out">
-              {#each leftOut as { what, photos, why, go } (what)}
+              {#each leftOut as { what, tags, photos, why, go } (what)}
                 <li>
-                  {what} <span class="sub">사진 {photoCount(photos)}, {why}</span>
+                  {#if tags}
+                    사진 {photoCount(photos)}의 확인할 태그 {count(tags)}개
+                    <span class="sub">{why}</span>
+                  {:else}
+                    {what} <span class="sub">사진 {photoCount(photos)}, {why}</span>
+                  {/if}
                   {#if go}<LinkButton onclick={go}>검토하러 가기</LinkButton>{/if}
                 </li>
               {/each}

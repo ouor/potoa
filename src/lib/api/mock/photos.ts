@@ -19,7 +19,7 @@ import {
   TAGS,
   type Photo,
 } from "./library";
-import { countPeopleToDo, faceless, faceQuestion } from "./people";
+import { clusterOf, countPeopleToDo, faceless, faceQuestion } from "./people";
 import { toReview } from "./review";
 import { scene } from "./scenes";
 
@@ -145,7 +145,7 @@ function detail(photo: Photo): PhotoDetail {
     }),
     faces: photo.picture.faces.map((area, i) => ({
       id: photo.id * 10 + i,
-      cluster: 100 + i,
+      cluster: clusterOf(photo.id * 10 + i),
       person: named[i]?.[0] ?? null,
       area,
     })),

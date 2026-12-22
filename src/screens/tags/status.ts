@@ -12,7 +12,6 @@ export function progressOf({ counts }: Tag) {
 
 /** More than this is a lot of work, and usually a sign of an unclear question (PRD REV-7). */
 export const MANY = 0.2;
-export const percent = (share: number) => `${Math.round(share * 100)}%`;
 
 /** Whether the answers of now belong to an earlier question. */
 export const isOutdated = (tag: Tag) =>

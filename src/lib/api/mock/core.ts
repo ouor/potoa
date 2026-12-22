@@ -73,7 +73,8 @@ export let job: Job | null = jobScene.kind
         copy: 1_250,
       }[jobScene.kind],
       total: totals[jobScene.kind],
-      secondsLeft: jobScene.unmeasured || jobScene.counting || jobScene.grouping ? null : 10_200,
+      secondsLeft:
+        jobScene.kind === "trial" || jobScene.counting || jobScene.grouping ? null : 10_200,
       problem: jobScene.problem ?? null,
       shortage: jobScene.problem === "diskFull" ? { drive: "C:", missing: 1.2e9 } : null,
       problemTag: jobScene.problem === "questionTooLong" ? 10 : null,
@@ -115,7 +116,9 @@ export const overview = (): JobsOverview => ({
 setInterval(() => {
   if (job?.status !== "running") return;
   job.done = Math.min(job.done + step, goal ?? Infinity);
-  if (job.secondsLeft) job.secondsLeft -= 1;
+  // A trial is measured from its 20th photo on.
+  if (job.kind === "trial") job.secondsLeft = job.done < 20 ? null : (goal ?? 0) - job.done;
+  else if (job.secondsLeft) job.secondsLeft -= 1;
   if (job.done === goal) endJob();
   emit({ type: "jobs", overview: overview() });
 }, 1000);

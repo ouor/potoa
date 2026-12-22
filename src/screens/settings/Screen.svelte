@@ -107,7 +107,7 @@
   {@render part("사진 폴더", folders)}
   {@render part("날짜와 위치", dates)}
   {@render part("화면", look)}
-  {@render part("분석 프로그램", programs)}
+  {@render part("사진을 알아보는 AI", programs)}
   {@render part("얼굴 정보", faces)}
   {@render part("개인정보", privacy)}
   {@render part("백업", backup)}

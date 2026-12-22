@@ -1,5 +1,6 @@
 <script lang="ts">
   import { commands } from "$lib/api";
+  import { allowFaces, findFaces } from "$lib/app/faces";
   import { attempt, library } from "$lib/app/library.svelte";
   import { settings } from "$lib/app/settings.svelte";
   import { say } from "$lib/app/toasts.svelte";
@@ -22,11 +23,6 @@
 
   const on = $derived(settings.current?.facesEnabled === true);
 
-  async function change(enabled: boolean) {
-    await attempt(commands.setFacesEnabled(enabled));
-    await settings.load();
-  }
-
   async function ask() {
     namesToo = false;
     const people = await attempt(commands.getPeople());
@@ -43,7 +39,7 @@
     const done = await attempt(commands.deleteFaces(namesToo));
     working = false;
     if (done === undefined) return;
-    void settings.load();
+    void settings.readFaces();
     library.changed(true);
     ondeleted();
     left = done;
@@ -56,10 +52,15 @@
 <ul class="list">
   <li>
     <div class="grow">
-      <b>얼굴로 사람 묶기</b>
+      <b>얼굴 찾기</b>
       <p class="meta">끄면 새 얼굴을 찾지 않아요. 붙여 둔 이름은 남아요</p>
     </div>
-    <Switch label="얼굴로 사람 묶기" checked={on} disabled={!settings.current} onchange={change} />
+    <Switch
+      label="얼굴 찾기"
+      checked={on}
+      disabled={!settings.current}
+      onchange={(find) => (find ? findFaces() : allowFaces(false))}
+    />
   </li>
   <li>
     <div class="grow">
@@ -90,7 +91,7 @@
           : `붙인 이름 ${count(names)}개는 남아요. 얼굴로 찾은 사진은 이름과 떨어지고, 직접 붙인 사진만 이름으로 찾을 수 있어요`}
       </li>
     {/if}
-    {#if on}<li>다시 찾지 않으려면 ‘얼굴로 사람 묶기’도 꺼 주세요</li>{/if}
+    <li>다시 켤 때까지 얼굴을 찾지 않아요</li>
   </ul>
   {#if names > 0}
     <Checkbox checked={namesToo} disabled={working} onchange={(next) => (namesToo = next)}>

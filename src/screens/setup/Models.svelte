@@ -88,16 +88,22 @@
 </script>
 
 <header>
-  <h1>{ready ? "분석 프로그램이 준비됐어요" : "분석 프로그램을 받을까요?"}</h1>
+  <h1>
+    {#if ready}
+      사진을 알아보는 AI가 준비됐어요
+    {:else}
+      사진을 알아보는 AI 받기{bytes > 0 ? ` (${bytesText(bytes, 1)})` : ""}
+    {/if}
+  </h1>
   <p>
     {ready
       ? "이제 인터넷이 없어도 이 PC 안에서 사진을 분석할 수 있어요"
-      : "사진을 이 PC 안에서 분석하려면 처음 한 번만 받으면 돼요"}
+      : "처음 한 번만, 받는 데 돈이 들지 않아요. 받은 뒤에는 인터넷이 없어도 돼요"}
   </p>
 </header>
 
 {#if models.error}
-  <EmptyState icon={CloudOff} title="분석 프로그램 목록을 불러오지 못했어요">
+  <EmptyState icon={CloudOff} title="받을 AI 목록을 불러오지 못했어요">
     {#snippet actions()}<Button onclick={() => models.load()}>다시 시도</Button>{/snippet}
   </EmptyState>
 {:else if models.list}
@@ -144,7 +150,7 @@
           {gigabytes(received)} / {bytesText(bytes, 1)}{left === null ? "" : `, ${leftText(left)}`}
         </span>
       </div>
-      <ProgressBar value={received} max={bytes} label="분석 프로그램 받기" />
+      <ProgressBar value={received} max={bytes} label="사진을 알아보는 AI 받기" />
       <p class="meta">끊겨도 받은 곳부터 이어서 받아요</p>
     </div>
     <div class="buttons">
@@ -196,7 +202,7 @@
         </Checkbox>
       {/if}
       <Checkbox checked={agreed} onchange={(on) => (agreed = on)}>
-        받을 프로그램의 라이선스를 읽었고 동의해요
+        받을 AI의 라이선스를 읽었고 동의해요
       </Checkbox>
     </div>
     <div class="note">

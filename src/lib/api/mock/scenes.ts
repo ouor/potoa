@@ -53,7 +53,7 @@ export const LIBRARY_SCENES = {
   fresh: { ...usual, label: "아직 분석 안 함", analyzed: 0 },
   first: { ...usual, label: "처음 켬", analyzed: 0, noFolders: true },
   few: { ...usual, label: "사진 40장", photos: 40 },
-  facesoff: { ...usual, label: "사람 묶기 꺼짐", faces: "off" },
+  facesoff: { ...usual, label: "얼굴 찾기 꺼짐", faces: "off" },
   nofaces: { ...usual, label: "얼굴 없음", faces: "none" },
   broken: { ...usual, label: "불러오기 오류", broken: true },
   unread: { ...usual, label: "폴더와 태그 오류", unread: "library" },
@@ -71,7 +71,8 @@ export type JobScene = {
   problem?: ErrorCode;
   counting?: boolean;
   grouping?: boolean;
-  unmeasured?: boolean;
+  /** Some faces are grouped already. */
+  groups?: boolean;
   idle?: IdleState;
   /** Photos passed over, by the job that runs or by those that ended. */
   skipped?: number;
@@ -80,7 +81,7 @@ export type JobScene = {
 export const JOB_SCENES = {
   tags: { label: "태그 분석", kind: "tags", status: "running" },
   import: { label: "사진 읽기", kind: "import", status: "running", counting: true },
-  trial: { label: "시험", kind: "trial", status: "running", unmeasured: true },
+  trial: { label: "시험", kind: "trial", status: "running" },
   trialmemory: {
     label: "시험 중 메모리",
     kind: "trial",
@@ -95,6 +96,7 @@ export const JOB_SCENES = {
   },
   preparing: { label: "분석 준비", kind: "tags", status: "preparing" },
   faces: { label: "얼굴 찾기", kind: "faces", status: "running" },
+  naming: { label: "얼굴 찾는 중, 모인 얼굴 있음", kind: "faces", status: "running", groups: true },
   grouping: { label: "얼굴 묶기", kind: "faces", status: "running", grouping: true },
   save: { label: "저장", kind: "save", status: "running" },
   restore: { label: "저장 되돌리기", kind: "restore", status: "running" },

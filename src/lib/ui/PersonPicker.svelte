@@ -15,6 +15,8 @@
     creates?: boolean;
     /** People not to offer. */
     without?: PersonId[];
+    /** On top of the list: those who are likely here. */
+    likely?: PersonId[];
     onpick: (person: { id: PersonId; name: string }) => void;
     /** Makes the new person together with the change, so that one undo takes back both. */
     oncreate?: (name: string) => void;
@@ -25,6 +27,7 @@
     top,
     creates = true,
     without = [],
+    likely = [],
     onpick,
     oncreate,
     trigger,
@@ -34,9 +37,13 @@
   let text = $state("");
   let input = $state<HTMLElement | null>(null);
   const name = $derived(text.trim());
-  const found = $derived(
-    people.filter((p) => !without.includes(p.id) && p.name.includes(name)).slice(0, 50),
-  );
+  const found = $derived.by(() => {
+    const all = people.filter((p) => !without.includes(p.id) && p.name.includes(name));
+    const [first, rest] = [true, false].map((is) =>
+      all.filter((p) => likely.includes(p.id) === is),
+    );
+    return [...(first ?? []), ...(rest ?? [])].slice(0, 50);
+  });
   const isNew = $derived(creates && name !== "" && !people.some((p) => p.name === name));
 
   // Also when it is opened from outside, without the trigger.

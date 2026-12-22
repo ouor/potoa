@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { bringButtons } from "$lib/app/controls.svelte";
   import { commands, type Job } from "$lib/api";
   import { diskFullWords } from "$lib/app/errors";
   import { hintsFor, reasonText } from "$lib/app/save-words";
@@ -29,6 +30,9 @@
     await library.loadJobs();
     working = false;
   }
+  const kind = $derived(job.kind);
+  $effect(() => bringButtons(kind));
+
   const pause = () => run(() => attempt(commands.pauseJob(job.id)));
   const resume = () => run(() => attempt(commands.resumeJob(job.id, "normal")));
   const end = () => run(() => attempt(commands.cancelJob(job.id)));

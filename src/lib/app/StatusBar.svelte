@@ -7,6 +7,7 @@
   import { commands } from "$lib/api";
   import Button from "$lib/ui/Button.svelte";
   import ProgressBar from "$lib/ui/ProgressBar.svelte";
+  import { hasButtons } from "./controls.svelte";
   import { copies } from "./copies.svelte";
   import { announcement, jobWords } from "./job-words";
   import { attempt, library } from "./library.svelte";
@@ -16,6 +17,9 @@
   const words = $derived(library.jobs && jobWords(library.jobs, library.folders));
 
   const writes = $derived(job?.kind === "save" || job?.kind === "restore");
+
+  /** The detail view lies above the screen and its buttons. */
+  const elsewhere = $derived(!!job && hasButtons(job.kind) && !navigation.viewer);
 
   async function act() {
     if (!job) return;
@@ -51,7 +55,7 @@
         {#if words.progress}<span class="progress">{words.progress}</span>{/if}
         {#if words.left}<span class="sub">{words.left}</span>{/if}
       </button>
-      {#if words.action}
+      {#if words.action && !elsewhere}
         <Button
           size="s"
           variant={words.action === "pause" ? "ghost" : "secondary"}

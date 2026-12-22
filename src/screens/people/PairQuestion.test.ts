@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { afterEach, expect, test, vi } from "vitest";
 import { commands } from "$lib/api";
+import { library } from "$lib/app/library.svelte";
 import { hold } from "$lib/testing/hold";
 import PairQuestion from "./PairQuestion.svelte";
 
@@ -25,4 +26,17 @@ test("a second key waits for the next question", async () => {
     expect(answer).toHaveBeenCalledTimes(2);
   });
   expect(answer.mock.calls[1]?.[0]).not.toEqual(answer.mock.calls[0]?.[0]);
+});
+
+test("groups that are made again do not change the question on screen", async () => {
+  const next = vi.spyOn(commands, "nextPairQuestion");
+  // What the test before has done is counted by then.
+  await new Promise((done) => setTimeout(done, 100));
+  render(PairQuestion, { questions: 5 });
+  await screen.findByText("같은 사람인가요?");
+  library.changed(false);
+  await new Promise((done) => setTimeout(done, 200));
+  expect(next).toHaveBeenCalledTimes(1);
+  library.changed(true);
+  await vi.waitFor(() => expect(next).toHaveBeenCalledTimes(2));
 });

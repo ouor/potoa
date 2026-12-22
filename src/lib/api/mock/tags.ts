@@ -493,7 +493,10 @@ export const tagAnswers: Answers = {
       finished: isFinished(),
       tags: tags.sort((a, b) => b.expectedReviews - a.expectedReviews),
       remaining,
-      seconds: isFinished() ? Math.round(remaining * TOGETHER) : null,
+      seconds:
+        isFinished() || (running("trial")?.done ?? 0) >= 20
+          ? Math.round(remaining * TOGETHER)
+          : null,
     });
   },
   getTrialResult: (id) => {

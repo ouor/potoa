@@ -12,6 +12,7 @@
   import DisconnectedFolders from "$lib/app/DisconnectedFolders.svelte";
   import EditQuestions from "$lib/app/EditQuestions.svelte";
   import { ERROR_WORDS } from "$lib/app/errors";
+  import { bringButtons } from "$lib/app/controls.svelte";
   import { startFullRun } from "$lib/app/full-run";
   import { analyzedPhotos, isGrouping, jobWords, trialSize } from "$lib/app/job-words";
   import JobProblem from "$lib/app/JobProblem.svelte";
@@ -70,6 +71,9 @@
 
   // The job
 
+  const kind = $derived(job?.kind);
+  $effect(() => (kind ? bringButtons(kind) : undefined));
+
   let working = $state(false);
   async function run(action: () => Promise<unknown>) {
     working = true;
@@ -100,7 +104,7 @@
         const first = "최근 사진부터 분석해요. 끝난 사진은 바로 찾을 수 있어요";
         if (position?.type === "grouping")
           return "사진은 모두 봤어요. 다 모으면 인물에서 볼 수 있어요";
-        if (kind === "faces") return "얼굴을 모두 찾은 뒤에 같은 사람끼리 한꺼번에 묶어요";
+        if (kind === "faces") return "찾은 얼굴은 비슷한 것끼리 인물 화면에 모여요";
         if (!position) return first;
         if (position.type === "undated") return `${first}. 지금은 날짜 모르는 사진을 보고 있어요`;
         const month = position.month ? `-${String(position.month).padStart(2, "0")}` : "";

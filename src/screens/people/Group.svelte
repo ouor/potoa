@@ -32,11 +32,15 @@
   import TextField from "$lib/ui/TextField.svelte";
   import { DropdownMenu } from "bits-ui";
   import { onMount } from "svelte";
-  import { nameError } from "./groups";
+  import { groupOf, nameError } from "./groups";
   import MergeDialog, { type MergeSide } from "./MergeDialog.svelte";
 
   type Props = { group: Group; onleave: () => void; onopen: (group: Group) => void };
-  let { group, onleave, onopen }: Props = $props();
+  let { group: opened, onleave, onopen }: Props = $props();
+
+  /** Its faces are in another group now, because the groups were made again. */
+  let moved = $state.raw<Group | null>(null);
+  const group = $derived(moved ?? opened);
 
   let detail = $state.raw<GroupDetail | null>(null);
   let failure = $state.raw<unknown>(null);
@@ -45,7 +49,7 @@
   let merged = $state(false);
   let removes = $state(false);
 
-  function load(isCurrent: () => boolean) {
+  function load(isCurrent: () => boolean, own: boolean) {
     unwrap(commands.getGroup(group)).then(
       (data) => {
         if (!isCurrent()) return;
@@ -56,8 +60,9 @@
       (error) => {
         if (!isCurrent()) return;
         // A group without a name disappears when it is merged or its last face moves.
-        if (detail) onleave();
-        else failure = error;
+        if (!detail) failure = error;
+        else if (own) onleave();
+        else void follow(isCurrent);
       },
     );
     void commands.getLastChange().then((last) => {
@@ -65,6 +70,15 @@
     });
   }
   followLibrary(load, () => group);
+
+  /** Goes on with the same face, so that a name half typed is not lost. */
+  async function follow(isCurrent: () => boolean) {
+    const [first] = faces;
+    const next = first ? await groupOf(first.face, first.photo) : null;
+    if (!isCurrent()) return;
+    if (next === null || next === group.id) onleave();
+    else moved = { type: "cluster", id: next };
+  }
 
   const name = $derived(detail?.name ?? null);
   const faces = $derived(detail?.faces ?? []);

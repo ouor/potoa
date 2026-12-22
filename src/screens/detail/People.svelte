@@ -3,8 +3,15 @@
   import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import Plus from "@lucide/svelte/icons/plus";
   import X from "@lucide/svelte/icons/x";
-  import { commands, type FaceId, type PersonId, type PhotoDetail } from "$lib/api";
+  import {
+    commands,
+    type FaceId,
+    type FaceQuestion,
+    type PersonId,
+    type PhotoDetail,
+  } from "$lib/api";
   import { change } from "$lib/app/changes";
+  import { library } from "$lib/app/library.svelte";
   import { josa } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import FaceImage from "$lib/ui/FaceImage.svelte";
@@ -31,6 +38,23 @@
 
   const people = $derived(peopleIn(detail));
   const strangers = $derived(detail.faces.filter((face) => typeof face.person !== "number"));
+
+  /** "이 얼굴이 민준인가요?", about somebody put in by hand (PPL-11). */
+  const question = $derived(detail.faceQuestion ?? null);
+  const asked = $derived(people.find((person) => person.id === question?.person));
+  /** It stays on screen until the photo was read again, and takes one answer. */
+  let answered = $state.raw<FaceQuestion | null>(null);
+  async function answer(person: { name: string }, same: boolean) {
+    if (!shown || !question || answered === question) return;
+    answered = question;
+    const done = await change(commands.answerFaceQuestion(question, same), () =>
+      same
+        ? `이 얼굴을 ${given(person.name, "으로/로")} 정했어요`
+        : `이 얼굴은 ${given(person.name, "이/가")} 아니라고 기억할게요`,
+    );
+    // The photo has changed meanwhile: show what there is now.
+    if (!done) library.changed(false);
+  }
 
   async function addPerson(person: { id: PersonId; name: string }) {
     if (!shown) return;
@@ -168,11 +192,31 @@
       role="presentation"
     >
       <FaceImage face={face.id} />
-      <PersonPicker onpick={(person) => shown && nameFace(face.id, person)}>
-        {#snippet trigger(props)}
-          <LinkButton {...props}>누구인가요?</LinkButton>
-        {/snippet}
-      </PersonPicker>
+      {#if question?.face === face.id && asked}
+        <div class="question">
+          <span>이 얼굴이 <b>{asked.name}</b>인가요?</span>
+          <div>
+            {#each [true, false] as same (same)}
+              <Button
+                size="s"
+                disabled={!shown || answered === question}
+                onclick={() => answer(asked, same)}
+              >
+                {same ? "맞아요" : "다른 사람이에요"}
+              </Button>
+            {/each}
+          </div>
+        </div>
+      {:else}
+        <PersonPicker
+          likely={detail.peopleWithoutFace}
+          onpick={(person) => shown && nameFace(face.id, person)}
+        >
+          {#snippet trigger(props)}
+            <LinkButton {...props}>누구인가요?</LinkButton>
+          {/snippet}
+        </PersonPicker>
+      {/if}
     </div>
   {/each}
   {#if people.length + strangers.length + detail.unsurePeople.length === 0}
@@ -205,6 +249,21 @@
 
   .person b {
     flex: 1;
+  }
+
+  .question {
+    display: grid;
+    gap: var(--sp-2);
+    padding: var(--sp-2) 0;
+  }
+
+  .question b {
+    font-weight: var(--fw-strong);
+  }
+
+  .question div {
+    display: flex;
+    gap: var(--sp-2);
   }
 
   .confirm {
