@@ -13,7 +13,7 @@ import {
   type Photo,
 } from "./library";
 import { countPeopleToDo } from "./people";
-import { countToReview } from "./review";
+import { toReview } from "./review";
 import { scene } from "./scenes";
 
 function without(query: SearchQuery, condition: Condition): SearchQuery {
@@ -186,7 +186,7 @@ export const photoAnswers: Answers = {
       withPlace: photos.filter((p) => p.place.length > 0).length,
       newPhotos: scene.newPhotos ?? 0,
       editQuestions: editQuestions.length,
-      toReview: countToReview(),
+      toReview: toReview(photos).tags,
       peopleToDo: countPeopleToDo(),
     }),
   listEditQuestions: () => ok(editQuestions),

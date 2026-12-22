@@ -9,7 +9,7 @@ use potoa_core::{
     ids::{TagId, ValueId},
     search::{DateCondition, SearchQuery, TagValueRef, UnsureMode},
 };
-use potoa_store::{Store, StoreResult, analysis, people, review, search};
+use potoa_store::{Store, StoreResult, analysis, people, review, search, tags::Photos};
 use potoa_testkit::{Rng, library};
 use rusqlite::{Transaction, params};
 
@@ -68,9 +68,9 @@ fn typical_searches_stay_within_a_second() {
 
     // The menu shows these after every change.
     let start = Instant::now();
-    let to_review = store.read(review::count_unsure).unwrap();
-    println!("{to_review} unsure photos in {:?}", start.elapsed());
-    assert!(to_review > 0 && start.elapsed() < LIMIT);
+    let to_review = store.read(|db| review::count_to_review(db, Photos::All)).unwrap();
+    println!("{to_review:?} in {:?}", start.elapsed());
+    assert!(to_review.tags > 0 && start.elapsed() < LIMIT);
     let start = Instant::now();
     let unnamed = store.read(|db| people::count_unnamed(db, 3)).unwrap();
     let questions = store.read(people::open_questions).unwrap().len();

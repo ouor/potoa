@@ -50,10 +50,12 @@ pub struct TrialOverview {
 #[serde(rename_all = "camelCase")]
 pub struct TrialTag {
     pub tag: TagId,
+    /// Unsure and not answered. Like in the review, without those on hold (REV-10).
     pub to_review: u32,
     /// Unsure, but left out of the review (REV-8).
     pub not_worth_reviewing: u32,
-    /// For the whole library, if applied as it is.
+    /// `to_review`, and as many of the other photos of the library as were unsure in the
+    /// trial, if it is applied as it is.
     pub expected_reviews: u32,
     /// More than 20% unsure: suggest a better question.
     pub warn: bool,
@@ -175,13 +177,16 @@ impl Judged {
         };
         let unsure = || self.guesses.iter().filter(|(_, guess)| !guess.sure);
         let worth = unsure().filter(|(_, guess)| useful(guess.value)).count() as u32;
-        let open = unsure().filter(|(photo, _)| !self.human.contains_key(photo));
+        let open =
+            unsure().filter(|(photo, _)| !self.human.contains_key(photo) && !self.held.contains(photo));
         let (to_review, not_worth): (Vec<_>, Vec<_>) = open.partition(|(_, guess)| useful(guess.value));
+        let to_review = to_review.len() as u32;
+        let others = library.saturating_sub(trial_photos);
         TrialTag {
             tag: tag.id,
-            to_review: to_review.len() as u32,
+            to_review,
             not_worth_reviewing: not_worth.len() as u32,
-            expected_reviews: share(worth, trial_photos, library),
+            expected_reviews: to_review + share(worth, trial_photos, others),
             warn: worth * 100 > trial_photos * UNSURE_WARNING_PERCENT,
         }
     }

@@ -17,13 +17,15 @@ use potoa_core::{
     ErrorCode,
     criteria::{TagDefinition, ValueDefinition},
     date::{DateSource, PartialDate},
+    save::SaveOptions,
     search::{DateCondition, SearchQuery, UnsureMode},
     tag::{TagKind, TagScope, TagState},
 };
 use potoa_engine::{
     library::PairAnswer,
     people::FaceStage,
-    review::{ReviewList, ReviewSubmission},
+    review::{ReviewList, ReviewSubmission, WrongPhoto},
+    save::SaveTarget,
     search::{Condition, Doubt, SectionKind, SuggestionTarget},
     system::{Settings, Theme},
     tags::{Applied, DraftOutcome},
@@ -766,3 +768,47 @@ fn settings_stay_and_licenses_have_texts() {
     assert!(licenses.iter().any(|license| license.name == "serde"));
     assert!(licenses.iter().all(|license| !license.text.is_empty()));
 }
+/// PRD REV-10
+#[test]
+fn every_screen_counts_the_same_tags_to_review() {
+    let app = App::new();
+    for index in 0..6 {
+        app.file(&format!("{index}.jpg"), &format!("hash={index}"));
+    }
+    app.add(&app.photos());
+    let photos = app.all().photos;
+    app.document(&photos[..4], 0.6);
+    app.unknown(&photos[3..]);
+    let group = app.engine.list_review_groups().unwrap().remove(0);
+    app.engine
+        .submit_review(ReviewSubmission {
+            list: group.list,
+            tag: group.tag,
+            value: group.value,
+            shown: vec![photos[0]],
+            wrong: vec![WrongPhoto {
+                photo: photos[0],
+                value: None,
+            }],
+        })
+        .unwrap();
+    let preview = |target| app.engine.preview_save(target, SaveOptions::default()).unwrap();
+    let all = preview(SaveTarget::AllChanges);
+    let tags = app.engine.list_tags().unwrap();
+    let kind = tags.iter().find(|tag| tag.id == group.tag).unwrap();
+    assert_eq!((all.to_review, all.unsure), (3, 3));
+    assert_eq!(app.engine.get_library_summary().unwrap().to_review, 3);
+    assert_eq!((kind.counts.unsure, kind.counts.to_review), (4, 3));
+    let then = app
+        .engine
+        .preview_strictness(kind.id, kind.strictness)
+        .unwrap()
+        .then;
+    assert_eq!(then, kind.counts);
+
+    let some = preview(SaveTarget::Photos {
+        photos: vec![photos[0], photos[1], photos[4]],
+    });
+    assert_eq!((some.to_review, some.unsure), (1, 1));
+}
+

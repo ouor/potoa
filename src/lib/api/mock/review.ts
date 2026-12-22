@@ -44,6 +44,16 @@ function listOf(photo: Photo, tag: TagId): ReviewList | null {
   return role === "none" || role === "unknown" ? "notWorthReviewing" : "unsure";
 }
 
+/** What is left to review in these photos (PRD REV-10). */
+export function toReview(some: Photo[]) {
+  const tags = TAGS.filter((tag) => tag.enabled);
+  const counts = some.map((p) => tags.filter((tag) => listOf(p, tag.id) === "unsure").length);
+  return {
+    tags: counts.reduce((sum, count) => sum + count, 0),
+    photos: counts.filter((count) => count > 0).length,
+  };
+}
+
 const inGroup = (list: ReviewList, tag: TagId, value: ValueId) =>
   photos.filter((p) => p.answers.get(tag)?.value === value && listOf(p, tag) === list);
 
@@ -63,11 +73,6 @@ function allGroups(): ReviewGroup[] {
   }
   return [...groups.values()];
 }
-
-export const countToReview = () =>
-  allGroups()
-    .filter((group) => group.list === "unsure")
-    .reduce((sum, group) => sum + group.photos, 0);
 
 export const reviewAnswers: Answers = {
   listReviewGroups: () => ok(allGroups()),

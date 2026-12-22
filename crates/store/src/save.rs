@@ -17,7 +17,8 @@ use crate::{
     convert::{Db, Words, id_list},
     library::{FileStatus, Stamp},
     now_ms,
-    tags::not_found,
+    review::{self, ToReview},
+    tags::{Photos, not_found},
 };
 
 // What to write -------------------------------------------------------------
@@ -135,27 +136,26 @@ pub fn all_photos(db: &Transaction<'_>) -> StoreResult<Vec<PhotoId>> {
 /// Photos about which a save says less than the user may expect.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LeftOut {
-    pub unsure: u32,
+    pub to_review: ToReview,
     pub not_analyzed: u32,
     pub human_dates: u32,
 }
 
 pub fn count_left_out(db: &Transaction<'_>, photos: &[PhotoId]) -> StoreResult<LeftOut> {
+    let to_review = review::count_to_review(db, Photos::Only(photos))?;
     let counts = db.query_row(
         "WITH chosen AS (SELECT value AS id FROM json_each(?1)),
               shown AS (SELECT id FROM tag WHERE enabled = 1 AND status = 'active')
          SELECT
-             (SELECT count(DISTINCT photo_id) FROM photo_tag
-              WHERE photo_id IN chosen AND tag_id IN shown AND state = 'unsure'),
              (SELECT count(*) FROM chosen WHERE EXISTS (SELECT 1 FROM shown WHERE NOT EXISTS
                  (SELECT 1 FROM photo_tag s WHERE s.photo_id = chosen.id AND s.tag_id = shown.id))),
              (SELECT count(*) FROM photo WHERE id IN chosen AND human_date_start IS NOT NULL)",
         [id_list(photos)],
         |row| {
             Ok(LeftOut {
-                unsure: row.get(0)?,
-                not_analyzed: row.get(1)?,
-                human_dates: row.get(2)?,
+                to_review,
+                not_analyzed: row.get(0)?,
+                human_dates: row.get(1)?,
             })
         },
     )?;

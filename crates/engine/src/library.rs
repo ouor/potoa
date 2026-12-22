@@ -14,6 +14,7 @@ use potoa_store::{
     edits,
     library::{self, SkipReason},
     people, review, search,
+    tags::Photos,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -185,7 +186,7 @@ impl Engine {
                 with_place: library::count_with_place(db)?,
                 new_photos: library::new_photos(db)?.len() as u32,
                 edit_questions: edits::questions(db)?.len() as u32,
-                to_review: review::count_unsure(db)?,
+                to_review: review::count_to_review(db, Photos::All)?.tags,
                 people_to_do: people::count_unnamed(db, PHOTOS_TO_SHOW)?
                     + people::open_questions(db)?.len() as u32,
             })

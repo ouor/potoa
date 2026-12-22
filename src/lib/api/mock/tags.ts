@@ -477,11 +477,12 @@ export const tagAnswers: Answers = {
       const unsure = [...trial.now].filter(([, answer]) => answer.state === "unsure");
       const open = unsure.filter(([photo]) => !human.has(photo));
       const share = unsure.filter(([, a]) => isUseful(a)).length / trialPhotos.length;
+      const toReview = open.filter(([, answer]) => isUseful(answer)).length;
       return {
         tag: tag.id,
-        toReview: open.filter(([, answer]) => isUseful(answer)).length,
+        toReview,
         notWorthReviewing: open.filter(([, answer]) => !isUseful(answer)).length,
-        expectedReviews: Math.round(share * photos.length),
+        expectedReviews: toReview + Math.round(share * (photos.length - trialPhotos.length)),
         warn: share > 0.2,
       };
     });

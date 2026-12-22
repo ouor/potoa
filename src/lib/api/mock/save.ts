@@ -20,6 +20,7 @@ import {
   type Answers,
 } from "./core";
 import { PEOPLE, search, TAGS, type Photo } from "./library";
+import { toReview } from "./review";
 import { saveScene, scene } from "./scenes";
 
 type Shown = { id: number; target: SaveTarget; options: SaveOptions; photos: Photo[] };
@@ -44,7 +45,8 @@ function wantedWords(photo: Photo, { humanOnly, includePeople }: SaveOptions): S
     if (word) words.add(word);
   }
   for (const [person, state] of includePeople ? photo.people : []) {
-    if (state === "yes" || (state === "auto" && !humanOnly)) words.add(PEOPLE.get(person) ?? "");
+    if (state === "yes" || state === "faceless" || (state === "auto" && !humanOnly))
+      words.add(PEOPLE.get(person) ?? "");
   }
   return words;
 }
@@ -122,7 +124,8 @@ function preview(target: SaveTarget, options: SaveOptions) {
       ),
     })),
     blocked,
-    unsure: having("unsure"),
+    toReview: toReview(some).tags,
+    unsure: toReview(some).photos,
     notAnalyzed: having("notAnalyzed"),
     humanDates: some.filter((photo) => photo.human).length,
   });

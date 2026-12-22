@@ -42,7 +42,9 @@ pub struct SavePreview {
     pub added: Vec<KeywordCount>,
     pub removed: Vec<RemovedKeyword>,
     pub blocked: Vec<BlockedFile>,
-    /// Photos with tags that are left out because they are not certain.
+    /// Tags that are left out until they are reviewed, counted as in the review (PRD
+    /// REV-10), and the photos that have them.
+    pub to_review: u32,
     pub unsure: u32,
     pub not_analyzed: u32,
     pub human_dates: u32,
@@ -157,7 +159,8 @@ impl Engine {
             added: count_keywords(plan.files.iter().flat_map(|file| &file.added)),
             removed: self.explain_removed(&plan)?,
             blocked: plan.blocked.clone(),
-            unsure: plan.left_out.unsure,
+            to_review: plan.left_out.to_review.tags,
+            unsure: plan.left_out.to_review.photos,
             not_analyzed: plan.left_out.not_analyzed,
             human_dates: plan.left_out.human_dates,
         };

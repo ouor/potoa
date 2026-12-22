@@ -245,14 +245,15 @@ pub struct TagCounts {
     pub not_applicable: u32,
     pub failed: u32,
     pub not_analyzed: u32,
-    /// Part of `unsure`, without those whose best guess is "none" or "unknown" (REV-8).
+    /// Part of `unsure`, as in the review: without those on hold and those whose best guess
+    /// is "none" or "unknown" (REV-8, REV-10).
     pub to_review: u32,
     /// Answered with an earlier question.
     pub outdated: u32,
 }
 
 impl TagCounts {
-    fn add(&mut self, state: TagState, role: Option<ValueRole>, outdated: bool, photos: u32) {
+    fn add(&mut self, state: TagState, role: Option<ValueRole>, outdated: bool, held: bool, photos: u32) {
         let count = match state {
             TagState::Auto => &mut self.auto,
             TagState::Unsure => &mut self.unsure,
@@ -262,7 +263,7 @@ impl TagCounts {
             TagState::NotAnalyzed => &mut self.not_analyzed,
         };
         *count += photos;
-        if state == TagState::Unsure && role.is_some_and(worth_reviewing) {
+        if state == TagState::Unsure && !held && role.is_some_and(worth_reviewing) {
             self.to_review += photos;
         }
         if outdated {
@@ -274,17 +275,19 @@ impl TagCounts {
 pub fn counts(db: &Transaction<'_>, tag: TagId) -> StoreResult<TagCounts> {
     let mut counts = TagCounts::default();
     let mut statement = db.prepare_cached(
-        "SELECT t.state, v.role, t.outdated, count(*)
+        "SELECT t.state, v.role, t.outdated, h.tag_id IS NOT NULL, count(*)
          FROM photo_tag t JOIN photo p ON p.id = t.photo_id AND p.visible = 1
          LEFT JOIN tag_value v ON v.id = t.value_id
-         WHERE t.tag_id = ?1 GROUP BY 1, 2, 3",
+         LEFT JOIN review_hold h ON h.photo_id = t.photo_id AND h.tag_id = t.tag_id
+         WHERE t.tag_id = ?1 GROUP BY 1, 2, 3, 4",
     )?;
     let mut rows = statement.query([tag.0])?;
     let mut analyzed = 0;
     while let Some(row) = rows.next()? {
         let role = row.get::<_, Option<Db<ValueRole>>>(1)?.map(|role| role.0);
-        let photos: u32 = row.get(3)?;
-        counts.add(row.get::<_, Db<TagState>>(0)?.0, role, row.get(2)?, photos);
+        let photos: u32 = row.get(4)?;
+        let state = row.get::<_, Db<TagState>>(0)?.0;
+        counts.add(state, role, row.get(2)?, row.get(3)?, photos);
         analyzed += photos;
     }
     let visible: u32 = db.query_row("SELECT count(*) FROM photo WHERE visible = 1", [], |row| {
@@ -306,12 +309,15 @@ pub fn preview_strictness(
     };
     let roles: BTreeMap<ValueId, ValueRole> = values(db, tag)?.into_iter().map(|v| (v.id, v.role)).collect();
     let mut counts = TagCounts::default();
-    let mut statement = db.prepare("SELECT id FROM photo WHERE visible = 1")?;
-    let mut rows = statement.query([])?;
+    let mut statement = db.prepare(
+        "SELECT id, EXISTS (SELECT 1 FROM review_hold h WHERE h.photo_id = photo.id AND h.tag_id = ?1)
+         FROM photo WHERE visible = 1",
+    )?;
+    let mut rows = statement.query([tag.0])?;
     while let Some(row) = rows.next()? {
         let (resolved, outdated) = rule.decide(db, PhotoId(row.get(0)?))?;
         let role = resolved.value.and_then(|value| roles.get(&value).copied());
-        counts.add(resolved.state, role, outdated, 1);
+        counts.add(resolved.state, role, outdated, row.get(1)?, 1);
     }
     Ok(counts)
 }
