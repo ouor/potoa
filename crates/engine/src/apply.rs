@@ -9,7 +9,7 @@ use potoa_core::{
 use potoa_store::{
     analysis::{self as rows, Range},
     search,
-    tags::TagRow,
+    tags::{self, TagRow},
     trial,
 };
 
@@ -23,8 +23,9 @@ use crate::{
 };
 
 impl Engine {
+    /// Also for built-in wording: what asking it alone, once edited, would take.
     pub fn estimate_apply(&self, tag: TagId, target: ApplyTarget) -> AppResult<ApplyEstimate> {
-        let tag = self.separate_tag(tag)?;
+        let tag = self.context.store.read(|db| tags::get(db, tag))?;
         let plan = self.plan_apply(&tag, &target)?;
         self.estimate(&plan)
     }
@@ -39,7 +40,7 @@ impl Engine {
                 "this question was not tried",
             ));
         }
-        let fixed = match target {
+        let fixed = match &target {
             ApplyTarget::Everything => None,
             ApplyTarget::Search { .. } => Some(self.plan_apply(&tag, &target)?.photo_ids()),
         };
@@ -56,6 +57,10 @@ impl Engine {
                 revision: tag.revision,
             },
             fixed: fixed.is_some(),
+            search: match target {
+                ApplyTarget::Everything => None,
+                ApplyTarget::Search { query } => Some(query),
+            },
         };
         self.start_job(JobKind::Tags, &scope, fixed.as_deref())
     }
@@ -90,7 +95,11 @@ impl Engine {
     }
 
     pub(crate) fn estimate(&self, plan: &Plan) -> AppResult<ApplyEstimate> {
-        let speeds = self.context.store.read(|db| plan.speeds(db))?;
+        let identity = self.context.ports.models.decision_identity();
+        let speeds = self
+            .context
+            .store
+            .read(|db| plan.expected_speeds(db, &identity))?;
         Ok(ApplyEstimate {
             photos: plan.queue.len() as u32,
             seconds: plan.seconds(&speeds),

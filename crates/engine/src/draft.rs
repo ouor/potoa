@@ -3,7 +3,7 @@
 
 use potoa_core::{
     AppError, AppResult, ErrorCode,
-    criteria::{TagDefinition, ValueDefinition},
+    criteria::{self, TagDefinition, ValueDefinition},
     ids::{TagId, ValueId},
     ports::Feedback,
     redirect::{Destination, RedirectContext, redirect},
@@ -118,14 +118,15 @@ impl Engine {
         if feedback.is_empty() {
             return Err(AppError::invalid("answers", "no answers to learn from"));
         }
-        let definition = definition(&tag);
+        let current = definition(&tag);
+        let definition = current.clone();
         let context = self.context.clone();
         let revised = self.jobs.on_ai_lane(move || {
             context
                 .models
                 .draft(|session, limit| session.revise(&definition, &feedback, limit))
         })?;
-        Ok(Some(revised))
+        Ok((!criteria::says_the_same(&current, &revised)).then_some(revised))
     }
 }
 

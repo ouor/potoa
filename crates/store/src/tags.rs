@@ -487,16 +487,6 @@ fn values(db: &Transaction<'_>, tag: TagId) -> StoreResult<Vec<ValueRow>> {
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// Whether photos outside the trial have an answer to the current question.
-pub fn is_applied_beyond_trial(db: &Transaction<'_>, tag: &TagRow) -> StoreResult<bool> {
-    Ok(db
-        .prepare(
-            "SELECT 1 FROM ai_answer a WHERE a.revision_id = ?1
-             AND NOT EXISTS (SELECT 1 FROM trial_photo t WHERE t.photo_id = a.photo_id)",
-        )?
-        .exists([tag.revision.0])?)
-}
-
 pub fn set_enabled(db: &Transaction<'_>, tag: TagId, enabled: bool) -> StoreResult<()> {
     changed_one(
         db.execute(

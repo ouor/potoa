@@ -84,7 +84,14 @@ impl Engine {
     /// Only what the user has to download.
     pub fn list_models(&self) -> AppResult<Vec<Model>> {
         let assets = &self.context.ports.assets;
+        let models = self.downloadable();
         let downloads = self.context.downloads.lock();
+        let left = models
+            .iter()
+            .filter(|info| downloads.problems.get(&info.id) == Some(&ErrorCode::DiskFull))
+            .map(|info| info.bytes.saturating_sub(assets.received(info.id)))
+            .sum();
+        let shortage = if left > 0 { self.shortage(left)? } else { None };
         let state = |id| {
             let received = assets.received(id);
             let problem = downloads.problems.get(&id).copied();
@@ -95,13 +102,13 @@ impl Engine {
                 _ if received > 0 || problem.is_some() => ModelState::Stopped {
                     received,
                     problem,
-                    shortage: None,
+                    shortage: shortage.clone().filter(|_| problem == Some(ErrorCode::DiskFull)),
                 },
                 _ => ModelState::Missing,
             }
         };
-        let models = self.downloadable().into_iter();
         Ok(models
+            .into_iter()
             .map(|info| Model {
                 state: state(info.id),
                 info,
@@ -129,11 +136,8 @@ impl Engine {
         if wanted.is_empty() {
             return Ok(());
         }
-        let folder = assets.folder();
-        // It may not be there before the first download.
-        let existing = folder.ancestors().find(|folder| folder.is_dir());
-        if needed > context.ports.files.free_space(existing.unwrap_or(folder))? {
-            return Err(AppError::new(ErrorCode::DiskFull, "models"));
+        if let Some(shortage) = self.shortage(needed)? {
+            return Err(AppError::disk_full(shortage, "models"));
         }
 
         let mut state = context.downloads.lock();
@@ -182,6 +186,15 @@ impl Engine {
             ErrorCode::ChecksumMismatch,
             "not one of the models",
         ))
+    }
+
+    /// What the drive of the models lacks for so many bytes more.
+    fn shortage(&self, needed: u64) -> AppResult<Option<DiskShortage>> {
+        let folder = self.context.ports.assets.folder();
+        // It may not be there before the first download.
+        let existing = folder.ancestors().find(|folder| folder.is_dir());
+        let free = self.context.ports.files.free_space(existing.unwrap_or(folder))?;
+        Ok((needed > free).then(|| DiskShortage::at(folder, Some(needed - free))))
     }
 
     fn downloadable(&self) -> Vec<AssetInfo> {
@@ -252,6 +265,7 @@ mod tests {
         open: Mutex<bool>,
         opened: Condvar,
         problem: Option<ErrorCode>,
+        bytes: u64,
     }
 
     impl AssetStore for Gated {
@@ -262,7 +276,7 @@ mod tests {
                 version: String::new(),
                 source: String::new(),
                 license: String::new(),
-                bytes: 10,
+                bytes: self.bytes,
                 downloaded,
             };
             vec![
@@ -309,6 +323,10 @@ mod tests {
     }
 
     fn start(problem: Option<ErrorCode>) -> Test {
+        start_with(problem, 10)
+    }
+
+    fn start_with(problem: Option<ErrorCode>, bytes: u64) -> Test {
         let folder = tempfile::tempdir().unwrap();
         let assets = Arc::new(Gated {
             folder: folder.path().join("models"),
@@ -316,6 +334,7 @@ mod tests {
             open: Mutex::new(false),
             opened: Condvar::new(),
             problem,
+            bytes,
         });
         let mut ports = testing::ports();
         ports.assets = assets.clone();
@@ -379,6 +398,18 @@ mod tests {
         test.engine.cancel_downloads().unwrap();
         test.finish();
         assert_eq!(test.states(), [ModelState::Missing, ModelState::Missing]);
+    }
+
+    #[test]
+    fn missing_room_is_told() {
+        const PIB: u64 = 1 << 50;
+        let test = start_with(None, PIB);
+        let error = test.engine.download_models(MODELS.to_vec()).unwrap_err();
+        assert_eq!(error.code, ErrorCode::DiskFull);
+        let shortage = error.shortage.unwrap();
+        assert!(shortage.drive.is_some());
+        assert!((PIB..2 * PIB).contains(&shortage.missing.unwrap()));
+        assert_eq!(test.states()[0], ModelState::Missing);
     }
 
     #[test]

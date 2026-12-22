@@ -1,6 +1,9 @@
 //! The one error type that crosses crate and IPC boundaries.
 
-use std::io;
+use std::{
+    io,
+    path::{Component, Path, Prefix},
+};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -66,6 +69,21 @@ pub struct DiskShortage {
     pub missing: Option<u64>,
 }
 
+impl DiskShortage {
+    pub fn at(folder: &Path, missing: Option<u64>) -> Self {
+        let drive = folder.components().next().and_then(|first| match first {
+            Component::Prefix(prefix) => match prefix.kind() {
+                Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+                    Some(format!("{}:", char::from(letter.to_ascii_uppercase())))
+                }
+                _ => None,
+            },
+            _ => None,
+        });
+        Self { drive, missing }
+    }
+}
+
 /// `detail` is for developers and goes to the log: never put paths, file names, tag
 /// values, people, accounts or places in it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, thiserror::Error)]
@@ -126,7 +144,17 @@ impl AppError {
 
 #[cfg(test)]
 mod tests {
-    use super::ErrorCode;
+    use std::path::Path;
+
+    use super::{DiskShortage, ErrorCode};
+
+    #[test]
+    fn only_the_drive_of_a_folder_is_told() {
+        let drive = |path: &str| DiskShortage::at(Path::new(path), None).drive;
+        assert_eq!(drive("c:\\photos"), Some("C:".to_owned()));
+        assert_eq!(drive("\\\\?\\D:\\photos"), Some("D:".to_owned()));
+        assert_eq!(drive("\\\\server\\photos"), None);
+    }
 
     #[test]
     fn stored_names_come_back() {

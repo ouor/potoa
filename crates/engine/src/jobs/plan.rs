@@ -6,6 +6,7 @@ use potoa_core::{
     builtin,
     ids::{JobId, PhotoId, RevisionId, TagId},
     ports::{ModelIdentity, Question},
+    search::SearchQuery,
     tag::TagScope,
 };
 use potoa_store::{
@@ -17,12 +18,19 @@ use serde::{Deserialize, Serialize};
 
 use super::models::SETTINGS;
 
+/// The time of one question compared with all nine: reading the photo takes most of it.
+/// 160 and 186 ms in SPIKE.md.
+const ALONE_PER_TOGETHER: f64 = 0.86;
+
 /// What a trial or tag job was started for. Stored with the job.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Scope {
     pub questions: Questions,
     /// Only the photos listed with the job.
     pub fixed: bool,
+    /// The search that found them.
+    #[serde(default)]
+    pub search: Option<SearchQuery>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -198,6 +206,23 @@ impl Plan {
                 None => Ok(None),
             })
             .collect()
+    }
+
+    /// Like [`Self::speeds`], with a guess for tags asked alone before one was timed.
+    pub fn expected_speeds(
+        &self,
+        db: &Transaction<'_>,
+        identity: &ModelIdentity,
+    ) -> StoreResult<Vec<Option<f64>>> {
+        let together = QuestionSet::new(identity, builtin::QUESTION_SET);
+        let alone = match together.setup_id(db)? {
+            Some(setup) => rows::speed(db, setup)?.map(|ms| ms * ALONE_PER_TOGETHER),
+            None => None,
+        };
+        let speeds = self.speeds(db)?.into_iter().zip(&self.sets);
+        Ok(speeds
+            .map(|(speed, set)| speed.or(alone.filter(|_| set.setup.question_set == builtin::SINGLE)))
+            .collect())
     }
 
     /// `None` when something that is still to do was never measured.

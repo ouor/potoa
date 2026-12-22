@@ -141,6 +141,19 @@ impl Judged {
         })
     }
 
+    /// Photos with another guess than before.
+    fn changed_from(&self, before: &Self) -> HashSet<PhotoId> {
+        let is_new = |(photo, guess): &(&PhotoId, &Guess)| {
+            let old = before.guesses.get(photo);
+            old.is_some_and(|old| old.value != guess.value)
+        };
+        self.guesses
+            .iter()
+            .filter(is_new)
+            .map(|(photo, _)| *photo)
+            .collect()
+    }
+
     fn unsure(&self) -> u32 {
         self.guesses.values().filter(|guess| !guess.sure).count() as u32
     }
@@ -233,16 +246,19 @@ impl Engine {
     pub fn get_trial_result(&self, tag: TagId) -> AppResult<TrialResult> {
         Ok(self.context.store.read(|db| {
             let tag = tags::get(db, tag)?;
+            let trials = Judged::previous(db, &tag)?.zip(Judged::current(db, &tag)?);
+            let changed = trials
+                .as_ref()
+                .map_or_else(HashSet::new, |(before, after)| after.changed_from(before));
             let photos = trial::states(db, tag.id)?
                 .into_iter()
                 .map(|(photo, state, value)| TrialPhoto {
                     photo,
                     state,
                     value,
-                    changed: false,
+                    changed: changed.contains(&photo),
                 })
                 .collect();
-            let trials = Judged::previous(db, &tag)?.zip(Judged::current(db, &tag)?);
             Ok(TrialResult {
                 photos,
                 comparison: trials.map(|(before, after)| TrialComparison::new(&before, &after)),
@@ -269,6 +285,7 @@ impl Engine {
         let scope = Scope {
             questions,
             fixed: false,
+            search: None,
         };
         self.start_job(JobKind::Trial, &scope, None)
     }
@@ -288,6 +305,7 @@ impl Engine {
         let scope = Scope {
             questions: Questions::Library,
             fixed: false,
+            search: None,
         };
         self.start_job(JobKind::Tags, &scope, None)
     }
@@ -301,6 +319,7 @@ impl Engine {
         let scope = Scope {
             questions: Questions::Library,
             fixed: true,
+            search: None,
         };
         let job = self.start_job(JobKind::Tags, &scope, Some(&plan.photo_ids()))?;
         if self.context.lacks_faces()? {
@@ -332,14 +351,8 @@ impl Engine {
 
 impl TrialComparison {
     fn new(before: &Judged, after: &Judged) -> Self {
-        let changed = |(photo, guess): &(&PhotoId, &Guess)| {
-            before
-                .guesses
-                .get(photo)
-                .is_some_and(|old| old.value != guess.value)
-        };
         Self {
-            changed: after.guesses.iter().filter(changed).count() as u32,
+            changed: after.changed_from(before).len() as u32,
             unsure_before: before.unsure(),
             unsure_after: after.unsure(),
             answered: after.human.len() as u32,

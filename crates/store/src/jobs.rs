@@ -55,6 +55,15 @@ pub fn insert(
     Ok(JobId(id as u32))
 }
 
+/// What jobs of this kind were started for, newest first, without cancelled ones.
+pub fn scopes(db: &Transaction<'_>, kind: &str) -> StoreResult<Vec<String>> {
+    let mut rows = db
+        .prepare_cached("SELECT scope FROM job WHERE kind = ?1 AND status <> 'cancelled' ORDER BY id DESC")?;
+    Ok(rows
+        .query_map([kind], |row| row.get(0))?
+        .collect::<Result<_, _>>()?)
+}
+
 /// `done` and `cancelled` end the job.
 pub fn set_status(
     db: &Transaction<'_>,

@@ -9,7 +9,7 @@ use std::{
 };
 
 use potoa_core::{
-    AppError, AppResult, ErrorCode,
+    AppError, AppResult, DiskShortage, ErrorCode,
     ids::{JobId, PhotoId},
 };
 use potoa_store::jobs as rows;
@@ -75,6 +75,7 @@ struct Entry {
     total: Option<u32>,
     progress: Progress,
     problem: Option<ErrorCode>,
+    shortage: Option<DiskShortage>,
 }
 
 /// What a lane has open. It stays open between steps.
@@ -147,7 +148,7 @@ impl Scheduler {
     }
 
     pub fn pause(&self, job: JobId) -> AppResult<()> {
-        self.shared.pause(job, None)
+        self.shared.pause(job, None, None)
     }
 
     pub fn resume(&self, job: JobId, mode: ResumeMode) -> AppResult<()> {
@@ -246,6 +247,7 @@ fn recover(context: &Arc<Context>) -> AppResult<Vec<Entry>> {
             total: row.total,
             progress,
             problem: row.pause_code.as_deref().and_then(ErrorCode::from_name),
+            shortage: None,
         });
     }
     Ok(jobs)
@@ -310,7 +312,7 @@ impl State {
             total: entry.total,
             seconds_left: entry.progress.seconds_left,
             problem: entry.problem,
-            shortage: None,
+            shortage: entry.shortage.clone(),
             position: entry.progress.position,
         }
     }
@@ -414,11 +416,20 @@ impl Shared {
         Ok(())
     }
 
-    fn pause(&self, job: JobId, problem: Option<ErrorCode>) -> AppResult<()> {
+    /// Pauses because of an error.
+    fn stop(&self, job: JobId, kind: JobKind, error: AppError) -> AppResult<()> {
+        // Saving writes to other drives, and says itself which one is full.
+        let is_ours = error.code == ErrorCode::DiskFull && kind != JobKind::Save && kind != JobKind::Restore;
+        let ours = is_ours.then(|| DiskShortage::at(&self.context.cache, None));
+        self.pause(job, Some(error.code), error.shortage.or(ours))
+    }
+
+    fn pause(&self, job: JobId, problem: Option<ErrorCode>, shortage: Option<DiskShortage>) -> AppResult<()> {
         let mut state = self.lock();
         let entry = state.entry(job).ok_or_else(over)?;
         entry.wish = Wish::Pause;
         entry.problem = problem;
+        entry.shortage = shortage;
         // First in memory: with a full disk the job must stop all the same.
         let code = problem.map(ErrorCode::name);
         let stored = self
@@ -450,6 +461,7 @@ impl Shared {
             total: None,
             progress: Progress::default(),
             problem: None,
+            shortage: None,
         });
         drop(state);
         self.announce_jobs(true);
@@ -467,6 +479,7 @@ impl Shared {
             entry.mode = mode;
             entry.started = false;
             entry.problem = None;
+            entry.shortage = None;
         }
         drop(state);
         self.announce_jobs(true);
@@ -571,12 +584,12 @@ fn run_lane(shared: &Shared, lane: Lane) {
                     Err(error) => {
                         tracing::warn!(%error, ?kind, "a job paused by itself");
                         // Gone when the user cancelled it meanwhile.
-                        shared.pause(job, Some(error.code)).or(Ok(()))
+                        shared.stop(job, kind, error).or(Ok(()))
                     }
                 };
                 if let Err(error) = result {
                     tracing::error!(%error, "a job could not be closed");
-                    let _ = shared.pause(job, Some(error.code));
+                    let _ = shared.stop(job, kind, error);
                 }
                 opened = None;
                 shared.set_running(lane, None);
@@ -627,6 +640,7 @@ mod tests {
             total: None,
             progress: Progress::default(),
             problem: None,
+            shortage: None,
         });
         State {
             jobs: jobs.collect(),

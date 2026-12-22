@@ -17,7 +17,7 @@ use potoa_core::{
 };
 use potoa_engine::{
     jobs::{IdleState, JobKind, JobStatus, ResumeMode},
-    tags::{ApplyTarget, DraftOutcome, GuessAnswer},
+    tags::{Applied, ApplyTarget, DraftOutcome, GuessAnswer, UnfinishedTag},
 };
 use potoa_store::tags;
 use potoa_testkit::{FakeModels, Reply, sure_answers};
@@ -214,6 +214,38 @@ fn a_missing_model_pauses_the_job_with_the_reason() {
 }
 
 #[test]
+fn a_full_disk_is_named() {
+    let models = FakeModels::default().starts_with([Err(error(ErrorCode::DiskFull))]);
+    let app = App::new(3, models);
+    let job = app.engine().start_trial(None).unwrap();
+    let paused = app.wait_until_paused();
+    assert_eq!(paused.problem, Some(ErrorCode::DiskFull));
+    assert!(paused.shortage.unwrap().drive.is_some());
+    app.engine().resume_job(job, ResumeMode::Normal).unwrap();
+    app.wait_until_idle();
+}
+
+#[test]
+fn an_unfinished_tag_waits_until_it_is_created() {
+    let mut app = App::new(1, FakeModels::default());
+    assert_eq!(app.engine().get_unfinished_tag().unwrap(), None);
+    let unfinished = UnfinishedTag {
+        request: "자전거 사진".into(),
+        definition: Some(TagDefinition {
+            name: String::new(),
+            ..bicycle()
+        }),
+    };
+    app.engine()
+        .keep_unfinished_tag(Some(unfinished.clone()))
+        .unwrap();
+    app.start();
+    assert_eq!(app.engine().get_unfinished_tag().unwrap(), Some(unfinished));
+    app.engine().create_tag(bicycle()).unwrap();
+    assert_eq!(app.engine().get_unfinished_tag().unwrap(), None);
+}
+
+#[test]
 fn broken_files_fail_for_good_and_missing_ones_stay_open() {
     let app = App::new(4, FakeModels::default());
     app.decoder.fail("1.jpg", ErrorCode::FileCorrupt);
@@ -288,7 +320,8 @@ fn a_tag_is_made_tried_improved_and_applied() {
     let result = engine.get_trial_result(tag).unwrap();
     let answered = result.photos.iter().find(|p| p.photo == photo).unwrap();
     assert_eq!(answered.state, TagState::Human);
-    engine.suggest_revision(tag).unwrap();
+    // The model gave the same words back.
+    assert_eq!(engine.suggest_revision(tag).unwrap(), None);
     let feedback = &app.models.feedback()[0];
     assert_eq!(
         (
@@ -306,7 +339,10 @@ fn a_tag_is_made_tried_improved_and_applied() {
     app.models.reply([yes(0.05)]);
     engine.start_trial(Some(tag)).unwrap();
     app.wait_until_idle();
-    let comparison = engine.get_trial_result(tag).unwrap().comparison.unwrap();
+    let result = engine.get_trial_result(tag).unwrap();
+    let comparison = result.comparison.unwrap();
+    let changed: Vec<_> = result.photos.iter().filter(|photo| photo.changed).collect();
+    assert_eq!((changed.len(), comparison.changed), (2, 2));
     assert_eq!((comparison.unsure_before, comparison.unsure_after), (2, 0));
     assert_eq!(comparison.answered, 1);
 
@@ -370,15 +406,25 @@ fn a_tag_for_a_search_covers_only_the_photos_found_now() {
     let app = App::new(230, FakeModels::default());
     app.finish_trial();
     let engine = app.engine();
+    // Nothing was asked alone yet, so this is a guess from the nine together.
+    let edited = engine.estimate_apply(TagId(1), ApplyTarget::Everything).unwrap();
+    assert_eq!(edited.photos, 230);
+    assert!(edited.seconds.is_some());
     let tag = app.create_tag(bicycle());
     engine.start_trial(Some(tag)).unwrap();
     app.wait_until_idle();
-    let target = ApplyTarget::Search {
-        query: SearchQuery::default(),
+    let query = SearchQuery::default();
+    let target = ApplyTarget::Search { query: query.clone() };
+    let applied = || {
+        let tags = engine.list_tags().unwrap();
+        let tag = tags.into_iter().find(|found| found.id == tag).unwrap();
+        (tag.applied, tag.applied_to)
     };
+    assert_eq!(applied(), (Applied::Later, vec![]));
     assert_eq!(engine.estimate_apply(tag, target.clone()).unwrap().photos, 30);
     engine.apply_tag(tag, target).unwrap();
     app.wait_until_idle();
+    assert_eq!(applied(), (Applied::Selection, vec![query]));
     add_photos(&app.store, 1000, 3);
     engine.start_new_photos().unwrap();
     app.wait_until_idle();

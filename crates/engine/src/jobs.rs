@@ -164,7 +164,7 @@ impl JobKind {
     ];
 
     /// As in the database.
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Import => "import",
             Self::Trial => "trial",

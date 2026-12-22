@@ -1,5 +1,7 @@
 //! Definitions people write: names, values and questions (PRD TAG-2, 7, 8, 9, PPL-2).
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -171,9 +173,77 @@ fn claim(field: impl Into<String>, word: &str, used: &mut Vec<String>) -> AppRes
     Ok(())
 }
 
+/// Whether two wordings ask the same thing: only spaces, punctuation, the order of the
+/// words or words without a meaning of their own differ. The draft model often gives
+/// back what it got in this way.
+pub fn says_the_same(a: &TagDefinition, b: &TagDefinition) -> bool {
+    let same_values = a.values.len() == b.values.len()
+        && a.values.iter().zip(&b.values).all(|(a, b)| {
+            a.label == b.label && core_words(&a.criterion, &a.label) == core_words(&b.criterion, &b.label)
+        });
+    same_values && core_words(&a.question, "") == core_words(&b.question, "")
+}
+
+/// "예: 사진에 컵이 뚜렷하게 보임" and "컵이 분명히 보임" both give 컵이, 분명히, 보임.
+fn core_words(text: &str, label: &str) -> BTreeSet<String> {
+    const EMPTY: [&str; 6] = ["이", "사진", "사진에", "사진은", "사진이", "사진에서"];
+    const CLEARLY: [&str; 5] = ["뚜렷하게", "뚜렷이", "분명하게", "명확하게", "명확히"];
+    let text = text.trim();
+    let after_label = text
+        .strip_prefix(label)
+        .and_then(|rest| rest.trim_start().strip_prefix(':'));
+    let words = after_label
+        .unwrap_or(text)
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty() && !EMPTY.contains(word));
+    words
+        .map(|word| {
+            if CLEARLY.contains(&word) {
+                "분명히"
+            } else {
+                word
+            }
+        })
+        .map(str::to_lowercase)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_same_words_in_another_dress_are_no_revision() {
+        let tag = |question: &str, yes: &str| TagDefinition {
+            name: "컵".into(),
+            kind: TagKind::YesNo,
+            scope: TagScope::OrdinaryPhotos,
+            question: question.into(),
+            values: vec![ValueDefinition {
+                label: "예".into(),
+                criterion: yes.into(),
+            }],
+        };
+        let old = tag("컵 사진인가?", "사진에 컵이 분명히 보임");
+        // All of these came from the draft model.
+        for (question, yes) in [
+            ("컵 사진인가?", "예: 사진에 컵이 분명히 보임"),
+            ("이 사진은 컵 사진인가?", "컵이 사진에 분명히 보임"),
+            ("컵 사진인가", "컵이 뚜렷하게 보임."),
+        ] {
+            assert!(says_the_same(&old, &tag(question, yes)), "{question} {yes}");
+        }
+        for (question, yes) in [
+            ("사진에 컵이 조금이라도 보이는가?", "사진에 컵이 분명히 보임"),
+            (
+                "컵 사진인가?",
+                "사진에 컵이 분명히 보임. 작거나 일부만 보여도 해당함",
+            ),
+            ("컵 사진인가?", "사진에 컵이 보이지 않음"),
+        ] {
+            assert!(!says_the_same(&old, &tag(question, yes)), "{question} {yes}");
+        }
+    }
 
     fn definition(name: &str, kind: TagKind, labels: &[&str]) -> TagDefinition {
         TagDefinition {

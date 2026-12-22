@@ -5,19 +5,25 @@ use potoa_core::{
     AppError, AppResult,
     builtin::PHOTO_KIND,
     criteria::{self, TagDefinition, problem},
-    ids::{PhotoId, TagId, ValueId},
+    ids::{PhotoId, RevisionId, TagId, ValueId},
     redirect::Redirect,
     search::SearchQuery,
     tag::{Strictness, TagKind, TagScope, ValueRole},
 };
 use potoa_store::{
-    StoreResult, Transaction, settings,
+    StoreResult, Transaction, jobs, settings,
     tags::{self, TagRow},
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::Engine;
+use crate::{
+    Engine,
+    jobs::{
+        JobKind,
+        plan::{Questions, Scope},
+    },
+};
 
 pub use potoa_store::tags::TagCounts;
 
@@ -232,12 +238,15 @@ fn is_photo_kind(tag: &TagRow) -> bool {
 }
 
 fn describe(db: &Transaction<'_>, row: TagRow) -> StoreResult<Tag> {
-    let applied = if row.whole_library {
-        Applied::Everything
-    } else if tags::is_applied_beyond_trial(db, &row)? {
-        Applied::Selection
+    let applied_to = if row.whole_library {
+        Vec::new()
     } else {
-        Applied::Later
+        searches(db, row.revision)?
+    };
+    let applied = match applied_to.is_empty() {
+        _ if row.whole_library => Applied::Everything,
+        true => Applied::Later,
+        false => Applied::Selection,
     };
     Ok(Tag {
         id: row.id,
@@ -265,8 +274,23 @@ fn describe(db: &Transaction<'_>, row: TagRow) -> StoreResult<Tag> {
         strictness: row.strictness,
         counts: tags::counts(db, row.id)?,
         applied,
-        applied_to: Vec::new(),
+        applied_to,
     })
+}
+
+/// The searches a question was applied to, newest first.
+fn searches(db: &Transaction<'_>, wanted: RevisionId) -> StoreResult<Vec<SearchQuery>> {
+    let mut searches = Vec::new();
+    for scope in jobs::scopes(db, JobKind::Tags.name())? {
+        let scope: Scope = serde_json::from_str(&scope)?;
+        let is_wanted = matches!(scope.questions, Questions::Tag { revision, .. } if revision == wanted);
+        if let Some(query) = scope.search.filter(|_| is_wanted)
+            && !searches.contains(&query)
+        {
+            searches.push(query);
+        }
+    }
+    Ok(searches)
 }
 
 /// The words of built-in tags have meanings elsewhere, so only the question and the
