@@ -14,7 +14,12 @@ const job = (kind: Job["kind"], change: Partial<Job> = {}): Job => ({
   skipped: 0,
   ...change,
 });
-const at = (jobs: Job[], idle: JobsOverview["idle"]) => ({ jobs, idle, photos: 15012, skipped: [] });
+const at = (jobs: Job[], idle: JobsOverview["idle"]) => ({
+  jobs,
+  idle,
+  photos: 15012,
+  skipped: [],
+});
 const looks = (overview: JobsOverview, faces: Parameters<typeof stagesOf>[1] = null) =>
   stagesOf(overview, faces).map(({ is, note }) => `${is} ${note}`);
 
