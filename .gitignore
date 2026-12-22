@@ -1,0 +1,12 @@
+/docs/dev/
+/external/
+/.local/
+node_modules/
+target/
+dist/
+build/
+.svelte-kit/
+*.log
+*.gguf
+*.onnx
+.env*
