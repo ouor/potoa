@@ -1,5 +1,6 @@
 import { commands, type Change, type Outcome } from "$lib/api";
 import { attempt, library } from "./library.svelte";
+import { photoCount } from "$lib/text";
 import { say } from "./toasts.svelte";
 
 /**
@@ -19,11 +20,38 @@ export async function change(
   return true;
 }
 
+/** Says what it was: after a save or an analysis it is not what the user did last. */
+export function undoneText({ kind, count }: Pick<Change, "kind" | "count">): string {
+  switch (kind) {
+    case "tags":
+      return `사진 ${photoCount(count)}의 태그를 되돌렸어요`;
+    case "people":
+      return `사진 ${photoCount(count)}의 인물을 되돌렸어요`;
+    case "dates":
+      return `사진 ${photoCount(count)}의 날짜를 되돌렸어요`;
+    case "review":
+      return `사진 ${photoCount(count)}을 확인하기 전으로 되돌렸어요`;
+    case "merge":
+      return "합친 사람을 다시 나눴어요";
+    case "split":
+      return "옮긴 얼굴을 되돌렸어요";
+    case "pairAnswer":
+      return "같은 사람인지 한 답을 되돌렸어요";
+    case "tagEnabled":
+      return "태그 켜기·끄기를 되돌렸어요";
+    case "strictness":
+      return "태그의 확실한 정도를 되돌렸어요";
+    case "question":
+      return "태그의 기준을 되돌렸어요";
+  }
+}
+
 /** Takes back the last step of any kind. */
 export async function undo() {
   const last = await commands.getLastChange();
   if (last.status === "ok" && !last.data) return say("취소할 것이 없어요");
-  if (!(await attempt(commands.undo()))) return;
+  const undone = await attempt(commands.undo());
+  if (!undone) return;
   library.changed(true);
-  say("방금 한 일을 취소했어요");
+  say(undoneText(undone));
 }

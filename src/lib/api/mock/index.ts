@@ -30,7 +30,17 @@ const answers: Partial<Commands> = {
 
 export const mockCommands = new Proxy(answers, {
   get: (known, name: string) => {
-    if (scene.damaged && !["getAppVersion", "listBackups", "restoreBackup", "quit"].includes(name))
+    if (
+      scene.damaged &&
+      ![
+        "getAppVersion",
+        "listBackups",
+        "restoreBackup",
+        "startNewLibrary",
+        "openLogFolder",
+        "quit",
+      ].includes(name)
+    )
       return () => fail("databaseDamaged");
     return known[name as keyof Commands] ?? (() => fail("notImplemented"));
   },

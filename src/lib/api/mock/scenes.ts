@@ -22,6 +22,7 @@ export type LibraryScene = {
   broken?: boolean;
   /** The database cannot be read. */
   damaged?: boolean;
+  noBackups?: boolean;
   /** Not chosen yet. */
   noFolders?: boolean;
 };
@@ -50,6 +51,7 @@ export const LIBRARY_SCENES = {
   nofaces: { ...usual, label: "얼굴 없음", faces: "none" },
   broken: { ...usual, label: "불러오기 오류", broken: true },
   damaged: { ...usual, label: "앱 정보 손상", damaged: true },
+  lost: { ...usual, label: "앱 정보 손상, 백업 없음", damaged: true, noBackups: true },
 } satisfies Record<string, LibraryScene>;
 
 export type JobScene = {

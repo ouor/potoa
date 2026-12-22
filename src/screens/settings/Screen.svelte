@@ -1,7 +1,7 @@
 <script lang="ts">
   import Lock from "@lucide/svelte/icons/lock";
   import { commands, type Backup } from "$lib/api";
-  import { library } from "$lib/app/library.svelte";
+  import { attempt, library } from "$lib/app/library.svelte";
   import { settings } from "$lib/app/settings.svelte";
   import { showUndated } from "$lib/app/setup.svelte";
   import { momentText, photoCount, SOURCE_NAMES } from "$lib/text";
@@ -90,6 +90,7 @@
 {#snippet about()}
   <div class="line">
     <Button onclick={() => (showsLicenses = true)}>라이선스 보기</Button>
+    <Button onclick={() => attempt(commands.openLogFolder())}>기록 폴더 열기</Button>
     <span class="meta">포토아 {version}</span>
   </div>
 {/snippet}

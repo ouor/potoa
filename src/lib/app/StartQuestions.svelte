@@ -116,9 +116,17 @@
     {#if backup}
       {momentText(backup.madeAt)} 백업으로 되돌릴 수 있어요. 그 뒤에 바꾼 태그와 이름은 다시 정해야 해요
     {:else if backup === null}
-      되돌릴 백업이 없어요
+      되돌릴 백업이 없어서, 빈 사진첩으로 새로 시작해야 해요
     {/if}
   </p>
+  {#if backup === null}
+    <ul>
+      <li>폴더 목록, 직접 정한 태그와 날짜, 사람 이름, 만든 태그가 없어져요</li>
+      <li>사진 분석을 처음부터 다시 해야 해요</li>
+      <li>사진 파일에 저장한 태그는 남지만, 예전 저장을 되돌릴 수는 없어요</li>
+      <li>손상된 앱 정보는 지우지 않고 따로 보관해요</li>
+    </ul>
+  {/if}
   {#snippet actions()}
     <Button disabled={working} onclick={() => run(() => attempt(commands.quit()))}>종료</Button>
     {#if backup}
@@ -128,6 +136,14 @@
         onclick={() => run(() => attempt(commands.restoreBackup()))}
       >
         백업으로 되돌리기
+      </Button>
+    {:else if backup === null}
+      <Button
+        variant="primary"
+        busy={working && "준비하는 중"}
+        onclick={() => run(() => attempt(commands.startNewLibrary()))}
+      >
+        새로 시작하기
       </Button>
     {/if}
   {/snippet}

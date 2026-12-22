@@ -21,7 +21,12 @@ export const settingsAnswers: Answers = {
     settings = next;
     return ok(null);
   },
-  listBackups: () => ok(backups),
+  listBackups: () => ok(scene.noBackups ? [] : backups),
+  openLogFolder: () => ok(null),
+  startNewLibrary: () => {
+    location.search = "?scene=first&setup=folder&job=allDone";
+    return ok(null);
+  },
   // The app would start again.
   restoreBackup: () => {
     location.search = location.search.replace("scene=damaged", "");
