@@ -38,11 +38,17 @@ function addPackage(name, version, license, folder) {
 }
 
 function run(command) {
-  return execSync(command, { encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "ignore"] });
+  return execSync(command, {
+    encoding: "utf8",
+    maxBuffer: 1 << 28,
+    stdio: ["ignore", "pipe", "ignore"],
+  });
 }
 
 function addCrates() {
-  const metadata = JSON.parse(run("cargo metadata --format-version 1 --filter-platform x86_64-pc-windows-msvc"));
+  const metadata = JSON.parse(
+    run("cargo metadata --format-version 1 --filter-platform x86_64-pc-windows-msvc"),
+  );
   const byId = new Map(metadata.packages.map((item) => [item.id, item]));
   const nodes = new Map(metadata.resolve.nodes.map((node) => [node.id, node]));
   const seen = new Set();
@@ -80,7 +86,9 @@ function addAssets() {
     if (!existsSync(path)) throw new Error(`${name} is not installed`);
     add(name, "", "", readFileSync(path, "utf8"));
   }
-  const apache = texts.find((text) => /^Apache License\s+Version 2\.0/.test(text) && !text.includes("\n---\n"));
+  const apache = texts.find(
+    (text) => /^Apache License\s+Version 2\.0/.test(text) && !text.includes("\n---\n"),
+  );
   for (const name of APACHE_ASSETS) add(name, "", "", apache);
 }
 
@@ -89,4 +97,5 @@ addNpmPackages();
 addAssets();
 writeFileSync("crates/engine/src/licenses.json", `${JSON.stringify({ texts, packages })}\n`);
 console.log(`${packages.length} packages, ${texts.length} texts`);
-if (withoutText.length) console.log(`Without a license file, so only the name is shown:\n${withoutText.join("\n")}`);
+if (withoutText.length)
+  console.log(`Without a license file, so only the name is shown:\n${withoutText.join("\n")}`);
