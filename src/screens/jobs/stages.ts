@@ -24,7 +24,7 @@ export function stagesOf({ jobs, idle, photos }: JobsOverview, faces: FaceStage 
 
   const [reading, trying, tagging, finding] = [
     "사진 불러오기",
-    "200장 시험",
+    "200장 먼저 해 보기",
     "태그 분석",
     "얼굴 찾기",
   ];

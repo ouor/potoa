@@ -3,12 +3,18 @@ import { errorWords } from "./errors";
 
 const ID = "only-one";
 
-/** Where the focus was before it went into the toast, which will be gone. */
+const inToast = (target: EventTarget | null) =>
+  target instanceof Element && target.closest(".toast") !== null;
+
+// The toast will be gone, so the mouse must not take the focus there: the keys go on working.
+globalThis.document?.addEventListener("mousedown", (event) => {
+  if (inToast(event.target)) event.preventDefault();
+});
+/** Where the focus was before the keyboard moved it into the toast. */
 let before: HTMLElement | null = null;
 globalThis.document?.addEventListener("focusin", ({ target, relatedTarget }) => {
-  if (!(target instanceof Element && target.closest(".toast"))) return;
-  if (relatedTarget instanceof HTMLElement && !relatedTarget.closest(".toast"))
-    before = relatedTarget;
+  if (!inToast(target) || inToast(relatedTarget)) return;
+  before = relatedTarget instanceof HTMLElement ? relatedTarget : null;
 });
 
 /** One line at the bottom. A new one replaces the last. */

@@ -10,11 +10,12 @@
     type SampleResult,
     type ValueId,
   } from "$lib/api";
+  import { change } from "$lib/app/changes";
   import { isTyping } from "$lib/app/keys";
   import { attempt, library } from "$lib/app/library.svelte";
   import { navigation } from "$lib/app/navigation.svelte";
   import { reviewName, reviewQuestion } from "$lib/app/review-words";
-  import { say, sayError } from "$lib/app/toasts.svelte";
+  import { sayError } from "$lib/app/toasts.svelte";
   import { findValue, josa, photoCount } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import ConfirmDialog from "$lib/ui/ConfirmDialog.svelte";
@@ -238,10 +239,9 @@
 
   async function beStricter() {
     if (!tag) return;
-    if ((await attempt(commands.setStrictness(tag.id, "strict"))) === undefined) return;
-    library.changed(true);
-    say(`${josa(tag.name, "은/는")} 이제 꼼꼼히 달아요`);
-    onleave();
+    const { id, name } = tag;
+    const text = () => `${josa(name, "은/는")} 이제 꼼꼼히 달아요`;
+    if (await change(commands.setStrictness(id, "strict"), text)) onleave();
   }
   function changeQuestion() {
     if (tag) navigation.tag = tag.id;
@@ -348,8 +348,7 @@
           {photos}
           wrong={labels}
           ontoggle={toggle}
-          describe={(photo, index) =>
-            [`${index + 1}번째 사진`, labels.get(photo)].filter(Boolean).join(", ")}
+          describe={(_, index) => `${index + 1}번째 사진`}
         />
       </div>
       {#if picks}

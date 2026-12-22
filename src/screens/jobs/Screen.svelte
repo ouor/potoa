@@ -160,7 +160,7 @@
         {:else if overview.idle === "imported"}
           <b class="big">사진 {photoCount(overview.photos)}을 읽었어요</b>
           <span class="end">
-            <Button variant="primary" onclick={() => setup.resume()}>200장으로 시험하기</Button>
+            <Button variant="primary" onclick={() => setup.resume()}>200장 먼저 해 보기</Button>
           </span>
         {:else if overview.idle === "trialDone"}
           <div>
