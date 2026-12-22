@@ -18,8 +18,8 @@ const DOING: Record<Job["kind"], string> = {
   trial: "시험하는 중",
   tags: "태그 분석 중",
   faces: "얼굴 찾는 중",
-  save: "사진에 저장하는 중",
-  restore: "저장 되돌리는 중",
+  save: "파일에 태그 쓰는 중",
+  restore: "쓰기 전으로 되돌리는 중",
   copy: "폴더로 복사하는 중",
 };
 
@@ -92,7 +92,7 @@ export function jobWords(overview: JobsOverview, folders: Folders): JobWords {
       if (job.problem) {
         return {
           title: `멈춤: ${PROBLEMS[job.problem] ?? "문제가 생김"}`,
-          progress: `${progress}까지 ${copies ? "복사됨" : "저장됨"}`,
+          progress: `${progress}까지 ${copies ? "복사됨" : "끝남"}`,
           bar: false,
           look: "problem",
           action: "help",
@@ -112,7 +112,9 @@ export function jobWords(overview: JobsOverview, folders: Folders): JobWords {
     case "yielding":
       return {
         title: files
-          ? "저장 준비 중"
+          ? job.kind === "save"
+            ? "태그 쓰기 준비 중"
+            : "되돌리기 준비 중"
           : copies
             ? "복사 준비 중"
             : job.kind === "import"

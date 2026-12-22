@@ -21,7 +21,7 @@ export const ERROR_WORDS: Record<ErrorCode, Words> = {
   },
   gpuOutOfMemory: {
     title: "그래픽 메모리가 부족해서 멈췄어요",
-    help: "끝난 결과는 저장돼 있고 원본 사진은 그대로예요",
+    help: "끝난 결과는 남아 있고 원본 사진은 그대로예요",
   },
   modelTimeout: { title: "시간이 너무 오래 걸려 분석하지 못했어요" },
   questionTooLong: {
@@ -52,7 +52,7 @@ export const ERROR_WORDS: Record<ErrorCode, Words> = {
     title: "지우지 마세요. 다른 이름으로 남은 원본이에요",
     help: "같은 폴더의 사진과 비교해 보고 이름을 바꾸면 다시 사진으로 읽어요",
   },
-  recordUnreadable: { title: "저장 기록을 읽을 수 없어요", help: "파일은 바꾸지 않았어요" },
+  recordUnreadable: { title: "태그를 쓴 기록을 읽을 수 없어요", help: "파일은 바꾸지 않았어요" },
   folderDisconnected: {
     title: "폴더가 연결되지 않았어요",
     help: "작은 그림으로 계속 볼 수 있어요",

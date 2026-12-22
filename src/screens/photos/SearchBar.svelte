@@ -8,9 +8,15 @@
   import Tag from "@lucide/svelte/icons/tag";
   import User from "@lucide/svelte/icons/user";
   import { commands, type SearchQuery, type Suggestion, type Suggestions } from "$lib/api";
-  import { library } from "$lib/app/library.svelte";
+  import { followLibrary, library } from "$lib/app/library.svelte";
   import { navigation } from "$lib/app/navigation.svelte";
-  import { emptyQuery, targetLabel } from "$lib/app/query";
+  import {
+    emptyQuery,
+    EXAMPLE_COUNT,
+    EXAMPLE_TAGS,
+    searchExamples,
+    targetLabel,
+  } from "$lib/app/query";
   import { search } from "$lib/app/search.svelte";
   import { josa, photoCount } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
@@ -65,6 +71,22 @@
   /** Dates can also be chosen by hand, unless the text is about something else. */
   const offersRange = $derived(hasDates && (typed === "" || groups.some((g) => g.kind === "date")));
   const onlyUseless = $derived(useless.length > 0 && groups.length === 0);
+
+  /** What the empty field offers: only what finds something. Asked until all is there. */
+  let examples = $state.raw<string[]>([]);
+  const hasPlaces = $derived((library.summary?.withPlace ?? 0) > 0);
+  followLibrary(
+    async (isCurrent) => {
+      if (examples.length === EXAMPLE_COUNT) return;
+      const offered = await Promise.all(
+        ["", ...EXAMPLE_TAGS].map((word) => commands.suggest(word, emptyQuery)),
+      );
+      if (!isCurrent()) return;
+      const items = offered.flatMap((each) => (each.status === "ok" ? each.data.items : []));
+      examples = searchExamples(items, library.tags, hasPlaces);
+    },
+    () => hasPlaces,
+  );
 
   const key = (item: Suggestion) => JSON.stringify(item.target);
 
@@ -178,9 +200,9 @@
             aria-expanded={open}
             placeholder={search.active
               ? "조건 추가"
-              : hasDates
-                ? "사람, 태그, 연도로 찾기"
-                : "사람, 태그로 찾기"}
+              : examples.length > 0
+                ? `${examples.join(", ")}…`
+                : "사진 찾기"}
             onclick={() => (open = true)}
             onfocus={() => {
               open = !staysClosed;
@@ -215,7 +237,7 @@
         {/snippet}
       </Command.Input>
       {#if search.active}
-        <Button size="s" variant="ghost" onclick={() => change(emptyQuery)}>모두 지우기</Button>
+        <Button size="s" variant="ghost" onclick={() => change(emptyQuery)}>모든 사진 보기</Button>
       {:else if !open}
         <Kbd>/</Kbd>
       {/if}
@@ -278,7 +300,7 @@
         <p class="keys meta">
           <Kbd>↑</Kbd><Kbd>↓</Kbd> 고르기
           <Kbd>Enter</Kbd> 추가
-          {#if search.active}<Kbd>Backspace</Kbd> 앞 조건 지우기{/if}
+          {#if search.active}<Kbd>Backspace</Kbd> 앞 조건 빼기{/if}
         </p>
       </div>
     {/if}

@@ -181,7 +181,7 @@
         {/if}
         <span class="end">
           {#if writes}
-            <Button onclick={() => navigation.open("save")}>저장 화면 보기</Button>
+            <Button onclick={() => navigation.open("save")}>자세히 보기</Button>
           {:else if job.kind === "copy"}
             <Button onclick={() => copies.showJob(job.id)}>
               {job.problem ? "해결 방법 보기" : "자세히 보기"}

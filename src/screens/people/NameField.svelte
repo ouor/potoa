@@ -21,6 +21,7 @@
   let text = $state("");
   let error = $state<string | null>(null);
   let field = $state<HTMLInputElement | null>(null);
+  let focused = $state(false);
   let working = false;
 
   const typed = $derived(text.trim());
@@ -53,6 +54,8 @@
     maxlength={20}
     {error}
     data-name-field
+    onfocus={() => (focused = true)}
+    onblur={() => (focused = false)}
     oninput={() => (error = null)}
     onkeydown={(event) => {
       if (event.key !== "Enter" || event.isComposing) return;
@@ -71,6 +74,8 @@
             {josa(person.name, "이에요/예요")}
           </LinkButton>
         {/each}
+      {:else if focused}
+        Enter를 누르면 저장돼요
       {:else}
         사진 {photoCount(cluster.photos)}
       {/if}

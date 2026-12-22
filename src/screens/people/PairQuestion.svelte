@@ -87,11 +87,7 @@
     {@render side(question.sides[1])}
     <div class="answers">
       {#each ANSWERS as choice, index (choice.value)}
-        <Button
-          variant={choice.value === "same" ? "primary" : "secondary"}
-          disabled={!open}
-          onclick={() => answer(choice)}
-        >
+        <Button disabled={!open} onclick={() => answer(choice)}>
           <span>{choice.label}</span><Kbd>{index + 1}</Kbd>
         </Button>
       {/each}

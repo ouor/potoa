@@ -149,7 +149,7 @@
     removes = false;
     if (group.type !== "person") return;
     if ((await attempt(commands.removeName(group.id))) === undefined) return;
-    say("이름을 지웠어요. 얼굴은 이름 없는 묶음에 있어요");
+    say("이름을 지웠어요. 얼굴은 이름 없는 사람으로 남아 있어요");
     library.changed(true);
     onleave();
   }
@@ -259,7 +259,7 @@
       <FaceGrid
         bind:this={grid}
         bind:selected
-        label={name ? `${name}의 얼굴` : "이 묶음의 얼굴"}
+        label={name ? `${name}의 얼굴` : "이 사람의 얼굴"}
         faces={faces.map((face) => face.face)}
         describe={(index) => {
           const date = faces[index]?.date;
@@ -310,7 +310,7 @@
 <ConfirmDialog
   open={removes}
   title="‘{name}’ 이름을 지울까요?"
-  text="얼굴은 이름 없는 묶음으로 남고, 이 이름으로는 사진을 찾을 수 없게 돼요. 사진 파일은 그대로예요"
+  text="얼굴은 이름 없는 사람으로 남고, 이 이름으로는 사진을 찾을 수 없게 돼요. 사진 파일은 그대로예요"
   confirm="이름 지우기"
   variant="danger"
   oncancel={() => (removes = false)}

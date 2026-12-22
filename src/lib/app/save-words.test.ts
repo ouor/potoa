@@ -25,7 +25,7 @@ const run = (change: Partial<SaveRun>): SaveRun => ({
 });
 
 test("a result counts what was saved, what failed and what was not reached", () => {
-  expect(saveResult(run({})).title).toBe("파일 100개에 저장했어요");
+  expect(saveResult(run({})).title).toBe("파일 100개에 태그를 썼어요");
   const partly = run({
     saved: 60,
     failed: blocked("fileInUse", 3),
@@ -33,10 +33,10 @@ test("a result counts what was saved, what failed and what was not reached", () 
   });
   expect(notReached(partly)).toBe(35);
   expect(saveResult(partly).text).toBe(
-    "5개는 저장하지 못했어요. 35개는 저장하기 전에 멈췄어요. 이 파일들은 저장하기 전 그대로예요",
+    "5개에는 쓰지 못했어요. 35개는 쓰기 전에 멈췄어요. 이 파일들은 바뀌지 않았어요",
   );
   expect(saveResult(run({ saved: 0, planned: 2, failed: blocked("fileInUse", 2) })).title).toBe(
-    "파일에 저장하지 못했어요",
+    "파일에 태그를 쓰지 못했어요",
   );
 });
 
@@ -54,8 +54,8 @@ test("what was not taken back says why", () => {
     ...blocked("recordUnreadable", 1),
   ];
   expect(leftAsIs(files)).toEqual([
-    "3개는 저장한 뒤에 바뀌어서 그대로 뒀어요",
+    "3개는 태그를 쓴 뒤에 바뀌어서 그대로 뒀어요",
     "2개는 사진 안의 다른 정보를 잃을 수 있어서 그대로 뒀어요",
-    "1개는 저장 기록을 읽을 수 없어서 그대로 뒀어요",
+    "1개는 쓴 기록을 읽을 수 없어서 그대로 뒀어요",
   ]);
 });

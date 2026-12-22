@@ -14,7 +14,7 @@
   /** Files with the reason for each: the first few, and all of them in a dialog. */
   type Props = {
     files: File[];
-    /** Heads the table and the dialog, such as "저장하지 못한 파일". */
+    /** Heads the table and the dialog, such as "쓰지 못한 파일". */
     title: string;
     /** 0: only the button that opens the dialog. */
     first?: number;

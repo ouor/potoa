@@ -81,7 +81,7 @@
       />
     </section>
     <section class="two">
-      <TextField label="태그 이름" bind:value={name} help="사진 파일에 이 이름으로 저장돼요" />
+      <TextField label="태그 이름" bind:value={name} help="사진 파일에 이 이름으로 적혀요" />
       <TextField label="태그 이름" bind:value={name} error="같은 이름의 태그가 있어요" />
       <TextArea label="질문" bind:value={question} />
       <RadioCards
@@ -110,7 +110,7 @@
       <Notice tone="unsure" title="애매한 사진이 31장 있어요">
         {#snippet actions()}<Button size="s">보기</Button>{/snippet}
       </Notice>
-      <Notice tone="danger" title="파일 3개를 저장하지 못했어요" />
+      <Notice tone="danger" title="파일 3개에 쓰지 못했어요" />
       <Button onclick={() => (asks = true)}>확인 대화상자 열기</Button>
     </section>
     <Tabs
@@ -142,9 +142,9 @@
 
 <ConfirmDialog
   open={asks}
-  title="사진 파일 1,204개에 태그를 저장할까요?"
+  title="사진 파일 1,204개에 태그를 쓸까요?"
   text="원본은 되돌릴 수 있게 보관해요"
-  confirm="저장하기"
+  confirm="태그 쓰기"
   variant="write"
   oncancel={() => (asks = false)}
   onconfirm={() => (asks = false)}

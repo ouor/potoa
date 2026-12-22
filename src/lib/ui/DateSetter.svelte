@@ -244,7 +244,7 @@
   {#snippet actions()}
     {#if from("human") > 0}
       <span class="left">
-        <Button variant="ghost" disabled={working} onclick={clear}>직접 정한 날짜 지우기</Button>
+        <Button variant="ghost" disabled={working} onclick={clear}>직접 정한 날짜 되돌리기</Button>
       </span>
     {/if}
     <Button onclick={onclose}>취소</Button>

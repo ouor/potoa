@@ -18,7 +18,7 @@ export const STEPS: { step: SetupStep; name: string }[] = [
       return `${photoCount(trial.size)} 먼저 해 보기`;
     },
   },
-  { step: "apply", name: "모든 사진에 적용" },
+  { step: "apply", name: "모든 사진 분석하기" },
 ];
 export const stepIndex = (step: SetupStep) => STEPS.findIndex((known) => known.step === step);
 

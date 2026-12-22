@@ -454,7 +454,7 @@
                     navigation.open("save");
                   }}
                 >
-                  <FilePen size={18} strokeWidth={1.75} />이 결과에 태그 저장
+                  <FilePen size={18} strokeWidth={1.75} />이 사진들의 파일에 태그 쓰기
                 </DropdownMenu.Item>
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
@@ -633,7 +633,7 @@
                   navigation.open("save");
                 }}
               >
-                저장 화면으로
+                파일에 태그 쓰기
               </Button>
             </SelectionBar>
           {/if}

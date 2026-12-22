@@ -20,7 +20,7 @@
     run: SaveRun;
     kind: "save" | "restore";
     onhistory: () => void;
-    /** Back to choosing what to save. */
+    /** Back to choosing photos. */
     onclose: () => void;
   };
   let { run, kind, onhistory, onclose }: Props = $props();
@@ -43,7 +43,7 @@
 
   {#if failed.length > 0}
     <div>
-      <FileList files={failed} title="저장하지 못한 파일" />
+      <FileList files={failed} title="쓰지 못한 파일" />
     </div>
     <ul class="meta">
       {#each hintsFor(failed) as hint (hint)}<li>{hint}</li>{/each}
@@ -78,19 +78,19 @@
   <div class="buttons">
     {#if again > 0}
       <Button variant="write" icon={FilePen} onclick={() => saves.retry(run)}>
-        {left > 0 ? `남은 ${count(again)}개 저장` : "실패한 파일만 다시 저장"}
+        {left > 0 ? `남은 ${count(again)}개에 쓰기` : "못 쓴 파일만 다시 쓰기"}
       </Button>
     {/if}
     <Button
       variant={saved && failed.length > 0 && again === 0 ? "primary" : "secondary"}
       onclick={onhistory}
     >
-      저장 기록 보기
+      쓴 기록 보기
     </Button>
-    <Button variant="ghost" onclick={onclose}>새로 저장하기</Button>
+    <Button variant="ghost" onclick={onclose}>다른 사진에 쓰기</Button>
   </div>
   {#if saved && run.canRestore}
-    <p class="meta">저장 기록에서 이 파일들을 저장 전으로 되돌릴 수 있어요</p>
+    <p class="meta">쓴 기록에서 이 파일들을 쓰기 전으로 되돌릴 수 있어요</p>
   {/if}
 </section>
 

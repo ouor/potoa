@@ -17,9 +17,9 @@
   const total = $derived(job.total ?? 0);
   const left = $derived(Math.max(0, total - job.done));
   const title = $derived.by(() => {
-    if (stopped) return restores ? "되돌리기를 멈췄어요" : "저장을 멈췄어요";
+    if (stopped) return restores ? "되돌리기를 멈췄어요" : "태그 쓰기를 멈췄어요";
     if (job.status === "pausing") return "하던 파일만 마치고 멈춰요";
-    return restores ? "사진 파일을 저장 전으로 되돌리고 있어요" : "사진에 태그를 저장하고 있어요";
+    return restores ? "사진 파일을 쓰기 전으로 되돌리고 있어요" : "파일에 태그를 쓰고 있어요";
   });
 
   let working = $state(false);
@@ -65,20 +65,20 @@
     </p>
     <div class="buttons">
       <Button variant="write" disabled={working} onclick={resume}>
-        남은 {count(left)}개 {restores ? "되돌리기" : "이어 저장"}
+        남은 {count(left)}개 {restores ? "되돌리기" : "이어 쓰기"}
       </Button>
       {#if !restores && job.done > 0}
-        <Button disabled={working} onclick={takeBack}>저장한 것 되돌리기</Button>
+        <Button disabled={working} onclick={takeBack}>쓴 것 되돌리기</Button>
       {/if}
       <Button variant="ghost" disabled={working} onclick={end}>
-        {restores ? "여기까지만 되돌리기" : "여기까지만 저장"}
+        {restores ? "여기까지만 되돌리기" : "여기까지만 쓰기"}
       </Button>
     </div>
   {:else}
     <p class="sub">
       {restores
-        ? "앱이 적은 태그만 저장 전으로 돌려요. 앱 안의 태그는 그대로예요"
-        : "한 파일씩 저장하고 확인해요. 중간에 멈춰도 사진은 망가지지 않아요"}
+        ? "앱이 적은 태그만 쓰기 전으로 돌려요. 앱 안의 태그는 그대로예요"
+        : "한 파일씩 쓰고 확인해요. 중간에 멈춰도 사진은 망가지지 않아요"}
     </p>
     <div class="buttons">
       <Button disabled={working || job.status === "pausing"} onclick={pause}>멈추기</Button>

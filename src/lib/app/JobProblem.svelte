@@ -17,7 +17,7 @@
   const text = $derived(
     job.done > 0 &&
       !["diskFull", "gpuUnavailable", "modelMissing", "questionTooLong"].includes(problem)
-      ? `끝난 ${photoCount(job.done)}은 저장돼 있고 원본 사진은 그대로예요`
+      ? `끝난 ${photoCount(job.done)}은 남아 있고 원본 사진은 그대로예요`
       : words.help,
   );
 

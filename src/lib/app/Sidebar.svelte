@@ -5,46 +5,31 @@
   import SquareCheck from "@lucide/svelte/icons/square-check";
   import Tag from "@lucide/svelte/icons/tag";
   import UsersRound from "@lucide/svelte/icons/users-round";
-  import { count } from "$lib/text";
-  import { library } from "./library.svelte";
   import { APP_NAME } from "./name";
   import { navigation, type Menu } from "./navigation.svelte";
 
-  type Item = { menu: Menu; label: string; icon: typeof Image; todo?: number; unit?: string };
-  const items: Item[] = $derived([
+  type Item = { menu: Menu; label: string; icon: typeof Image };
+  const items: Item[] = [
     { menu: "photos", label: "사진", icon: Image },
-    {
-      menu: "review",
-      label: "검토",
-      icon: SquareCheck,
-      todo: library.summary?.toReview ?? 0,
-      unit: "장 남음",
-    },
-    {
-      menu: "people",
-      label: "인물",
-      icon: UsersRound,
-      todo: library.summary?.peopleToDo ?? 0,
-      unit: "개 남음",
-    },
+    { menu: "review", label: "검토", icon: SquareCheck },
+    { menu: "people", label: "인물", icon: UsersRound },
     { menu: "tags", label: "태그", icon: Tag },
-    { menu: "save", label: "저장", icon: FilePen },
+    { menu: "save", label: "파일에 태그 쓰기", icon: FilePen },
     { menu: "settings", label: "설정", icon: Settings },
-  ]);
+  ];
 </script>
 
 <nav aria-label="주 메뉴">
   <div class="brand">{APP_NAME}</div>
-  {#each items as { menu, label, icon: Icon, todo, unit } (menu)}
+  {#each items as { menu, label, icon: Icon } (menu)}
     <button
-      class={{ last: menu === "settings" }}
+      class={{ last: menu === "save" }}
       aria-current={navigation.screen === menu ? "page" : undefined}
-      aria-label={todo ? `${label}, ${count(todo)}${unit}` : label}
+      aria-label={label}
       onclick={() => navigation.openMenu(menu)}
     >
       <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
       <span>{label}</span>
-      {#if todo}<span class="todo">{count(todo)}</span>{/if}
     </button>
   {/each}
 </nav>
@@ -89,13 +74,6 @@
     font-weight: var(--fw-strong);
   }
 
-  .todo {
-    margin-left: auto;
-    color: var(--text-3);
-    font-size: var(--fs-12);
-    font-weight: var(--fw-normal);
-  }
-
   .last {
     margin-top: auto;
   }
@@ -116,14 +94,13 @@
       flex-direction: column;
       justify-content: center;
       gap: var(--sp-1);
-      height: 56px;
-      padding: 0;
+      height: auto;
+      min-height: 56px;
+      padding: 6px 0;
+      text-align: center;
+      word-break: keep-all;
       font-size: var(--fs-12);
       line-height: var(--lh-12);
-    }
-
-    .todo {
-      display: none;
     }
   }
 </style>

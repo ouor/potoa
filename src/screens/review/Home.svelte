@@ -116,12 +116,12 @@
 <div class="screen" bind:this={page}>
   <header>
     <h1>검토함</h1>
-    <p class="sub">AI가 확신하지 못한 사진이에요. 안 봐도 검색과 저장은 할 수 있어요</p>
+    <p class="sub">안 봐도 돼요. 답할수록 더 잘 찾아져요</p>
   </header>
   <Tabs
     label="확인할 사진"
     tabs={[
-      { value: "unsure", label: "애매한 사진", count: amount(sum(inList("unsure"))) },
+      { value: "unsure", label: "확인할 태그", count: amount(sum(inList("unsure"))) },
       {
         value: "sample",
         label: "자동으로 단 것 확인",

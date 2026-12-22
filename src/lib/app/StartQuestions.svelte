@@ -144,7 +144,7 @@
     <ul>
       <li>폴더 목록, 직접 정한 태그와 날짜, 사람 이름, 만든 태그가 없어져요</li>
       <li>사진 분석을 처음부터 다시 해야 해요</li>
-      <li>사진 파일에 저장한 태그는 남지만, 예전 저장을 되돌릴 수는 없어요</li>
+      <li>사진 파일에 써 둔 태그는 남지만, 쓰기 전으로 되돌릴 수는 없어요</li>
       <li>손상된 앱 정보는 지우지 않고 따로 보관해요</li>
     </ul>
   {/if}
@@ -227,17 +227,17 @@
   open={shown === "save"}
   onclose={stay}
   focus={() => leave}
-  title={restoring ? "지난번 되돌리기가 중간에 멈췄어요" : "지난번 저장이 중간에 멈췄어요"}
+  title={restoring ? "지난번 되돌리기가 중간에 멈췄어요" : "지난번에 파일에 태그를 쓰다가 멈췄어요"}
 >
   {#if unfinished}
     <p>
       {#if restoring}
         {count(unfinished.restored)}개를 되돌렸고 {count(left)}개가 남았어요. 모든 사진은 온전해요
       {:else}
-        {count(unfinished.planned)}개 중 {count(unfinished.saved)}개를 저장했어요{failedFiles(
+        {count(unfinished.planned)}개 중 {count(unfinished.saved)}개에 썼어요{failedFiles(
           unfinished,
         ).length > 0
-          ? `. ${count(failedFiles(unfinished).length)}개는 저장하지 못했어요`
+          ? `. ${count(failedFiles(unfinished).length)}개에는 쓰지 못했어요`
           : ""}. 모든 사진은 온전해요
       {/if}
     </p>
@@ -248,11 +248,11 @@
         disabled={working}
         onclick={() => run(() => resolve("continue"))}
       >
-        {left > 0 ? `남은 ${count(left)}개 ` : ""}{restoring ? "되돌리기" : "이어 저장"}
+        {left > 0 ? `남은 ${count(left)}개 ` : ""}{restoring ? "되돌리기" : "이어 쓰기"}
       </Button>
       {#if !restoring && unfinished.saved > 0}
         <Button size="l" disabled={working} onclick={() => run(() => resolve("restore"))}>
-          저장한 {count(unfinished.saved)}개 되돌리기
+          쓴 {count(unfinished.saved)}개 되돌리기
         </Button>
       {/if}
       <Button

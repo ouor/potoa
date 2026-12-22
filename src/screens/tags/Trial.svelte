@@ -107,7 +107,7 @@
     if (needsFullRun)
       return {
         title: left,
-        text: "방금 이 PC에서 잰 속도로 계산했어요. PC를 껐다 켜도 이어서 해요",
+        text: "사진 파일은 바뀌지 않아요. PC를 껐다 켜도 이어서 해요",
       };
     return analysis
       ? { title: "전체에 적용하고 있어요", text: "아래에서 진행 상황을 볼 수 있어요" }
@@ -246,7 +246,7 @@
             ? "태그 만들고 적용하기"
             : applying.length > 0
               ? "적용하기"
-              : "모든 사진에 적용"}
+              : "모든 사진 분석하기"}
         </Button>
       {:else}
         <Button size="l" onclick={() => navigation.open("photos")}>사진 보기</Button>

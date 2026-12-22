@@ -34,14 +34,16 @@
   navigation.saveTarget = null;
   if (asked?.type === "photos") saves.photos = asked.photos;
 
-  let choice = $state<Choice>(asked?.type ?? "allChanges");
+  // Coming from the menu nothing is chosen: this changes files (SAVE-15).
+  let choice = $state<Choice | null>(asked?.type ?? null);
   // Names always start turned off: they go wherever the photo goes (SAVE-7).
   let options = $state.raw<SaveOptions>({
     humanOnly: false,
     googleDescription: false,
     includePeople: false,
   });
-  const target: SaveTarget = $derived.by(() => {
+  const target: SaveTarget | null = $derived.by(() => {
+    if (choice === null) return null;
     if (choice === "photos") return { type: "photos", photos: saves.photos };
     if (choice === "search") return { type: "search", query: search.query };
     return { type: "allChanges" };
@@ -49,7 +51,7 @@
 
   let preview = $state.raw<SavePreview | null>(null);
   let failure = $state.raw<unknown>(null);
-  let counting = $state(true);
+  let counting = $state(false);
   /** Photos that would change if all were saved, once known. */
   let all = $state<number | null>(null);
   let request = 0;
@@ -57,6 +59,7 @@
   async function load() {
     const mine = ++request;
     const [wanted, some] = [target, options];
+    if (!wanted) return null;
     counting = true;
     const answer = await commands.previewSave(wanted, some);
     if (mine !== request) return null;
@@ -127,6 +130,13 @@
   let showsAll = $state(false);
   const visible = $derived(added.length <= SHOWN || showsAll ? added : added.slice(0, SHOWN - 1));
 
+  /** Said beside what stays, before anything is counted. */
+  const changes = $derived(
+    ["태그", options.googleDescription && "설명", options.includePeople && "사람 이름"]
+      .filter(Boolean)
+      .join(", "),
+  );
+
   // Saving
 
   let starting = $state(false);
@@ -146,7 +156,7 @@
     }
     if (error.code !== "stale") return sayError(new CommandError(error));
     await load();
-    say("그사이 바뀐 것이 있어 다시 셌어요. 확인하고 저장해 주세요");
+    say("그사이 바뀐 것이 있어 다시 셌어요. 확인하고 다시 눌러 주세요");
   }
 
   async function startWithoutNames() {
@@ -161,7 +171,7 @@
     const words = (some: KeywordCount[] = []) => JSON.stringify(some);
     // Names saved before would be taken out now, which the user has not seen yet.
     if (next.files === 0 || words(next.removed) !== words(before?.removed))
-      return say("이름을 뺀 결과예요. 확인하고 저장해 주세요");
+      return say("이름을 뺀 결과예요. 확인하고 다시 눌러 주세요");
     await start(next);
   }
 
@@ -183,15 +193,15 @@
     preview
       ? [
           {
-            what: "애매한 태그",
+            what: "확인할 태그",
             photos: preview.unsure,
-            why: "확인하면 저장할 수 있어요",
+            why: "확인하면 쓸 수 있어요",
             go: () => navigation.open("review"),
           },
           {
             what: "분석 전인 태그",
             photos: preview.notAnalyzed,
-            why: "분석이 끝나면 저장할 수 있어요",
+            why: "분석이 끝나면 쓸 수 있어요",
           },
           { what: "직접 정한 날짜", photos: preview.humanDates, why: "앱 안에만 있어요" },
         ].filter(({ photos }) => photos > 0)
@@ -218,11 +228,22 @@
 
 <div class="screen">
   <div class="page">
+    <div class="promise">
+      <section>
+        <h3>바뀌는 것</h3>
+        <p>사진 정보의 {changes}</p>
+      </section>
+      <section>
+        <h3>그대로인 것</h3>
+        <p>그림과 화질, 촬영일, 위치, 파일 날짜, 원래 있던 태그</p>
+        <p class="meta">RAW 원본은 그대로 두고 옆에 .xmp 파일로 써요</p>
+      </section>
+    </div>
     <div class="choose">
       <section>
-        <h3>어떤 사진에 저장할까요?</h3>
+        <h3>어떤 사진에 쓸까요?</h3>
         <RadioCards
-          label="어떤 사진에 저장할까요?"
+          label="어떤 사진에 쓸까요?"
           options={choices}
           value={choice}
           onchange={(next) => (choice = next)}
@@ -235,14 +256,14 @@
           onchange={(humanOnly) => (options = { ...options, humanOnly })}
           help="AI가 자동으로 단 태그는 빼요"
         >
-          <b>내가 확인한 태그만 저장</b>
+          <b>내가 확인한 태그만 쓰기</b>
         </Checkbox>
         <Checkbox
           checked={options.includePeople}
           onchange={(includePeople) => (options = { ...options, includePeople })}
           help="사진을 공유하면 이름도 함께 나가요"
         >
-          <b>사람 이름도 저장</b>
+          <b>사람 이름도 쓰기</b>
         </Checkbox>
         <Checkbox
           checked={options.googleDescription}
@@ -263,6 +284,12 @@
         >
           {#snippet actions()}<Button onclick={load}>다시 시도</Button>{/snippet}
         </EmptyState>
+      {:else if choice === null}
+        <EmptyState
+          icon={FilePen}
+          title="아직 고른 사진이 없어요"
+          text="어떤 사진에 쓸지 고르면 무엇이 바뀌는지 먼저 보여 드려요"
+        />
       {:else if !preview}
         <div>
           <p class="big">바뀔 파일을 세고 있어요</p>
@@ -271,21 +298,19 @@
       {:else}
         <div>
           {#if nothing}
-            <p class="big">지금은 저장할 게 없어요</p>
+            <p class="big">지금은 쓸 게 없어요</p>
             <p class="sub">
               {preview.blocked.length > 0
-                ? "저장할 수 있는 파일에는 확실한 태그가 모두 적혀 있어요"
+                ? "쓸 수 있는 파일에는 확실한 태그가 모두 적혀 있어요"
                 : "확실한 태그는 모두 파일에 적혀 있어요"}
             </p>
           {:else}
             <p class="big">
               사진 {photoCount(preview.photos)}, 파일 {count(preview.files)}개가 바뀌어요
             </p>
-            <p class="sub">
-              {preview.files > preview.photos
-                ? "같은 사진의 복사본 파일에도 함께 저장해요. "
-                : ""}그림과 파일 날짜, 원래 있던 태그는 그대로예요
-            </p>
+            {#if preview.files > preview.photos}
+              <p class="sub">같은 사진의 복사본 파일에도 함께 써요</p>
+            {/if}
           {/if}
         </div>
 
@@ -321,20 +346,20 @@
             </section>
           {/if}
           <section>
-            <h3>저장하지 못할 파일</h3>
+            <h3>쓰지 못할 파일</h3>
             {#if preview.blocked.length > 0}
               <p>
                 {count(preview.blocked.length)}개
                 <span class="sub">{reasonCounts(preview.blocked)}</span>
               </p>
-              <FileList files={preview.blocked} title="저장하지 못할 파일" first={0} />
+              <FileList files={preview.blocked} title="쓰지 못할 파일" first={0} />
             {:else}<p class="sub">없어요</p>{/if}
           </section>
         </div>
 
         {#if leftOut.length > 0}
           <section>
-            <h3>저장하지 않는 것</h3>
+            <h3>쓰지 않는 것</h3>
             <ul class="left-out">
               {#each leftOut as { what, photos, why, go } (what)}
                 <li>
@@ -354,10 +379,10 @@
     <div class="what">
       {#if nothing || !preview}
         <b>아직 바뀌는 파일이 없어요</b>
-        <p class="meta">저장을 누르기 전에는 원본 파일을 바꾸지 않아요</p>
+        <p class="meta">버튼을 누르기 전에는 원본 파일을 바꾸지 않아요</p>
       {:else}
         <b>원본 파일 {count(preview.files)}개가 바뀌어요</b>
-        <p class="meta">저장 기록에서 저장 전으로 되돌릴 수 있어요</p>
+        <p class="meta">쓴 기록에서 쓰기 전으로 되돌릴 수 있어요</p>
       {/if}
     </div>
     <Button
@@ -365,10 +390,10 @@
       size="l"
       icon={FilePen}
       disabled={counting || !preview || nothing || !!failure}
-      busy={starting && "저장 준비 중"}
+      busy={starting && "준비하는 중"}
       onclick={save}
     >
-      사진에 태그 저장
+      사진 파일에 태그 쓰기
     </Button>
   </footer>
 </div>
@@ -387,7 +412,7 @@
     <span class="cancel">
       <Button variant="ghost" onclick={() => (asksForNames = false)}>취소</Button>
     </span>
-    <Button bind:ref={withoutNames} onclick={startWithoutNames}>이름 빼고 저장</Button>
+    <Button bind:ref={withoutNames} onclick={startWithoutNames}>이름 빼고 쓰기</Button>
     <Button
       variant="write"
       onclick={() => {
@@ -395,7 +420,7 @@
         void start();
       }}
     >
-      이름까지 저장
+      이름까지 쓰기
     </Button>
   {/snippet}
 </Dialog>
@@ -417,6 +442,14 @@
     max-width: 1280px;
     overflow: auto;
     padding: var(--sp-6) var(--page-x);
+  }
+
+  .promise {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    padding-bottom: var(--sp-6);
+    border-bottom: 1px solid var(--line);
   }
 
   .choose,

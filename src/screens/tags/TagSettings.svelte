@@ -175,7 +175,7 @@
   title="‘{tag.name}’{josa.pick(tag.name, '을/를')} 지울까요?"
   text="{tag.counts.confirmed > 0
     ? `직접 확인한 사진 ${photoCount(tag.counts.confirmed)}의 답도 사라져요. `
-    : ''}파일에 이미 적은 태그는 다음에 저장할 때 빠져요"
+    : ''}파일에 이미 적은 태그는 다음에 파일에 태그를 쓸 때 빠져요"
   confirm="태그 지우기"
   variant="danger"
   oncancel={() => (deleting = false)}

@@ -15,7 +15,8 @@
   type Props = {
     label: string;
     options: Option[];
-    value: Value;
+    /** `null`: nothing chosen yet. */
+    value: Value | null;
     onchange: (value: Value) => void;
   };
   let { label, options, value, onchange }: Props = $props();
@@ -26,7 +27,7 @@
   }
 </script>
 
-<RadioGroup.Root bind:value={() => value, choose} aria-label={label} class="radio-cards">
+<RadioGroup.Root bind:value={() => value ?? "", choose} aria-label={label} class="radio-cards">
   {#each options as option (option.value)}
     <RadioGroup.Item value={option.value} aria-disabled={option.disabled}>
       {#snippet child({ props })}

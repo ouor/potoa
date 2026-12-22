@@ -4,6 +4,7 @@ import type {
   PersonId,
   PlaceId,
   SearchQuery,
+  Suggestion,
   SuggestionTarget,
   Tag,
   TagValueRef,
@@ -162,3 +163,23 @@ export const targetLabel = (target: SuggestionTarget, label: string, tags: Tag[]
   const value = tag && findValue(tag, target.value.value);
   return tag && value ? valueName(tag, value) : label;
 };
+
+/** Built-in tags that show what can be found, as long as they are called so. */
+export const EXAMPLE_TAGS = ["음식", "스크린샷"];
+/** With people, places and a year. */
+export const EXAMPLE_COUNT = EXAMPLE_TAGS.length + 3;
+
+/** 사람, 장소, 음식, 스크린샷, 2019년: those that find a photo now. */
+export function searchExamples(items: Suggestion[], tags: Tag[], hasPlaces: boolean): string[] {
+  const found = items.filter(({ photos }) => photos > 0);
+  const names = found.flatMap(({ target, label }) =>
+    target.type === "value" ? [targetLabel(target, label, tags)] : [],
+  );
+  const date = found.find(({ target }) => target.type === "date");
+  return [
+    ...(found.some(({ target }) => target.type === "person") ? ["사람"] : []),
+    ...(hasPlaces ? ["장소"] : []),
+    ...EXAMPLE_TAGS.filter((name) => names.includes(name)),
+    ...(date ? [targetLabel(date.target, date.label, tags)] : []),
+  ];
+}

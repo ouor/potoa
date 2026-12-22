@@ -94,8 +94,9 @@
     <Button variant="primary" size="l" onclick={showResult}>시험 결과 보기</Button>
     {#if !hasOther}
       <Button size="l" busy={starting && "시작하는 중"} onclick={applyAll}>
-        바로 모든 사진에 적용
+        모든 사진 분석하기
       </Button>
+      <span class="sub">사진 파일은 바뀌지 않아요</span>
     {/if}
   </div>
 {:else if overview}

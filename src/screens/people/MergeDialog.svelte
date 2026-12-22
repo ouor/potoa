@@ -47,7 +47,7 @@
         person,
       ),
       () =>
-        kept?.name ? `${josa(kept.name, "으로/로")} 합쳤어요` : "이름 없는 묶음 하나로 합쳤어요",
+        kept?.name ? `${josa(kept.name, "으로/로")} 합쳤어요` : "이름 없는 한 사람으로 합쳤어요",
     );
     working = false;
     if (done) onmerged();
@@ -70,7 +70,7 @@
       </span>
     {/each}
     {#if (sides?.length ?? 0) > shown.length}
-      <span class="sub">외 {count((sides?.length ?? 0) - shown.length)}묶음</span>
+      <span class="sub">외 {count((sides?.length ?? 0) - shown.length)}명</span>
     {/if}
   </div>
   {#if named.length > 1}

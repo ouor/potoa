@@ -12,7 +12,6 @@
     unwrap,
     type DateSource,
     type FaceId,
-    type FileSaveState,
     type PersonId,
     type PhotoDetail,
     type PhotoId,
@@ -129,12 +128,9 @@
 
   // Files
 
-  const SAVED: Record<FileSaveState, string> = {
-    notSaved: "저장 안 됨",
-    saved: "저장됨",
-    changedSince: "저장 뒤 바뀜",
-  };
-  const states = $derived(new Set(detail?.files.map((file) => file.saved)));
+  /** Only what is there. Not having written tags is nothing that is missing. */
+  const written = (file: PhotoDetail["files"][number]) => file.saved !== "notSaved";
+  const all = $derived(detail?.files.every(written) ?? false);
   const keywords = $derived([...new Set(detail?.files.flatMap((file) => file.originalKeywords))]);
 
   function copy() {
@@ -260,7 +256,7 @@
             title="D"
             onclick={() => photo !== undefined && (dating = [photo])}
           >
-            {detail.date ? "날짜 바꾸기" : "날짜 정하기"}
+            {detail.date ? "앱에서만 날짜 바꾸기" : "날짜 정하기"}
           </Button>
         </div>
         {#if detail.date}
@@ -322,9 +318,7 @@
       <section class="files">
         <div class="heading">
           <h3>파일 {count(detail.files.length)}개</h3>
-          {#if states.size === 1}<span class="meta">
-              {SAVED[[...states][0] ?? "notSaved"]}
-            </span>{/if}
+          {#if all}<span class="meta">파일에 태그 있음</span>{/if}
           <Button size="s" icon={FolderOutput} onclick={copy}>폴더로 복사</Button>
         </div>
         {#each detail.files as file (file.id)}
@@ -333,8 +327,10 @@
               <span class="ellipsis" title={file.path}>
                 {pathInFolder(file.path, library.folders ?? [])}
               </span>
-              {#if !file.available || states.size > 1}
-                <span class="meta">{file.available ? SAVED[file.saved] : "찾을 수 없음"}</span>
+              {#if !file.available}
+                <span class="meta">찾을 수 없음</span>
+              {:else if written(file) && !all}
+                <span class="meta">파일에 태그 있음</span>
               {/if}
             </span>
             <Button

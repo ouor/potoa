@@ -29,14 +29,17 @@
 
 <div class="screen">
   <header>
-    <h1>사진에 태그 저장</h1>
-    <p class="sub">찾은 태그를 사진 파일 안에 적어 두면 다른 프로그램에서도 찾을 수 있어요</p>
+    <h1>파일에 태그 쓰기</h1>
+    <p class="sub">
+      안 해도 돼요. 이름과 태그는 앱에 남고, 앱에서 찾는 데 지장이 없어요. 다른 프로그램에서도
+      태그로 찾고 싶을 때만 쓰세요
+    </p>
   </header>
   <Tabs
-    label="사진에 태그 저장"
+    label="파일에 태그 쓰기"
     tabs={[
-      { value: "save", label: "저장하기" },
-      { value: "history", label: "저장 기록" },
+      { value: "save", label: "쓰기" },
+      { value: "history", label: "쓴 기록" },
     ]}
     value={tab}
     onchange={(next) => (tab = next)}

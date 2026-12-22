@@ -45,14 +45,14 @@
       <p class="sub">파일 {count(run.saved)}개, {facts(run)}</p>
       {#if failed.length > 0 && run.status === "done"}
         <p class="unsure">
-          {count(failed.length)}개는 저장하지 못했어요
-          <FileList files={failed} title="저장하지 못한 파일" first={0} />
+          {count(failed.length)}개에는 쓰지 못했어요
+          <FileList files={failed} title="쓰지 못한 파일" first={0} />
         </p>
       {/if}
-      {#if left > 0}<p class="unsure">{count(left)}개는 저장하기 전에 멈췄어요</p>{/if}
+      {#if left > 0}<p class="unsure">{count(left)}개는 쓰기 전에 멈췄어요</p>{/if}
       {#if run.retryable > 0}
         <LinkButton onclick={() => saves.retry(run)}>
-          {left > 0 ? `남은 ${count(run.retryable)}개 저장` : "실패한 파일만 다시 저장"}
+          {left > 0 ? `남은 ${count(run.retryable)}개에 쓰기` : "못 쓴 파일만 다시 쓰기"}
         </LinkButton>
       {/if}
       {#if run.restoreSkipped.length > 0}
@@ -69,7 +69,9 @@
       {/if}
     </div>
     {#if run.canRestore}
-      <Button variant="write" icon={Undo2} onclick={() => (asks = run)}>저장 되돌리기</Button>
+      <Button variant="write" icon={Undo2} onclick={() => (asks = run)}>
+        쓰기 전으로 되돌리기
+      </Button>
     {:else if run.status === "restored"}
       {#if run.restoreWaiting > 0}
         <Button onclick={() => saves.restore(run)}>남은 파일 되돌리기</Button>
@@ -81,9 +83,9 @@
         </span>
       {/if}
     {:else if run.status === "running" || run.status === "restoring"}
-      <span class="meta">{run.status === "running" ? "저장하는 중" : "되돌리는 중"}</span>
+      <span class="meta">{run.status === "running" ? "쓰는 중" : "되돌리는 중"}</span>
     {:else if run.saved > 0}
-      <span class="meta">위 저장을 먼저 되돌려야 해요</span>
+      <span class="meta">위 기록을 먼저 되돌려야 해요</span>
     {/if}
   </li>
 {/snippet}
@@ -92,7 +94,7 @@
   {#if saves.error}
     <EmptyState
       icon={FilePen}
-      title="저장 기록을 불러오지 못했어요"
+      title="쓴 기록을 불러오지 못했어요"
       text={errorWords(saves.error).help}
     >
       {#snippet actions()}<Button onclick={() => saves.load()}>다시 시도</Button>{/snippet}
@@ -100,12 +102,12 @@
   {:else if saves.runs?.length === 0}
     <EmptyState
       icon={FilePen}
-      title="아직 저장한 적이 없어요"
-      text="사진에 태그를 저장하면 여기에 남고, 저장 전으로 되돌릴 수 있어요"
+      title="아직 파일에 태그를 쓴 적이 없어요"
+      text="파일에 태그를 쓰면 여기에 남고, 쓰기 전으로 되돌릴 수 있어요"
     />
   {:else if saves.runs}
     <p class="sub">
-      되돌리면 파일에 적은 태그만 저장 전으로 돌아가요. 앱 안의 태그와 이름은 그대로예요
+      되돌리면 파일에 적은 태그만 쓰기 전으로 돌아가요. 앱 안의 태그와 이름은 그대로예요
     </p>
     <ul>
       {#each saves.runs as run (run.id)}{@render entry(run)}{/each}
@@ -117,9 +119,9 @@
   open={asks !== null}
   oncancel={() => (asks = null)}
   onconfirm={restore}
-  title="파일 {count(asks?.saved ?? 0)}개를 저장 전으로 되돌릴까요?"
-  text="앱 안의 태그는 그대로예요. 저장한 뒤에 다른 프로그램이 바꾼 파일은 건드리지 않고 목록으로 알려 드려요"
-  confirm="저장 되돌리기"
+  title="파일 {count(asks?.saved ?? 0)}개를 쓰기 전으로 되돌릴까요?"
+  text="앱 안의 태그는 그대로예요. 태그를 쓴 뒤에 다른 프로그램이 바꾼 파일은 건드리지 않고 목록으로 알려 드려요"
+  confirm="쓰기 전으로 되돌리기"
   variant="write"
 />
 

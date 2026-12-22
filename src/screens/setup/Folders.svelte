@@ -158,12 +158,17 @@
         <Button size="l" onclick={showUndated}>날짜 정하러 가기</Button>
       {/if}
     </div>
-    {#if summary.undated > 0}<p class="meta later">날짜는 나중에 언제든 정할 수 있어요</p>{/if}
+    {#if summary.undated > 0}<p class="meta later">
+        날짜는 나중에 언제든 정할 수 있어요. 앱 안에서만 바뀌고 사진 파일은 그대로예요
+      </p>{/if}
   </div>
 {:else}
   <header>
     <h1>사진이 어느 폴더에 있나요?</h1>
-    <p>고른 폴더 안의 폴더까지 모두 읽어요. 사진을 옮기거나 지우지 않아요</p>
+    <p>
+      고른 폴더 안의 폴더까지 모두 읽어요. 사진 파일은 그대로 둬요. 나중에 ‘파일에 태그 쓰기’를 직접
+      누를 때만 사진 정보가 바뀌어요
+    </p>
   </header>
   {#if library.error && !library.folders}
     <LoadProblem title="사진 폴더를 불러오지 못했어요" />

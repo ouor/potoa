@@ -3,8 +3,8 @@ import { count } from "$lib/text";
 import { ERROR_WORDS } from "./errors";
 
 const REASONS: Partial<Record<ErrorCode, string>> = {
-  internal: "알 수 없는 이유로 저장하지 못했어요",
-  // Also when taking back, so it does not say "저장".
+  internal: "알 수 없는 이유로 쓰지 못했어요",
+  // Also when taking back, so it does not say "쓰기".
   formatUnsupported: "사진 안의 다른 정보를 잃을 수 있어 바꾸지 않았어요",
   fileCorrupt: "파일 일부가 깨져 있어 바꾸지 않았어요",
   folderDisconnected: "드라이브가 연결되지 않았어요",
@@ -40,7 +40,7 @@ const SHORT: Partial<Record<ErrorCode, string>> = {
   fileTimeout: "여는 데 너무 오래 걸림",
   folderDisconnected: "드라이브 연결 안 됨",
   formatUnsupported: "다른 정보를 잃을 수 있음",
-  recordUnreadable: "저장 기록을 읽을 수 없음",
+  recordUnreadable: "쓴 기록을 읽을 수 없음",
 };
 
 /** "읽기 전용 19개, 다른 프로그램이 사용 중 4개" */
@@ -55,12 +55,12 @@ export const notReached = (run: SaveRun) =>
   Math.max(0, run.planned - run.saved - run.failed.length - run.skipped.length);
 
 const LEFT: Partial<Record<ErrorCode, string>> = {
-  fileChanged: "저장한 뒤에 바뀌어서",
+  fileChanged: "태그를 쓴 뒤에 바뀌어서",
   formatUnsupported: "사진 안의 다른 정보를 잃을 수 있어서",
   fileCorrupt: "사진 안의 다른 정보를 잃을 수 있어서",
-  recordUnreadable: "저장 기록을 읽을 수 없어서",
+  recordUnreadable: "쓴 기록을 읽을 수 없어서",
 };
-/** "3개는 저장한 뒤에 바뀌어서 그대로 뒀어요", one line for each reason. */
+/** "3개는 태그를 쓴 뒤에 바뀌어서 그대로 뒀어요", one line for each reason. */
 export function leftAsIs(files: BlockedFile[]): string[] {
   const reasons = new Map<string, number>();
   for (const { code } of files) {
@@ -77,18 +77,18 @@ type Words = { title: string; text: string };
 export function saveResult(run: SaveRun): Words {
   const [failed, left] = [failedFiles(run).length, notReached(run)];
   const parts = [];
-  if (failed > 0) parts.push(`${count(failed)}개는 저장하지 못했어요.`);
-  if (left > 0) parts.push(`${count(left)}개는 저장하기 전에 멈췄어요.`);
+  if (failed > 0) parts.push(`${count(failed)}개에는 쓰지 못했어요.`);
+  if (left > 0) parts.push(`${count(left)}개는 쓰기 전에 멈췄어요.`);
   return {
     title:
       run.saved > 0
-        ? `파일 ${count(run.saved)}개에 저장했어요`
+        ? `파일 ${count(run.saved)}개에 태그를 썼어요`
         : failed > 0
-          ? "파일에 저장하지 못했어요"
-          : "저장하기 전에 멈췄어요",
+          ? "파일에 태그를 쓰지 못했어요"
+          : "파일에 쓰기 전에 멈췄어요",
     text:
       parts.length > 0
-        ? `${parts.join(" ")} 이 파일들은 저장하기 전 그대로예요`
+        ? `${parts.join(" ")} 이 파일들은 바뀌지 않았어요`
         : "이제 다른 프로그램에서도 태그로 찾을 수 있어요",
   };
 }
@@ -97,11 +97,11 @@ export function restoreResult(run: SaveRun): Words {
   if (run.status !== "restored") {
     return {
       title: "되돌리다가 멈췄어요",
-      text: "저장 기록에서 이어서 되돌릴 수 있어요. 앱 안의 태그는 그대로예요",
+      text: "쓴 기록에서 이어서 되돌릴 수 있어요. 앱 안의 태그는 그대로예요",
     };
   }
   return {
-    title: `파일 ${count(run.restored)}개를 저장 전으로 되돌렸어요`,
+    title: `파일 ${count(run.restored)}개를 쓰기 전으로 되돌렸어요`,
     text: "앱 안의 태그와 이름은 그대로예요",
   };
 }

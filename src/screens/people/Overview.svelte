@@ -212,7 +212,7 @@
         <section>
           <div class="title">
             <h2>누구인가요?</h2>
-            <span class="sub">이름 없는 묶음 {count(unnamed.length)}개</span>
+            <span class="sub">이름 없는 사람 {count(unnamed.length)}명</span>
           </div>
           {@render clusters(unnamed.slice(0, limit))}
           <div class="more">
@@ -228,7 +228,7 @@
                 aria-expanded={showsHidden}
                 onclick={() => (showsHidden = !showsHidden)}
               >
-                사진이 3장 미만인 숨긴 묶음 {count(hidden.length)}개 {showsHidden ? "접기" : "보기"}
+                몇 장만 나온 얼굴 {showsHidden ? "접기" : `${count(hidden.length)}개 보기`}
               </Button>
             {/if}
           </div>
