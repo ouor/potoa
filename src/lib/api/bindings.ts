@@ -324,8 +324,12 @@ export type ErrorCode =
 "questionTooLong" | "downloadFailed" | "checksumMismatch" | "diskFull" | "fileMissing" | "fileInUse" | "fileReadOnly" | "fileCloudOnly" | "fileCorrupt" | "fileChanged" | 
 /**  A program gave up on it. The disk may be slow or far away. */
 "fileTimeout" | "formatUnsupported" | 
+/**  A save that never ended left the original beside the photo, under another name. */
+"originalLeft" | 
 /**  What the app stored about a file or a save is damaged or from another version. */
-"recordUnreadable" | "folderDisconnected" | "databaseDamaged" | "cancelled";
+"recordUnreadable" | "folderDisconnected" | "databaseDamaged" | 
+/**  A newer version of the app made it. */
+"databaseTooNew" | "cancelled";
 
 export type Event = 
 /**
@@ -750,6 +754,9 @@ export type SaveTarget = { type: "allChanges" } | { type: "search"; query: Searc
 /**
  *  Different kinds must all match. Within a kind any match is enough, except people:
  *  all of them must be in the photo.
+ * 
+ *  Also stored with jobs and saves. A new field needs `#[serde(default)]`, or old rows can
+ *  no longer be read; a test keeps their form.
  */
 export type SearchQuery = {
 	people: PersonId[],
@@ -811,6 +818,10 @@ export type SectionKind = { type: "month"; year: number; month: number } | { typ
 /**  From the registered folder, with that folder's own name first. */
 relativePath: string };
 
+/**
+ *  Also stored. A new field needs `#[serde(default)]`, or the settings of older versions can
+ *  no longer be read; a test keeps their form.
+ */
 export type Settings = {
 	theme: Theme,
 	facesEnabled: boolean,
@@ -997,7 +1008,10 @@ export type TrialTag = {
 	warn: boolean,
 };
 
-/**  A tag that was not created yet, so that nothing is lost when the user leaves (PRD S5). */
+/**
+ *  A tag that was not created yet, so that nothing is lost when the user leaves (PRD S5).
+ *  Stored: a new field needs `#[serde(default)]`, and a test keeps the form.
+ */
 export type UnfinishedTag = {
 	request: string,
 	/**  As far as it was written. Not checked. */
