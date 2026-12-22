@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CommandError, commands, type Tag, type TagDefinition } from "$lib/api";
+  import { CommandError, commands, type Tag, type TagDefinition, type TagId } from "$lib/api";
   import { change, changedQuietly } from "$lib/app/changes";
   import { library } from "$lib/app/library.svelte";
   import { sayError } from "$lib/app/toasts.svelte";
@@ -15,7 +15,7 @@
   type Props = {
     tag: Tag;
     /** The trial of the new question has started. */
-    ontrial: () => void;
+    ontrial: (tag: TagId) => void;
   };
   let { tag, ontrial }: Props = $props();
 
@@ -47,8 +47,10 @@
 
   async function tryIt() {
     if (!valid) return;
+    // Another tag may be chosen before the answers come.
+    const { id } = tag;
     busy = true;
-    const answer = await commands.updateTag(tag.id, definition);
+    const answer = await commands.updateTag(id, definition);
     if (answer.status === "error") {
       busy = false;
       refused = problemsIn(answer.error) ?? {};
@@ -58,9 +60,9 @@
     tagsView.unsaved = false;
     edited = null;
     changedQuietly();
-    const started = await trial.start(tag.id);
+    const started = await trial.start(id);
     busy = false;
-    if (started) ontrial();
+    if (started) ontrial(id);
   }
 
   async function reset() {

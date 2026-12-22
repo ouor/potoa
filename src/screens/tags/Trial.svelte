@@ -122,10 +122,11 @@
   let redrawing = $state(false);
   async function redraw() {
     redrawing = false;
+    const others = waiting;
     if ((await attempt(commands.redrawTrial())) === undefined) return;
     // The built-in tags first, then what has a question of its own.
     if (!(await trial.start(null))) return;
-    for (const tag of waiting) await attempt(commands.startTrial(tag.id));
+    for (const tag of others) await attempt(commands.startTrial(tag.id));
     await library.loadJobs();
   }
 

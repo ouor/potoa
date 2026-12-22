@@ -210,18 +210,14 @@ class Maker {
   }
 
   async answer(answer: GuessAnswer) {
-    const { questions, at } = this;
+    const { id, questions, at } = this;
     const question = questions[at];
-    if (!question || this.id === null || this.busy) return;
+    if (!question || id === null || this.busy) return;
     this.busy = true;
     const before = this.answers[at];
     if (before && before !== "unknown" && answer === "unknown")
-      await attempt(commands.setTagValue([question.photo], this.id, null));
-    const outcome = commands.answerTagQuestion(
-      this.id,
-      question,
-      this.#aboutGuess(question, answer),
-    );
+      await attempt(commands.setTagValue([question.photo], id, null));
+    const outcome = commands.answerTagQuestion(id, question, this.#aboutGuess(question, answer));
     const done = (await attempt(outcome)) !== undefined;
     this.busy = false;
     // Meanwhile another tag may have been opened.

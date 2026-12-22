@@ -136,7 +136,8 @@
             variant="primary"
             disabled={trial.running}
             onclick={async () => {
-              if (await trial.start(tag.id)) tagsView.openTrial(tag.id);
+              const { id } = tag;
+              if (await trial.start(id)) tagsView.openTrial(id);
             }}
           >
             시험하기
@@ -160,7 +161,7 @@
   {/if}
 
   <Strictness {tag} />
-  <CriteriaEditor {tag} ontrial={() => tagsView.openTrial(tag.id)} />
+  <CriteriaEditor {tag} ontrial={(id) => tagsView.openTrial(id)} />
 
   {#if tag.builtin == null}
     <div class="own">
