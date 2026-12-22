@@ -659,6 +659,92 @@ fn a_face_is_asked_about_when_somebody_was_put_into_the_photo_by_hand() {
 fn switching_faces_off_ends_the_search() {
     let app = library(&TWO_PEOPLE);
     app.engine().set_faces_enabled(false).unwrap();
+/// Says of the only face of photo 1 that it is not this person, who was put in by hand.
+fn deny(app: &App, person: PersonId) {
+    let engine = app.engine();
+    engine.set_person(vec![PhotoId(1)], person, Some(true)).unwrap();
+    let question = engine.get_photo(PhotoId(1)).unwrap().face_question.unwrap();
+    engine.answer_face_question(question, false).unwrap();
+}
+
+#[test]
+fn a_face_that_is_not_somebody_stays_so_when_they_are_merged_and_after_undo() {
+    let app = scanned(&[&[0.0]]);
+    let engine = app.engine();
+    let question = || engine.get_photo(PhotoId(1)).unwrap().face_question;
+    let minjun = engine.create_person("민준".into()).unwrap();
+    let kim = engine.create_person("김민준".into()).unwrap();
+    deny(&app, minjun);
+    let both = app.seen(&[Group::Person(minjun), Group::Person(kim)]);
+    engine.merge_groups(both, Some(kim)).unwrap();
+    let detail = engine.get_photo(PhotoId(1)).unwrap();
+    assert_eq!(detail.people_without_face, [kim]);
+    assert_eq!(question(), None);
+    engine.undo(None).unwrap();
+    assert_eq!(
+        engine.get_photo(PhotoId(1)).unwrap().people_without_face,
+        [minjun]
+    );
+    assert_eq!(question(), None);
+    // Nothing was said about the other one.
+    engine.replace_person(vec![PhotoId(1)], minjun, kim).unwrap();
+    assert_eq!(question().unwrap().person, kim);
+}
+
+#[test]
+fn a_face_that_is_not_somebody_is_not_asked_about_in_other_words() {
+    // Alike enough to ask, but not to join.
+    let app = scanned(&[&[0.0], &[63.0], &[64.0], &[65.0]]);
+    let engine = app.engine();
+    let person = app.name(2, "민준");
+    assert_eq!(app.questions(), 1);
+    deny(&app, person);
+    assert_eq!(app.questions(), 0);
+    engine.undo(None).unwrap();
+    assert_eq!(app.questions(), 1);
+    let question = engine.get_photo(PhotoId(1)).unwrap().face_question.unwrap();
+    engine.answer_face_question(question, false).unwrap();
+    app.scan();
+    assert_eq!(app.questions(), 0);
+
+    // The other way round.
+    let app = scanned(&[&[0.0], &[63.0], &[64.0], &[65.0]]);
+    let engine = app.engine();
+    let person = app.name(2, "민준");
+    app.answer(PairAnswer::Different);
+    engine.set_person(vec![PhotoId(1)], person, Some(true)).unwrap();
+    let question = engine.get_photo(PhotoId(1)).unwrap().face_question;
+    assert_eq!(question, None);
+}
+
+/// Without optimization these faces take many seconds to compare.
+#[test]
+fn grouping_ends_at_once_for_a_pause_and_for_the_end_of_the_app() {
+    let crowd: Vec<f32> = (0..60).map(|face| face as f32 * 6.0).collect();
+    let mut app = library(&[&crowd[..]; 90]);
+    let is_grouping = |app: &App| {
+        let jobs = app.jobs();
+        jobs.first()
+            .is_some_and(|job| job.position == Some(Position::Grouping))
+    };
+    let job = app.engine().start_faces().unwrap();
+    app.wait("the grouping", is_grouping);
+    let start = Instant::now();
+    app.engine().pause_job(job).unwrap();
+    app.wait_until_paused();
+    eprintln!("paused after {:?}", start.elapsed());
+    assert!(start.elapsed() < Duration::from_secs(1));
+
+    app.engine().resume_job(job, ResumeMode::Normal).unwrap();
+    app.wait("the grouping", |app| {
+        is_grouping(app) && app.jobs()[0].status == JobStatus::Running
+    });
+    let start = Instant::now();
+    app.start();
+    assert!(start.elapsed() < Duration::from_secs(1));
+    assert_eq!(app.jobs()[0].status, JobStatus::Interrupted);
+}
+
     assert_eq!(code(app.engine().start_faces()), ErrorCode::InvalidInput);
     assert_eq!(app.engine().get_people().unwrap().stage, FaceStage::Off);
 }

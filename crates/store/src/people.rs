@@ -385,6 +385,7 @@ fn join_person(
     }
     for other in others {
         before.extend(take_over_decisions(db, *other, person)?);
+        before.extend(take_over_denials(db, *other, person)?);
     }
     for cluster in clusters {
         before.push(Before::Cluster {
@@ -426,6 +427,25 @@ fn take_over_decisions(db: &Transaction<'_>, from: PersonId, to: PersonId) -> St
         if present || !is_there.exists([photo.0, to.0])? {
             before.extend(decide_person(db, photo, to, Some(present))?);
         }
+    }
+    Ok(before)
+}
+
+/// Faces that are not `from` are not `to` either. Comes before the name of `from` goes, so
+/// that undo has the person back when it puts these back.
+fn take_over_denials(db: &Transaction<'_>, from: PersonId, to: PersonId) -> StoreResult<Vec<Before>> {
+    let faces = db
+        .prepare_cached("SELECT face_id FROM face_not_person WHERE person_id = ?1")?
+        .query_map([from.0], |row| row.get(0).map(FaceId))?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut before = Vec::new();
+    for face in faces {
+        before.push(Before::NotPerson {
+            face,
+            person: from,
+            said: true,
+        });
+        before.extend(put_not_person(db, face, to, true)?);
     }
     Ok(before)
 }
@@ -661,34 +681,45 @@ pub fn answer_face_question(
             ChangeKind::PairAnswer,
         );
     }
-    put_not_person(db, face, person, true)?;
-    let before = Before::NotPerson {
-        face,
-        person,
-        said: false,
-    };
-    undo::record(db, ChangeKind::PairAnswer, 1, &[before])
+    let before: Vec<Before> = put_not_person(db, face, person, true)?.into_iter().collect();
+    update_questions(db)?;
+    undo::record(db, ChangeKind::PairAnswer, 1, &before)
 }
 
+/// Said about the face, or about its group as the answer to "같은 사람인가요?".
 fn is_not_person(db: &Transaction<'_>, face: FaceId, person: PersonId) -> StoreResult<bool> {
     Ok(db
-        .prepare_cached("SELECT 1 FROM face_not_person WHERE face_id = ?1 AND person_id = ?2")?
+        .prepare_cached(
+            "SELECT 1 FROM face_not_person WHERE face_id = ?1 AND person_id = ?2
+             UNION ALL
+             SELECT 1 FROM face_pair_answer p
+             JOIN face a ON a.id = p.face_a JOIN face b ON b.id = p.face_b
+             JOIN face_cluster ca ON ca.id = a.cluster_id JOIN face_cluster cb ON cb.id = b.cluster_id
+             JOIN face f ON f.id = ?1
+             WHERE p.answer = 'different' AND (ca.id = f.cluster_id AND cb.person_id = ?2
+                 OR cb.id = f.cluster_id AND ca.person_id = ?2)",
+        )?
         .exists([face.0, person.0])?)
 }
 
+/// The item to undo, or `None` when nothing changed.
 pub(crate) fn put_not_person(
     db: &Transaction<'_>,
     face: FaceId,
     person: PersonId,
     said: bool,
-) -> StoreResult<()> {
+) -> StoreResult<Option<Before>> {
     let sql = if said {
         "INSERT OR IGNORE INTO face_not_person (face_id, person_id) VALUES (?1, ?2)"
     } else {
         "DELETE FROM face_not_person WHERE face_id = ?1 AND person_id = ?2"
     };
-    db.prepare_cached(sql)?.execute([face.0, person.0])?;
-    Ok(())
+    let has_changed = db.prepare_cached(sql)?.execute([face.0, person.0])? > 0;
+    Ok(has_changed.then_some(Before::NotPerson {
+        face,
+        person,
+        said: !said,
+    }))
 }
 
 // Questions -----------------------------------------------------------------

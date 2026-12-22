@@ -269,11 +269,16 @@ fn clusters(db: &Transaction<'_>) -> StoreResult<Vec<Cluster>> {
     Ok(clusters.collect())
 }
 
+/// Pairs that are not asked about: answered themselves, or with a face that is not the
+/// person. What is said about one face counts for its group, as with the pairs.
 fn answered(db: &Transaction<'_>) -> StoreResult<Vec<(ClusterId, ClusterId)>> {
     let mut statement = db.prepare_cached(
         "SELECT a.cluster_id, b.cluster_id FROM face_pair_answer p
          JOIN face a ON a.id = p.face_a JOIN face b ON b.id = p.face_b
-         WHERE a.cluster_id IS NOT NULL AND b.cluster_id IS NOT NULL",
+         WHERE a.cluster_id IS NOT NULL AND b.cluster_id IS NOT NULL
+         UNION SELECT f.cluster_id, c.id FROM face_not_person n
+         JOIN face f ON f.id = n.face_id JOIN face_cluster c ON c.person_id = n.person_id
+         WHERE f.cluster_id IS NOT NULL",
     )?;
     let rows = statement.query_map([], |row| Ok((ClusterId(row.get(0)?), ClusterId(row.get(1)?))))?;
     Ok(rows.collect::<Result<_, _>>()?)
