@@ -1,0 +1,114 @@
+//! The library database. All SQL of the app is in this crate.
+//!
+//! One connection writes, several read (WAL). Writes go through [`Store::write`], so a
+//! change and everything derived from it land in one transaction.
+
+pub mod backup;
+mod migrate;
+
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use potoa_core::{AppError, ErrorCode};
+use rusqlite::{Connection, OpenFlags, Transaction};
+
+pub use migrate::MigrateError;
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error(transparent)]
+    Sqlite(#[from] rusqlite::Error),
+    #[error(transparent)]
+    Migrate(#[from] MigrateError),
+}
+
+pub type StoreResult<T> = Result<T, StoreError>;
+
+impl From<StoreError> for AppError {
+    fn from(error: StoreError) -> Self {
+        use rusqlite::ErrorCode as Sql;
+        // Only the SQLite code is kept: messages can quote values.
+        let sqlite = match &error {
+            StoreError::Sqlite(e) | StoreError::Migrate(MigrateError::Sqlite(e)) => e.sqlite_error_code(),
+            StoreError::Migrate(_) => None,
+        };
+        let code = match sqlite {
+            Some(Sql::DatabaseCorrupt | Sql::NotADatabase) => ErrorCode::DatabaseDamaged,
+            Some(Sql::DiskFull) => ErrorCode::DiskFull,
+            _ => ErrorCode::Internal,
+        };
+        Self::new(code, format!("database {sqlite:?}"))
+    }
+}
+
+pub struct Store {
+    path: PathBuf,
+    writer: Mutex<Connection>,
+    readers: Mutex<Vec<Connection>>,
+}
+
+impl Store {
+    /// Opens or creates the database and brings it to the newest schema. A copy is made
+    /// next to it before an existing database is migrated.
+    pub fn open(path: &Path) -> StoreResult<Self> {
+        let mut writer = Connection::open(path)?;
+        configure(&writer)?;
+        migrate::run(&mut writer, path)?;
+        Ok(Self {
+            path: path.to_owned(),
+            writer: Mutex::new(writer),
+            readers: Mutex::default(),
+        })
+    }
+
+    /// Runs `work` in one write transaction. An error rolls everything back.
+    pub fn write<T>(&self, work: impl FnOnce(&Transaction<'_>) -> StoreResult<T>) -> StoreResult<T> {
+        let mut writer = lock(&self.writer);
+        let transaction = writer.transaction()?;
+        let result = work(&transaction)?;
+        transaction.commit()?;
+        Ok(result)
+    }
+
+    /// Runs `work` on a read-only connection with one consistent view of the data.
+    pub fn read<T>(&self, work: impl FnOnce(&Transaction<'_>) -> StoreResult<T>) -> StoreResult<T> {
+        let pooled = lock(&self.readers).pop();
+        let mut reader = match pooled {
+            Some(reader) => reader,
+            None => open_reader(&self.path)?,
+        };
+        let result = reader
+            .transaction()
+            .map_err(StoreError::from)
+            .and_then(|view| work(&view));
+        lock(&self.readers).push(reader);
+        result
+    }
+}
+
+fn open_reader(path: &Path) -> StoreResult<Connection> {
+    let reader = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    configure(&reader)?;
+    Ok(reader)
+}
+
+fn configure(connection: &Connection) -> rusqlite::Result<()> {
+    connection.busy_timeout(std::time::Duration::from_secs(5))?;
+    connection.pragma_update(None, "foreign_keys", true)?;
+    connection.pragma_update(None, "cache_size", -32 * 1024)?;
+    connection.pragma_update(None, "temp_store", "memory")?;
+    if !connection.is_readonly(rusqlite::MAIN_DB)? {
+        connection.pragma_update(None, "journal_mode", "wal")?;
+        // Decisions of a person and steps of a file save must survive a power cut.
+        connection.pragma_update(None, "synchronous", "full")?;
+    }
+    Ok(())
+}
+
+/// A panic elsewhere rolled its transaction back, so the connection is still good.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}

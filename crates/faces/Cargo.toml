@@ -1,0 +1,15 @@
+[package]
+name = "potoa-faces"
+description = "YuNet and SFace on ONNX Runtime CPU"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+potoa-core.workspace = true
+ort.workspace = true

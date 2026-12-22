@@ -1,0 +1,141 @@
+//! Builds the engine with the real adapters.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use potoa_assets::Assets;
+use potoa_core::{
+    AppError, AppResult, ErrorCode,
+    ports::{AssetId, AssetStore, FaceAnalyzer, PlaceLookup},
+};
+use potoa_engine::{Engine, Event, EventSink, Ports};
+use potoa_exiftool::ExifTool;
+use potoa_faces::FaceModels;
+use potoa_geo::Places;
+use potoa_llama::LlamaHost;
+use potoa_media::Decoder;
+use potoa_platform::{WindowsFiles, WindowsPower};
+use potoa_store::Store;
+use tauri::{AppHandle, Manager};
+use tauri_specta::Event as _;
+
+use crate::commands::AppEvent;
+
+pub struct Folders {
+    /// Database, cache, logs and browser profile.
+    pub data: PathBuf,
+    /// Programs and small models of the installer.
+    bundled: PathBuf,
+    /// Models the user downloaded.
+    downloaded: PathBuf,
+}
+
+impl Folders {
+    /// A debug build keeps everything in `.local` of the repository, away from an
+    /// installed app.
+    pub fn of(app: &AppHandle) -> tauri::Result<Self> {
+        let folders = if cfg!(debug_assertions) {
+            let local = Path::new(env!("CARGO_MANIFEST_DIR")).with_file_name(".local");
+            Self {
+                data: local.join("dev-data"),
+                bundled: local.clone(),
+                downloaded: local,
+            }
+        } else {
+            let data = app.path().app_local_data_dir()?;
+            Self {
+                bundled: app.path().resource_dir()?,
+                downloaded: data.clone(),
+                data,
+            }
+        };
+        fs::create_dir_all(&folders.data)?;
+        Ok(folders)
+    }
+}
+
+pub struct Backend {
+    /// The error when the database could not be opened. Every command then returns it,
+    /// and the UI offers the backup.
+    engine: AppResult<Arc<Engine>>,
+    pub database: PathBuf,
+}
+
+impl Backend {
+    pub fn start(app: &AppHandle, folders: &Folders) -> Self {
+        let database = folders.data.join("potoa.db");
+        let engine = build(app, folders, &database).map(Arc::new);
+        if let Err(error) = &engine {
+            tracing::error!(%error, "engine did not start");
+        }
+        Self { engine, database }
+    }
+
+    pub fn engine(&self) -> AppResult<Arc<Engine>> {
+        self.engine.clone()
+    }
+
+    pub fn is_working(&self) -> bool {
+        self.engine()
+            .and_then(|engine| engine.get_jobs())
+            .is_ok_and(|overview| overview.is_working())
+    }
+}
+
+struct Emitter(AppHandle);
+
+impl EventSink for Emitter {
+    fn emit(&self, event: Event) {
+        if let Err(error) = AppEvent(event).emit(&self.0) {
+            tracing::warn!(%error, "event was not delivered");
+        }
+    }
+}
+
+fn build(app: &AppHandle, folders: &Folders, database: &Path) -> AppResult<Engine> {
+    let store = Arc::new(Store::open(database).map_err(AppError::from)?);
+    let assets = Arc::new(Assets::new(&folders.bundled, &folders.downloaded)?);
+    let metadata = Arc::new(ExifTool::new(assets.clone()));
+    let ports = Ports {
+        files: Arc::new(WindowsFiles),
+        power: Arc::new(WindowsPower),
+        metadata: metadata.clone(),
+        decoder: Arc::new(Decoder::new(potoa_media::heic_decoders(), metadata)),
+        models: Arc::new(LlamaHost::new(assets.clone())),
+        places: optional("places", places(&*assets)),
+        faces: optional("faces", faces(&*assets)),
+        assets,
+    };
+    Ok(Engine::new(
+        store,
+        ports,
+        Arc::new(Emitter(app.clone())),
+        folders.data.join("cache"),
+    ))
+}
+
+fn places(assets: &dyn AssetStore) -> AppResult<Arc<dyn PlaceLookup>> {
+    Ok(Arc::new(Places::open(&installed(assets, AssetId::PlaceData)?)?))
+}
+
+fn faces(assets: &dyn AssetStore) -> AppResult<Arc<dyn FaceAnalyzer>> {
+    Ok(Arc::new(FaceModels::load(
+        &installed(assets, AssetId::OnnxRuntime)?,
+        &installed(assets, AssetId::FaceDetector)?,
+        &installed(assets, AssetId::FaceRecognizer)?,
+    )?))
+}
+
+fn installed(assets: &dyn AssetStore, id: AssetId) -> AppResult<PathBuf> {
+    assets
+        .path(id)
+        .ok_or_else(|| AppError::new(ErrorCode::ModelMissing, format!("{id:?}")))
+}
+
+fn optional<T>(what: &str, part: AppResult<T>) -> Option<T> {
+    part.inspect_err(|error| tracing::warn!(%error, what, "not available"))
+        .ok()
+}

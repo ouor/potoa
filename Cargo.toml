@@ -1,0 +1,72 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+potoa-core = { path = "crates/core" }
+potoa-store = { path = "crates/store" }
+potoa-engine = { path = "crates/engine" }
+potoa-media = { path = "crates/media" }
+potoa-exiftool = { path = "crates/exiftool" }
+potoa-llama = { path = "crates/llama" }
+potoa-faces = { path = "crates/faces" }
+potoa-geo = { path = "crates/geo" }
+potoa-assets = { path = "crates/assets" }
+potoa-platform = { path = "crates/platform" }
+potoa-testkit = { path = "crates/testkit" }
+
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+tracing = "0.1.45"
+tracing-subscriber = "0.3.24"
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform"] }
+
+# Pre-release crates are pinned exactly: update them together, on purpose.
+specta = { version = "=2.0.0-rc.29", features = ["derive"] }
+specta-typescript = "=0.0.16"
+tauri-specta = { version = "=2.0.0-rc.30", features = ["derive", "typescript"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
+
+# Tauri 3 is still alpha.
+tauri = "2.13.1"
+tauri-build = "2.8.1"
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-single-instance = "2.5.5"
+
+# rusqlite_migration 2.9 needs rusqlite 0.43.
+rusqlite = { version = "0.43.0", features = ["bundled", "backup"] }
+rusqlite_migration = "2.9.0"
+
+# Young single-maintainer decoders, pinned and kept behind `HeicDecoder`.
+heif-oxide = "=0.3.0"
+heic-decoder = "=0.1.1"
+
+ureq = { version = "3.6.0", default-features = false }
+sha2 = "0.11.3"
+windows-sys = "0.101.0"
+tempfile = "3.27.0"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+dbg_macro = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+
+[profile.dev]
+debug = "line-tables-only"
+
+# Image, hash and database code is unusably slow without optimisation.
+[profile.dev.package."*"]
+opt-level = 2

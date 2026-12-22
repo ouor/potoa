@@ -1,0 +1,21 @@
+[package]
+name = "potoa-media"
+description = "Photo decoding, resizing and thumbnails"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+potoa-core.workspace = true
+heif-oxide = { workspace = true, optional = true }
+heic-decoder = { workspace = true, optional = true }
+
+[features]
+default = ["heic"]
+# Off: HEIC files are reported as unsupported (see ARCHITECTURE.md, HEVC patents).
+heic = ["dep:heif-oxide", "dep:heic-decoder"]

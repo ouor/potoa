@@ -1,0 +1,138 @@
+[
+  {
+    "id": "llamaServer",
+    "name": "llama.cpp server",
+    "version": "b13590 vulkan",
+    "source": "https://github.com/ggml-org/llama.cpp",
+    "license": "MIT",
+    "bytes": 31131519,
+    "downloaded": false,
+    "path": "bin/llama-vulkan/llama-server.exe",
+    "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13590/llama-b13590-bin-win-vulkan-x64.zip",
+    "sha256": "9e1bf188ad916d7968794ff4db9ff5e980a570c6f80bdcb327534c23945c96bd",
+    "unpack": [
+      {
+        "from": ".",
+        "to": "bin/llama-vulkan"
+      }
+    ]
+  },
+  {
+    "id": "exifTool",
+    "name": "ExifTool",
+    "version": "13.70",
+    "source": "https://exiftool.org",
+    "license": "Artistic-1.0-Perl OR GPL-1.0-or-later",
+    "bytes": 11304102,
+    "downloaded": false,
+    "path": "bin/exiftool/exiftool-13.70_64/exiftool.exe",
+    "url": "https://sourceforge.net/projects/exiftool/files/exiftool-13.70_64.zip/download",
+    "sha256": "e57d6ad01bbfe958f42fecdf9d5ff9aaa8ab6307910fc7a9fef0a34454fabd77",
+    "unpack": [
+      {
+        "from": ".",
+        "to": "bin/exiftool"
+      },
+      {
+        "from": "exiftool-13.70_64/exiftool(-k).exe",
+        "to": "bin/exiftool/exiftool-13.70_64/exiftool.exe"
+      }
+    ]
+  },
+  {
+    "id": "onnxRuntime",
+    "name": "ONNX Runtime",
+    "version": "1.31.1",
+    "source": "https://onnxruntime.ai",
+    "license": "MIT",
+    "bytes": 17253728,
+    "downloaded": false,
+    "path": "bin/onnxruntime/onnxruntime.dll",
+    "url": "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.31.1/microsoft.ml.onnxruntime.1.31.1.nupkg",
+    "sha256": "6871ccbc97f3d5bdb4095a1dcec33aa78d56f6ed8de5980ef5fa1d9f2e7c679a",
+    "unpack": [
+      {
+        "from": "runtimes/win-x64/native/onnxruntime.dll",
+        "to": "bin/onnxruntime/onnxruntime.dll"
+      },
+      {
+        "from": "LICENSE",
+        "to": "bin/onnxruntime/LICENSE"
+      },
+      {
+        "from": "ThirdPartyNotices.txt",
+        "to": "bin/onnxruntime/ThirdPartyNotices.txt"
+      }
+    ]
+  },
+  {
+    "id": "faceDetector",
+    "name": "YuNet",
+    "version": "2026may",
+    "source": "https://github.com/opencv/opencv_zoo",
+    "license": "MIT",
+    "bytes": 229738,
+    "downloaded": false,
+    "path": "faces/yunet-2026may.onnx",
+    "url": "https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/face_detection_yunet_2026may.onnx",
+    "sha256": "ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0"
+  },
+  {
+    "id": "faceRecognizer",
+    "name": "SFace",
+    "version": "2021dec",
+    "source": "https://github.com/opencv/opencv_zoo",
+    "license": "Apache-2.0",
+    "bytes": 38696353,
+    "downloaded": false,
+    "path": "faces/sface.onnx",
+    "url": "https://huggingface.co/opencv/face_recognition_sface/resolve/3d7082438a6e4551e840c9b2bb60b71e8da4b524/face_recognition_sface_2021dec.onnx",
+    "sha256": "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79"
+  },
+  {
+    "id": "placeData",
+    "name": "GeoNames, Natural Earth",
+    "version": "2026-12-21",
+    "source": "https://www.geonames.org",
+    "license": "CC-BY-4.0 AND public domain",
+    "bytes": 0,
+    "downloaded": false,
+    "path": "geo/places.db"
+  },
+  {
+    "id": "decisionModel",
+    "name": "d1-2B Q4_K_M",
+    "version": "929bede",
+    "source": "https://huggingface.co/LiquidAI/d1-2B-GGUF",
+    "license": "LFM Open License 1.0",
+    "bytes": 1099636928,
+    "downloaded": true,
+    "path": "models/d1-2B-Q4_K_M.gguf",
+    "url": "https://huggingface.co/LiquidAI/d1-2B-GGUF/resolve/929bede74eacc1f46df9785207e979717818c639/d1-2B-Q4_K_M.gguf",
+    "sha256": "cffbc50726df43a4e398253e160e3ea1f36ae9c8707082eabe1744016f97220a"
+  },
+  {
+    "id": "decisionProjector",
+    "name": "d1-2B mmproj Q8_0",
+    "version": "929bede",
+    "source": "https://huggingface.co/LiquidAI/d1-2B-GGUF",
+    "license": "LFM Open License 1.0",
+    "bytes": 203031872,
+    "downloaded": true,
+    "path": "models/mmproj-d1-2B-Q8_0.gguf",
+    "url": "https://huggingface.co/LiquidAI/d1-2B-GGUF/resolve/929bede74eacc1f46df9785207e979717818c639/mmproj-d1-2B-Q8_0.gguf",
+    "sha256": "577bf3ff355e0d68c3c6e06897e4aa3554b371114e063aabc8c8839fc2f3eecc"
+  },
+  {
+    "id": "draftModel",
+    "name": "Qwen3.5-2B Q4_K_M",
+    "version": "f6d5376",
+    "source": "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF",
+    "license": "Apache-2.0",
+    "bytes": 1280835840,
+    "downloaded": true,
+    "path": "models/Qwen3.5-2B-Q4_K_M.gguf",
+    "url": "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q4_K_M.gguf",
+    "sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223"
+  }
+]

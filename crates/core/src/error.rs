@@ -1,0 +1,72 @@
+//! The one error type that crosses crate and IPC boundaries.
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+pub type AppResult<T> = Result<T, AppError>;
+
+/// What went wrong, as a stable code. The UI owns the wording for each code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ErrorCode {
+    /// The feature exists in the contract but has no implementation yet.
+    NotImplemented,
+    Internal,
+    InvalidInput,
+    NotFound,
+    /// The data changed since the caller last read it. Reload and retry.
+    Stale,
+    /// A trial has to finish before the full run.
+    TrialRequired,
+    ModelMissing,
+    ModelFailed,
+    GpuUnavailable,
+    GpuOutOfMemory,
+    ModelTimeout,
+    DownloadFailed,
+    ChecksumMismatch,
+    DiskFull,
+    FileMissing,
+    FileInUse,
+    FileReadOnly,
+    FileCloudOnly,
+    FileCorrupt,
+    FileChanged,
+    FormatUnsupported,
+    FolderDisconnected,
+    DatabaseDamaged,
+    Cancelled,
+}
+
+/// `detail` is for developers and goes to the log: never put paths, file names, tag
+/// values, people, accounts or places in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, thiserror::Error)]
+#[serde(rename_all = "camelCase")]
+#[error("{code:?}: {detail}")]
+pub struct AppError {
+    pub code: ErrorCode,
+    pub detail: String,
+    /// The input field at fault, for `InvalidInput`.
+    pub field: Option<String>,
+}
+
+impl AppError {
+    pub fn new(code: ErrorCode, detail: impl Into<String>) -> Self {
+        Self {
+            code,
+            detail: detail.into(),
+            field: None,
+        }
+    }
+
+    pub fn not_implemented(what: &'static str) -> Self {
+        Self::new(ErrorCode::NotImplemented, what)
+    }
+
+    pub fn invalid(field: &'static str, detail: impl Into<String>) -> Self {
+        Self {
+            field: Some(field.to_owned()),
+            ..Self::new(ErrorCode::InvalidInput, detail)
+        }
+    }
+}

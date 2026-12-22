@@ -1,0 +1,23 @@
+[package]
+name = "potoa-engine"
+description = "Use cases and job scheduling"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+potoa-core.workspace = true
+potoa-store.workspace = true
+serde.workspace = true
+specta.workspace = true
+specta-typescript.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+potoa-testkit.workspace = true
+tempfile.workspace = true

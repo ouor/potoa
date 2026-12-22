@@ -1,0 +1,261 @@
+//! The commands the UI can call. Each one forwards to the engine on a worker thread.
+
+use std::path::PathBuf;
+
+use potoa_core::{
+    AppError, AppResult, ErrorCode,
+    criteria::TagDefinition,
+    date::PartialDate,
+    ids::{
+        ClusterId, FaceId, FileId, FolderId, JobId, PersonId, PhotoId, SavePreviewId, SaveRunId, TagId,
+        ValueId,
+    },
+    ports::AssetId,
+    save::SaveOptions,
+    search::SearchQuery,
+    tag::Strictness,
+};
+use potoa_engine::{
+    Change, Event,
+    jobs::{JobsOverview, ResumeMode},
+    library::{EditQuestion, Folder, LibrarySummary, PairAnswer, ProblemFile},
+    models::Model,
+    people::{FaceTarget, Group, GroupDetail, NameOutcome, PairQuestion, PeopleOverview},
+    photos::{DateSelection, PhotoDetail},
+    review::{ReviewGroup, ReviewList, ReviewOutcome, ReviewPage, ReviewSubmission},
+    save::{InterruptedChoice, SavePreview, SaveRun, SaveTarget},
+    search::{QueryLabels, Relaxation, SearchResult, Suggestions},
+    system::{License, Settings},
+    tags::{ApplyEstimate, ApplyTarget, DraftOutcome, GuessAnswer, StrictnessPreview, Tag, TagQuestion},
+    trial::{TrialOverview, TrialResult},
+};
+use potoa_store::backup::{self, Backup};
+use serde::{Deserialize, Serialize};
+use specta::Type;
+use tauri::{AppHandle, State, Wry};
+use tauri_plugin_dialog::DialogExt;
+use tauri_specta::{Builder, ErrorHandlingMode, collect_commands, collect_events};
+
+use crate::backend::Backend;
+
+/// The one event of the app, see [`Event`].
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+pub struct AppEvent(pub Event);
+
+/// Commands with the same name and arguments as an engine method.
+macro_rules! commands {
+    ($($name:ident($($argument:ident: $type:ty),*) -> $result:ty;)*) => {
+        $(
+            #[tauri::command]
+            async fn $name(backend: State<'_, Backend>, $($argument: $type),*) -> AppResult<$result> {
+                let engine = backend.engine()?;
+                blocking(move || engine.$name($($argument),*)).await
+            }
+        )*
+
+        pub fn api() -> Builder<Wry> {
+            Builder::new()
+                .error_handling(ErrorHandlingMode::Result)
+                // One type per struct, not one for each direction.
+                .disable_serde_phases()
+                .commands(collect_commands![
+                    $($name,)*
+                    choose_folder, choose_model_file, get_app_version, list_backups, restore_backup, quit
+                ])
+                .events(collect_events![AppEvent])
+        }
+    };
+}
+
+commands! {
+    // jobs
+    get_jobs() -> JobsOverview;
+    pause_job(job: JobId) -> ();
+    resume_job(job: JobId, mode: ResumeMode) -> ();
+    cancel_job(job: JobId) -> ();
+    start_faces() -> JobId;
+    start_new_photos() -> JobId;
+
+    // library
+    list_folders() -> Vec<Folder>;
+    remove_folder(folder: FolderId) -> ();
+    rescan() -> ();
+    get_library_summary() -> LibrarySummary;
+    list_problem_files() -> Vec<ProblemFile>;
+    retry_problem_files(paths: Vec<String>) -> ();
+    list_edit_questions() -> Vec<EditQuestion>;
+    answer_edit_question(question: EditQuestion, answer: PairAnswer) -> ();
+    show_in_explorer(file: FileId) -> ();
+
+    // search
+    search_photos(query: SearchQuery) -> SearchResult;
+    suggest(text: String, query: SearchQuery) -> Suggestions;
+    relax_query(query: SearchQuery) -> Vec<Relaxation>;
+    describe_query(query: SearchQuery) -> QueryLabels;
+
+    // photos
+    get_photo(photo: PhotoId) -> PhotoDetail;
+    set_tag_value(photos: Vec<PhotoId>, tag: TagId, value: Option<ValueId>) -> Change;
+    set_person(photos: Vec<PhotoId>, person: PersonId, present: Option<bool>) -> Change;
+    describe_dates(photos: Vec<PhotoId>) -> DateSelection;
+    set_dates(photos: Vec<PhotoId>, date: PartialDate, include_captured: bool) -> Change;
+    clear_dates(photos: Vec<PhotoId>) -> Change;
+    get_last_change() -> Option<Change>;
+    undo() -> Change;
+
+    // tags
+    list_tags() -> Vec<Tag>;
+    set_tag_enabled(tag: TagId, enabled: bool) -> ();
+    preview_strictness(tag: TagId, strictness: Strictness) -> StrictnessPreview;
+    set_strictness(tag: TagId, strictness: Strictness) -> ();
+    update_tag(tag: TagId, definition: TagDefinition) -> Tag;
+    reset_tag(tag: TagId) -> Tag;
+    estimate_apply(tag: TagId, target: ApplyTarget) -> ApplyEstimate;
+    apply_tag(tag: TagId, target: ApplyTarget) -> JobId;
+    confirm_tag(tag: TagId) -> ();
+    draft_tag(request: String, insist: bool) -> DraftOutcome;
+    create_tag(definition: TagDefinition) -> Tag;
+    list_tag_questions(tag: TagId) -> Vec<TagQuestion>;
+    answer_tag_question(tag: TagId, question: TagQuestion, answer: GuessAnswer) -> ();
+    suggest_revision(tag: TagId) -> TagDefinition;
+    delete_tag(tag: TagId) -> ();
+
+    // trial
+    get_trial() -> TrialOverview;
+    get_trial_result(tag: TagId) -> TrialResult;
+    start_trial(tag: Option<TagId>) -> JobId;
+    redraw_trial() -> ();
+    start_full_run() -> JobId;
+
+    // review
+    list_review_groups() -> Vec<ReviewGroup>;
+    get_review_page(list: ReviewList, tag: TagId, value: ValueId, size: u32) -> ReviewPage;
+    submit_review(submission: ReviewSubmission) -> ReviewOutcome;
+    undo_review() -> ReviewSubmission;
+
+    // people
+    get_people() -> PeopleOverview;
+    get_group(group: Group) -> GroupDetail;
+    name_group(group: Group, name: String) -> NameOutcome;
+    remove_name(person: PersonId) -> ();
+    create_person(name: String) -> PersonId;
+    merge_groups(groups: Vec<Group>, keep: Option<PersonId>) -> Change;
+    move_faces(faces: Vec<FaceId>, target: FaceTarget) -> Change;
+    next_pair_question() -> Option<PairQuestion>;
+    answer_pair_question(clusters: [ClusterId; 2], answer: PairAnswer) -> Change;
+    delete_faces(names_too: bool) -> ();
+
+    // save
+    preview_save(target: SaveTarget, options: SaveOptions) -> SavePreview;
+    start_save(preview: SavePreviewId) -> JobId;
+    retry_save(run: SaveRunId) -> JobId;
+    list_save_runs() -> Vec<SaveRun>;
+    restore_save(run: SaveRunId) -> JobId;
+    resolve_interrupted_save(run: SaveRunId, choice: InterruptedChoice) -> ();
+
+    // models
+    list_models() -> Vec<Model>;
+    download_models(models: Vec<AssetId>) -> ();
+    cancel_downloads() -> ();
+
+    // settings
+    get_settings() -> Settings;
+    update_settings(settings: Settings) -> ();
+    list_licenses() -> Vec<License>;
+}
+
+#[tauri::command]
+fn get_app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+/// Opens the folder dialog and adds the folder. `None`: the user cancelled.
+#[tauri::command]
+async fn choose_folder(app: AppHandle, backend: State<'_, Backend>) -> AppResult<Option<FolderId>> {
+    let engine = backend.engine()?;
+    blocking(move || {
+        let chosen = app.dialog().file().blocking_pick_folder();
+        chosen
+            .map(|folder| engine.add_folder(to_path(folder)?))
+            .transpose()
+    })
+    .await
+}
+
+/// Opens the file dialog and registers a model file the user already has.
+#[tauri::command]
+async fn choose_model_file(app: AppHandle, backend: State<'_, Backend>) -> AppResult<Option<AssetId>> {
+    let engine = backend.engine()?;
+    blocking(move || {
+        let chosen = app
+            .dialog()
+            .file()
+            .add_filter("GGUF", &["gguf"])
+            .blocking_pick_file();
+        chosen.map(|file| engine.import_model(to_path(file)?)).transpose()
+    })
+    .await
+}
+
+/// Newest first. Works while the database is damaged.
+#[tauri::command]
+async fn list_backups(backend: State<'_, Backend>) -> AppResult<Vec<Backup>> {
+    let database = backend.database.clone();
+    blocking(move || backup::list(&database)).await
+}
+
+/// Goes back to the newest backup and restarts the app.
+#[tauri::command]
+async fn restore_backup(app: AppHandle, backend: State<'_, Backend>) -> AppResult<()> {
+    let database = backend.database.clone();
+    blocking(move || backup::restore_at_next_start(&database)).await?;
+    app.request_restart();
+    Ok(())
+}
+
+/// Stops the jobs and closes the app.
+#[tauri::command]
+async fn quit(app: AppHandle, backend: State<'_, Backend>) -> AppResult<()> {
+    if let Ok(engine) = backend.engine() {
+        blocking(move || engine.stop_all()).await?;
+    }
+    app.exit(0);
+    Ok(())
+}
+
+fn to_path(chosen: tauri_plugin_dialog::FilePath) -> AppResult<PathBuf> {
+    chosen
+        .into_path()
+        .map_err(|_| AppError::invalid("path", "not a local path"))
+}
+
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
+    match tauri::async_runtime::spawn_blocking(work).await {
+        Ok(result) => result,
+        Err(_) => Err(AppError::new(ErrorCode::Internal, "a command panicked")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, path::Path};
+
+    use specta_typescript::Typescript;
+
+    /// `pnpm bindings` sets `UPDATE_BINDINGS` to write the file instead.
+    #[test]
+    fn typescript_bindings_are_up_to_date() {
+        let committed = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/lib/api/bindings.ts");
+        let folder = tempfile::tempdir().unwrap();
+        let fresh = folder.path().join("bindings.ts");
+        super::api().export(Typescript::default(), &fresh).unwrap();
+        let fresh = fs::read_to_string(fresh).unwrap().replace("\r\n", "\n");
+        if std::env::var_os("UPDATE_BINDINGS").is_some() {
+            fs::write(&committed, &fresh).unwrap();
+        }
+        let committed = fs::read_to_string(committed)
+            .unwrap_or_default()
+            .replace("\r\n", "\n");
+        assert!(committed == fresh, "run `pnpm bindings`");
+    }
+}
