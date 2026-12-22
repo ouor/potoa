@@ -66,6 +66,36 @@ test("Enter adds the best match, which is highlighted whatever its kind", async 
   await showsFirst("12장");
   press("Enter");
   expect(search.query).toMatchObject({ values: [{ tag: 5, value: 53 }], people: [], dates: [] });
+  // The list would hide the photos just found.
+  flushSync();
+  expect(document.querySelector(".list")).toBeNull();
+  press("ArrowDown");
+  await showsFirst("12장");
+});
+
+test("what would find nothing comes last, and only when it was typed", async () => {
+  const indoors: Suggestion = {
+    target: { type: "value", value: { tag: 2, value: 21 } },
+    label: "실내",
+    photos: 0,
+  };
+  const suggest = vi.spyOn(commands, "suggest");
+  suggest.mockResolvedValue({ status: "ok", data: { items: [indoors, person], noPlaces: false } });
+  type("실");
+  await showsFirst("바다빛");
+  const rows = [...document.querySelectorAll(".list [data-command-item]")];
+  expect(rows.at(-1)?.closest(".useless")).not.toBeNull();
+  type("");
+  await vi.waitFor(() => expect(document.querySelector(".list")?.textContent).toContain("바다빛"));
+  expect(document.querySelectorAll(".list [data-command-item]")).toHaveLength(1);
+
+  suggest.mockResolvedValue({ status: "ok", data: { items: [indoors], noPlaces: false } });
+  type("실내");
+  await vi.waitFor(() =>
+    expect(document.querySelectorAll(".list [data-command-item]")).toHaveLength(1),
+  );
+  press("Enter");
+  expect(search.query).toEqual(emptyQuery);
 });
 
 test("the arrows move what Enter adds", async () => {

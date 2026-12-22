@@ -30,6 +30,8 @@
   /** Enter came before the suggestions for the text did. */
   let addsFirst = false;
   let picksRange = $state(false);
+  /** The focus comes back from choosing dates, which must not open the list again. */
+  let staysClosed = false;
   let bar = $state<HTMLDivElement | null>(null);
   let input = $state<HTMLInputElement | null>(null);
 
@@ -44,9 +46,13 @@
 
   const typed = $derived(text.trim());
   const hasDates = $derived((library.summary?.dates ?? []).some((source) => source.photos > 0));
+  /** Adding one of these would find nothing: at the bottom, and only when asked for by name. */
+  const useless = $derived(
+    answer?.text.trim() ? answer.items.filter((item) => item.photos === 0) : [],
+  );
   /** The kind of the best match comes first, so what Enter adds is always on top. */
   const groups = $derived.by(() => {
-    const items = answer?.items ?? [];
+    const items = (answer?.items ?? []).filter((item) => item.photos > 0);
     const kinds: Kind[] = [...new Set(items.map((item) => item.target.type))];
     return kinds.map((kind) => ({
       kind,
@@ -58,6 +64,7 @@
   const late = $derived(typed !== "" && answer?.text !== text);
   /** Dates can also be chosen by hand, unless the text is about something else. */
   const offersRange = $derived(hasDates && (typed === "" || groups.some((g) => g.kind === "date")));
+  const onlyUseless = $derived(useless.length > 0 && groups.length === 0);
 
   const key = (item: Suggestion) => JSON.stringify(item.target);
 
@@ -69,8 +76,8 @@
       if (!current || result.status === "error") return;
       answer = { ...result.data, text: asked };
       // The first one is chosen, so that Enter adds it at once. It is the best match.
-      const first = result.data.items[0];
-      chosen = first && asked.trim() ? key(first) : "";
+      const first = result.data.items.find((item) => item.photos > 0);
+      chosen = first && (asked.trim() || moved) ? key(first) : "";
       if (addsFirst && first) add(first);
       addsFirst = false;
     });
@@ -80,8 +87,12 @@
   function add(item: Suggestion) {
     text = "";
     moved = false;
+    // Counted for the query before.
+    answer = null;
     void search.add(item.target, item.label);
     input?.focus();
+    // The photos just found are under the list.
+    open = false;
   }
 
   function change(query: SearchQuery) {
@@ -134,6 +145,15 @@
   export const focus = () => input?.focus();
 </script>
 
+{#snippet row(item: Suggestion)}
+  {const { icon: Icon } = $derived(GROUPS[item.target.type])}
+  <Command.Item value={key(item)} class="menu-item" onSelect={() => add(item)}>
+    <Icon size={18} strokeWidth={1.75} />
+    <span class="ellipsis">{targetLabel(item.target, item.label, library.tags)}</span>
+    <span class="end">{photoCount(item.photos)}</span>
+  </Command.Item>
+{/snippet}
+
 <Command.Root shouldFilter={false} bind:value={chosen} label="사진 찾기">
   <!-- Focus leaving the whole bar closes the suggestions. -->
   <div class="wrap" bind:this={bar} onfocusout={left} role="search">
@@ -162,7 +182,10 @@
                 ? "사람, 태그, 연도로 찾기"
                 : "사람, 태그로 찾기"}
             onclick={() => (open = true)}
-            onfocus={() => (open = true)}
+            onfocus={() => {
+              open = !staysClosed;
+              staysClosed = false;
+            }}
             oninput={() => {
               open = true;
               moved = false;
@@ -173,12 +196,14 @@
               // The keys below must not reach the list, which would act on its hidden choice.
               if (event.key === "Enter" && !event.isComposing) {
                 if (!open || !(typed || moved)) return event.stopPropagation();
+                if (onlyUseless && !moved) return event.stopPropagation();
                 if (answer?.text !== text) {
                   addsFirst = true;
                   return event.stopPropagation();
                 }
               }
-              if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !typed && !moved) {
+              const isArrow = event.key === "ArrowDown" || event.key === "ArrowUp";
+              if (isArrow && !moved && (!typed || onlyUseless)) {
                 // The first press shows the choice where it is.
                 moved = true;
                 event.preventDefault();
@@ -199,7 +224,7 @@
     {#if open && answer}
       <!-- Pressing the mouse here must not take the focus from the input. -->
       <div
-        class={["menu", "list", { quiet: late || (!typed && !moved) }]}
+        class={["menu", "list", { quiet: late || (!moved && (!typed || onlyUseless)) }]}
         onmousedown={(event) => event.preventDefault()}
         onpointermove={() => (moved = true)}
         role="presentation"
@@ -209,15 +234,7 @@
             <Command.Group>
               <Command.GroupHeading class="menu-title">{group.title}</Command.GroupHeading>
               <Command.GroupItems>
-                {#each group.items as item (key(item))}
-                  <Command.Item value={key(item)} class="menu-item" onSelect={() => add(item)}>
-                    <group.icon size={18} strokeWidth={1.75} />
-                    <span class="ellipsis">
-                      {targetLabel(item.target, item.label, library.tags)}
-                    </span>
-                    <span class="end">{photoCount(item.photos)}</span>
-                  </Command.Item>
-                {/each}
+                {#each group.items as item (key(item))}{@render row(item)}{/each}
               </Command.GroupItems>
               {#if group.kind === "account"}
                 <p class="menu-title">X에서 받은 사진의 계정 이름이에요. 사진 속 사람과는 달라요</p>
@@ -231,7 +248,7 @@
           {/if}
           {#if answer.noPlaces}
             <p class="none">위치 정보가 있는 사진이 없어 장소로 찾을 수 없어요</p>
-          {:else if groups.length === 0 && answer.text.trim()}
+          {:else if answer.items.length === 0 && answer.text.trim()}
             {const asked = $derived(answer.text.trim())}
             <p class="none">‘{asked}’{josa.pick(asked, "으로/로")} 찾을 수 있는 게 없어요</p>
             <Command.Item
@@ -244,6 +261,18 @@
             >
               <Plus size={18} strokeWidth={1.75} />‘{asked}’ 태그 만들기
             </Command.Item>
+          {:else if groups.length === 0 && !offersRange && !answer.text.trim()}
+            <p class="none">더 좁힐 수 있는 조건이 없어요</p>
+          {/if}
+          {#if useless.length > 0}
+            <Command.Group class="useless">
+              <Command.GroupHeading class="menu-title">
+                {search.active ? "지금 조건과 함께 맞는 사진이 없어요" : "맞는 사진이 없어요"}
+              </Command.GroupHeading>
+              <Command.GroupItems>
+                {#each useless as item (key(item))}{@render row(item)}{/each}
+              </Command.GroupItems>
+            </Command.Group>
           {/if}
         </Command.List>
         <p class="keys meta">
@@ -261,6 +290,9 @@
   onclose={() => (picksRange = false)}
   onpick={(from, to) => {
     picksRange = false;
+    staysClosed = true;
+    open = false;
+    answer = null;
     text = "";
     void search.add({ type: "date", from, to }, "");
   }}
@@ -341,6 +373,10 @@
 
   .list:not(.quiet) :global(.menu-item[data-selected]) {
     background: var(--surface-3);
+  }
+
+  .list :global(.useless .menu-item) {
+    color: var(--text-3);
   }
 
   .none {
