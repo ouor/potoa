@@ -45,7 +45,10 @@ pub(crate) trait Work: Send {
 
     /// Does at most 20 photos or one model request. Problems of a single photo are stored
     /// with the photo. An error pauses the whole job and is shown as its problem.
-    fn step(&mut self) -> AppResult<Step>;
+    ///
+    /// A step that can take many seconds asks `wanted` meanwhile. When the job has to pause,
+    /// give way or end, it returns [`Step::More`] without a result.
+    fn step(&mut self, wanted: &dyn Fn() -> bool) -> AppResult<Step>;
 
     fn progress(&self) -> Progress;
 }

@@ -69,7 +69,7 @@ impl Import {
 }
 
 impl Work for Import {
-    fn step(&mut self) -> AppResult<Step> {
+    fn step(&mut self, _wanted: &dyn Fn() -> bool) -> AppResult<Step> {
         let Some(scan) = &mut self.scan else {
             update_old_photos(&self.context)?;
             self.scan = Some(Scan::new(&self.context, &self.scope)?);

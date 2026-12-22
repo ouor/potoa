@@ -222,7 +222,7 @@ impl Work for CopyWork {
         Ok(())
     }
 
-    fn step(&mut self) -> AppResult<jobs::Step> {
+    fn step(&mut self, _wanted: &dyn Fn() -> bool) -> AppResult<jobs::Step> {
         let Some(&photo) = self.planned.last() else {
             return Ok(jobs::Step::Finished);
         };

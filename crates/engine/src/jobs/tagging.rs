@@ -255,7 +255,7 @@ impl Work for Tagging {
         self.context.models.prepare()
     }
 
-    fn step(&mut self) -> AppResult<Step> {
+    fn step(&mut self, _wanted: &dyn Fn() -> bool) -> AppResult<Step> {
         self.follow_changes()?;
         let Some((queued, set)) = self.next()? else {
             self.finish()?;

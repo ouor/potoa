@@ -145,7 +145,7 @@ impl Library {
     fn work(&self, kind: JobKind, run: SaveRunId) {
         let mut work = FileWork::open(&self.engine.context, kind, Scope { run }).unwrap();
         work.prepare().unwrap();
-        while work.step().unwrap() == jobs::Step::More {}
+        while work.step(&|| true).unwrap() == jobs::Step::More {}
         assert_eq!(work.progress().left, Some(0));
     }
 
@@ -462,7 +462,7 @@ fn the_commands_lead_through_a_save_and_an_interruption() {
         let mut work = FileWork::open(&library.engine.context, JobKind::Save, Scope { run }).unwrap();
         work.per_step = 1;
         work.prepare().unwrap();
-        work.step().unwrap();
+        work.step(&|| true).unwrap();
         library.sql(&format!(
             "INSERT INTO job (kind, status, scope, created_at) VALUES ('save', 'running', '{{\"run\":{}}}', 0)",
             run.0
@@ -976,7 +976,7 @@ fn a_full_drive_stops_the_save_until_there_is_room() {
     let run = library.begin(NOTHING);
     let mut work = FileWork::open(&library.engine.context, JobKind::Save, Scope { run }).unwrap();
     work.prepare().unwrap();
-    let error = work.step().unwrap_err();
+    let error = work.step(&|| true).unwrap_err();
     assert_eq!(error.code, ErrorCode::DiskFull);
     assert!(error.shortage.unwrap().missing.is_some());
     let result = library.run(run);

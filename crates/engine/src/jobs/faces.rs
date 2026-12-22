@@ -82,7 +82,7 @@ impl FindFaces {
         self.context.ports.faces.clone().ok_or_else(missing)
     }
 
-    fn look_at(&mut self, photos: &[QueuedPhoto]) -> AppResult<()> {
+    fn look_at(&mut self, photos: &[QueuedPhoto], wanted: &dyn Fn() -> bool) -> AppResult<()> {
         let models = self.models()?;
         let context = &self.context;
         let start = Instant::now();
@@ -103,9 +103,7 @@ impl FindFaces {
             self.queue.pop_front();
             self.looked += 1;
         }
-        if self.looked >= self.group_at {
-            // When somebody decided something meanwhile, the next time does it.
-            self.group()?;
+        if self.looked >= self.group_at && self.group(wanted)? {
             self.context.events.emit(Event::LibraryChanged);
             self.group_at = next_grouping(self.looked);
         }
@@ -153,13 +151,17 @@ impl FindFaces {
         })?)
     }
 
-    fn group(&self) -> AppResult<Step> {
+    /// `false`: the job has to stop, or somebody decided something meanwhile. Then it is
+    /// still to do.
+    fn group(&self, wanted: &dyn Fn() -> bool) -> AppResult<bool> {
         let store = &self.context.store;
         let free = store.read(faces::free_faces)?;
         // Can take a minute in a big library, so outside of any transaction.
-        let groups = group(free.faces.clone(), &free.apart, GroupingScores::default().join);
-        let stored = store.write(|db| faces::put_groups(db, &free, groups))?;
-        Ok(if stored { Step::Finished } else { Step::More })
+        let join = GroupingScores::default().join;
+        let Some(groups) = group(free.faces.clone(), &free.apart, join, wanted) else {
+            return Ok(false);
+        };
+        Ok(store.write(|db| faces::put_groups(db, &free, groups))?)
     }
 }
 
@@ -177,7 +179,7 @@ impl Work for FindFaces {
         Ok(())
     }
 
-    fn step(&mut self) -> AppResult<Step> {
+    fn step(&mut self, wanted: &dyn Fn() -> bool) -> AppResult<Step> {
         if !self.may_look {
             return Ok(Step::Finished);
         }
@@ -192,11 +194,12 @@ impl Work for FindFaces {
         }
         let photos: Vec<_> = self.queue.iter().take(PHOTOS_AT_ONCE).copied().collect();
         if photos.is_empty() {
-            return self.group();
+            let is_done = self.group(wanted)?;
+            return Ok(if is_done { Step::Finished } else { Step::More });
         }
         // What somebody is waiting to see comes first.
         self.context.pictures.let_pass();
-        self.look_at(&photos)?;
+        self.look_at(&photos, wanted)?;
         Ok(Step::More)
     }
 

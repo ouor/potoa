@@ -108,7 +108,7 @@ impl Work for FileWork {
         })
     }
 
-    fn step(&mut self) -> AppResult<jobs::Step> {
+    fn step(&mut self, _wanted: &dyn Fn() -> bool) -> AppResult<jobs::Step> {
         let (run, step, last) = (self.run, from(self.restoring), self.last);
         let items = self
             .context

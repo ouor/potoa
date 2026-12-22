@@ -4,7 +4,11 @@
 
 mod ai_app;
 
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use potoa_core::{
     AppResult, ErrorCode,
@@ -655,10 +659,6 @@ fn a_face_is_asked_about_when_somebody_was_put_into_the_photo_by_hand() {
     assert_eq!((app.questions(), app.face(1).1), (0, app.face(2).1));
 }
 
-#[test]
-fn switching_faces_off_ends_the_search() {
-    let app = library(&TWO_PEOPLE);
-    app.engine().set_faces_enabled(false).unwrap();
 /// Says of the only face of photo 1 that it is not this person, who was put in by hand.
 fn deny(app: &App, person: PersonId) {
     let engine = app.engine();
@@ -745,6 +745,10 @@ fn grouping_ends_at_once_for_a_pause_and_for_the_end_of_the_app() {
     assert_eq!(app.jobs()[0].status, JobStatus::Interrupted);
 }
 
+#[test]
+fn switching_faces_off_ends_the_search() {
+    let app = library(&TWO_PEOPLE);
+    app.engine().set_faces_enabled(false).unwrap();
     assert_eq!(code(app.engine().start_faces()), ErrorCode::InvalidInput);
     assert_eq!(app.engine().get_people().unwrap().stage, FaceStage::Off);
 }

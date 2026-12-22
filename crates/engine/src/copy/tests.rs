@@ -255,7 +255,7 @@ impl Library {
     fn work(&self, run: CopyRunId) -> AppResult<()> {
         let mut work = CopyWork::open(&self.engine.context, Scope { run })?;
         work.prepare()?;
-        while work.step()? == Step::More {}
+        while work.step(&|| true)? == Step::More {}
         assert_eq!(work.progress().left, Some(0));
         Ok(())
     }

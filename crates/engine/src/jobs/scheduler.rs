@@ -487,6 +487,12 @@ impl Shared {
         }
     }
 
+    /// The step in flight may go on.
+    fn wants(&self, lane: Lane, job: JobId) -> bool {
+        let state = self.lock();
+        !state.closing && state.choose(lane) == Some(job)
+    }
+
     fn is_grouping(&self, job: JobId) -> bool {
         let mut state = self.lock();
         let position = state.entry(job).and_then(|entry| entry.progress.position);
@@ -786,7 +792,7 @@ fn advance(shared: &Shared, lane: Lane, opened: &mut Option<Opened>, chosen: &Ch
             opened.insert(Opened { work, _awake: awake })
         }
     };
-    let step = current.work.step();
+    let step = current.work.step(&|| shared.wants(lane, job));
     // Also after an error: it says what the job stopped at.
     shared.set_progress(job, current.work.progress())?;
     step

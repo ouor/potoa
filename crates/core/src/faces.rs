@@ -90,21 +90,32 @@ impl Default for GroupingScores {
 /// This follows chains of nearest neighbours, which gives the same groups as always
 /// joining the best pair because a joined group is never closer to a third one than both
 /// of its parts were. It needs no table of all pairs.
-pub fn group(mut faces: Vec<(FaceId, Embedding)>, apart: &[(FaceId, FaceId)], join: f32) -> Vec<Vec<FaceId>> {
+///
+/// Can take many seconds, so it asks again and again whether to `go_on`. `None`: stopped.
+pub fn group(
+    mut faces: Vec<(FaceId, Embedding)>,
+    apart: &[(FaceId, FaceId)],
+    join: f32,
+    go_on: &dyn Fn() -> bool,
+) -> Option<Vec<Vec<FaceId>>> {
     faces.sort_unstable_by_key(|(face, _)| *face);
-    let mut finished: Vec<_> = neighbourhoods(faces, join)
-        .into_iter()
-        .flat_map(|faces| group_neighbours(faces, apart, join))
-        .collect();
+    let mut finished = Vec::new();
+    for faces in neighbourhoods(faces, join, go_on)? {
+        finished.extend(group_neighbours(faces, apart, join, go_on)?);
+    }
     finished.sort_unstable();
-    finished
+    Some(finished)
 }
 
 /// Splits the faces so that no group can reach over two parts. An average of similarities
 /// is never above the highest one, so two groups join only if two of their faces are that
 /// similar. Most faces have few such neighbours, and looking at every pair once here is
 /// much less work than looking at all groups again for each one that grows.
-fn neighbourhoods(faces: Vec<(FaceId, Embedding)>, join: f32) -> Vec<Vec<(FaceId, Embedding)>> {
+fn neighbourhoods(
+    faces: Vec<(FaceId, Embedding)>,
+    join: f32,
+    go_on: &dyn Fn() -> bool,
+) -> Option<Vec<Vec<(FaceId, Embedding)>>> {
     /// For what rounding does to averages.
     const SLACK: f32 = 0.001;
     let vectors: Vec<[f32; DIMENSIONS]> = faces.iter().map(|(_, vector)| *vector.0).collect();
@@ -118,6 +129,9 @@ fn neighbourhoods(faces: Vec<(FaceId, Embedding)>, join: f32) -> Vec<Vec<(FaceId
         face
     };
     for (a, vector) in vectors.iter().enumerate() {
+        if !go_on() {
+            return None;
+        }
         for (b, other) in vectors[..a].iter().enumerate() {
             if product(vector, other) >= join - SLACK {
                 let (a, b) = (first(&mut parts, a), first(&mut parts, b));
@@ -129,17 +143,21 @@ fn neighbourhoods(faces: Vec<(FaceId, Embedding)>, join: f32) -> Vec<Vec<(FaceId
     for (index, face) in faces.into_iter().enumerate() {
         split.entry(first(&mut parts, index)).or_default().push(face);
     }
-    split.into_values().collect()
+    Some(split.into_values().collect())
 }
 
 fn group_neighbours(
     faces: Vec<(FaceId, Embedding)>,
     apart: &[(FaceId, FaceId)],
     join: f32,
-) -> Vec<Vec<FaceId>> {
+    go_on: &dyn Fn() -> bool,
+) -> Option<Vec<Vec<FaceId>>> {
     let mut open = OpenGroups::new(faces, apart);
     let mut finished = Vec::new();
     while !open.faces.is_empty() {
+        if !go_on() {
+            return None;
+        }
         let tip = open.chain.last().copied().unwrap_or(0);
         if open.chain.is_empty() {
             open.chain.push(tip);
@@ -164,7 +182,7 @@ fn group_neighbours(
     for faces in &mut finished {
         faces.sort_unstable();
     }
-    finished
+    Some(finished)
 }
 
 /// Groups that may still grow, by index.
@@ -388,6 +406,20 @@ mod tests {
         ids.zip(degrees.iter().map(|&angle| at(angle))).collect()
     }
 
+    fn group(faces: Vec<(FaceId, Embedding)>, apart: &[(FaceId, FaceId)], join: f32) -> Vec<Vec<FaceId>> {
+        super::group(faces, apart, join, &|| true).unwrap()
+    }
+
+    #[test]
+    fn grouping_can_be_stopped_at_any_time() {
+        // While the faces are compared, and while the one big part is joined.
+        for steps in [0, 5, 35] {
+            let left = std::cell::Cell::new(steps);
+            let go_on = || left.replace(left.get() - 1) > 0;
+            assert!(super::group(faces(&[5.0; 30]), &[], 0.4, &go_on).is_none());
+        }
+    }
+
     fn ids(groups: &[Vec<FaceId>]) -> Vec<Vec<u32>> {
         let plain = |group: &Vec<FaceId>| group.iter().map(|face| face.0).collect();
         groups.iter().map(plain).collect()
@@ -500,8 +532,8 @@ mod tests {
             .map(|photo| (photo[0].0, photo[4].0))
             .collect();
         for join in [0.3, 0.5, 0.6, 0.7] {
-            assert!(neighbourhoods(faces.clone(), join).len() > 1);
-            let mut whole = group_neighbours(faces.clone(), &apart, join);
+            assert!(neighbourhoods(faces.clone(), join, &|| true).unwrap().len() > 1);
+            let mut whole = group_neighbours(faces.clone(), &apart, join, &|| true).unwrap();
             whole.sort_unstable();
             assert_eq!(group(faces.clone(), &apart, join), whole, "{join}");
         }

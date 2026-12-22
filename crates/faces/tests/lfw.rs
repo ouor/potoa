@@ -99,7 +99,7 @@ fn groups_are_as_good_as_with_opencv() {
         .sum();
     let chosen = GroupingScores::default().join;
     for join in [chosen - 0.05, chosen, chosen + 0.05] {
-        let groups = group(found.clone(), &[], join);
+        let groups = group(found.clone(), &[], join, &|| true).unwrap();
         let (mut joined, mut right) = (0, 0);
         for group in &groups {
             joined += pairs(group.len());
@@ -141,7 +141,7 @@ fn children_are_not_mixed_up() {
         }
     }
     let faces = found.len();
-    let groups = group(found, &apart, GroupingScores::default().join);
+    let groups = group(found, &apart, GroupingScores::default().join, &|| true).unwrap();
     let biggest = groups.iter().map(Vec::len).max().unwrap();
     eprintln!("{faces} faces in {} groups, up to {biggest} in one", groups.len());
     assert!(faces > 800 && faces - groups.len() < faces / 10 && biggest < 8);
