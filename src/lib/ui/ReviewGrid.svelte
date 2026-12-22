@@ -10,6 +10,8 @@
     photos: PhotoId[];
     /** Photos marked as wrong, with what they are instead: "산", "아니오", "보류". */
     wrong: ReadonlyMap<PhotoId, string>;
+    /** Photos that were unsure and got an answer. */
+    answered?: ReadonlyMap<PhotoId, string>;
     ontoggle: (photo: PhotoId) => void;
     describe: (photo: PhotoId, index: number) => string;
     /** Shows any number of photos and scrolls, for trial results. */
@@ -22,6 +24,7 @@
     label,
     photos,
     wrong,
+    answered = new Map(),
     ontoggle,
     describe,
     scroll = false,
@@ -106,9 +109,12 @@
         whole
         data-photo={photo}
         wrong={wrong.get(photo) ?? null}
+        answered={answered.get(photo) ?? null}
         tabindex={index === activeIndex ? 0 : -1}
-        aria-pressed={wrong.has(photo)}
-        aria-label={describe(photo, index)}
+        aria-pressed={wrong.has(photo) || answered.has(photo)}
+        aria-label={[describe(photo, index), wrong.get(photo) ?? answered.get(photo)]
+          .filter(Boolean)
+          .join(", ")}
         onfocus={() => (active = photo)}
         onclick={() => ontoggle(photo)}
       />

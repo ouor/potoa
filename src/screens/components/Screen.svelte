@@ -86,7 +86,12 @@
       <TextArea label="질문" bind:value={question} />
       <RadioCards
         label="적용 범위"
-        options={places.map((place) => ({ ...place, help: "이만큼 걸려요", detail: "약 2시간" }))}
+        options={places.map((place) => ({
+          ...place,
+          help: "이만큼 걸려요",
+          detail: "14,812장",
+          detailHelp: "약 2시간",
+        }))}
         value={choice}
         onchange={(v) => (choice = v)}
       />
@@ -119,6 +124,7 @@
           label="검토할 사진"
           {photos}
           {wrong}
+          answered={new Map([[6, "바다"]])}
           ontoggle={toggle}
           describe={(photo) => `${photo}번째 사진`}
         />

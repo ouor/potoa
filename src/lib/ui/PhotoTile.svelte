@@ -19,6 +19,8 @@
     selected?: boolean | null;
     /** Marked as wrong, with the right value or "보류". */
     wrong?: string | null;
+    /** The value the user gave a photo the AI was unsure about. `wrong` wins over it. */
+    answered?: string | null;
     /** Buttons over the photo while it has the pointer or the focus. */
     answers?: Snippet;
   };
@@ -30,6 +32,7 @@
     posted = false,
     selected = null,
     wrong = null,
+    answered = null,
     answers,
     ...rest
   }: Props = $props();
@@ -45,7 +48,7 @@
 
 <div
   bind:this={tile}
-  class={["tile", { whole, unsure, selected, wrong, asks: answers }]}
+  class={["tile", { whole, unsure, selected, wrong, answered, asks: answers }]}
   onpointerenter={() => (near = true)}
   onpointerleave={leave}
   onfocusin={() => (near = true)}
@@ -68,6 +71,9 @@
       <span class="dim"></span>
       <span class="cross"><X size={16} strokeWidth={2.5} /></span>
       <span class="mark">{wrong}</span>
+    {:else if answered}
+      <span class="mark">{answered}</span>
+      <span class="mine"><Check size={13} strokeWidth={3} /></span>
     {:else if unsure}
       <span class="mark guess"><CircleHelp size={14} strokeWidth={1.75} />{unsure}</span>
     {:else if confirmed}
@@ -147,6 +153,10 @@
 
   .selected button::after {
     box-shadow: inset 0 0 0 4px var(--accent);
+  }
+
+  .answered button::after {
+    border: 3px solid var(--accent);
   }
 
   .wrong button::after {

@@ -7,6 +7,8 @@
     help?: string;
     /** On the right, such as a count or a duration. */
     detail?: string;
+    /** A smaller line below `detail`. */
+    detailHelp?: string;
     /** Can still be reached with the arrow keys, so that `help` can say why. */
     disabled?: boolean;
   };
@@ -34,7 +36,12 @@
             <b>{option.label}</b>
             {#if option.help}<span class="meta">{option.help}</span>{/if}
           </span>
-          {#if option.detail}<span class="sub">{option.detail}</span>{/if}
+          {#if option.detail}
+            <span class="sub detail">
+              {option.detail}
+              {#if option.detailHelp}<span class="meta">{option.detailHelp}</span>{/if}
+            </span>
+          {/if}
         </button>
       {/snippet}
     </RadioGroup.Item>
@@ -84,6 +91,11 @@
 
   .text {
     flex: 1;
+  }
+
+  .detail {
+    text-align: end;
+    white-space: nowrap;
   }
 
   .meta {
