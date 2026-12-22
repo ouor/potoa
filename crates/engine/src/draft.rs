@@ -3,7 +3,7 @@
 
 use potoa_core::{
     AppError, AppResult, ErrorCode,
-    criteria::{self, TagDefinition, ValueDefinition},
+    criteria::{self, TagDefinition},
     ids::{TagId, ValueId},
     ports::Feedback,
     redirect::{Destination, RedirectContext, redirect},
@@ -118,7 +118,7 @@ impl Engine {
         if feedback.is_empty() {
             return Err(AppError::invalid("answers", "no answers to learn from"));
         }
-        let current = definition(&tag);
+        let current = tag.definition();
         let definition = current.clone();
         let context = self.context.clone();
         let revised = self.jobs.on_ai_lane(move || {
@@ -190,23 +190,6 @@ fn find_redirect(
         query,
         tag,
     }))
-}
-
-fn definition(tag: &TagRow) -> TagDefinition {
-    TagDefinition {
-        name: tag.name.clone(),
-        kind: tag.kind,
-        scope: tag.scope,
-        question: tag.question.clone(),
-        values: tag
-            .values
-            .iter()
-            .map(|value| ValueDefinition {
-                label: value.label.clone(),
-                criterion: value.criterion.clone(),
-            })
-            .collect(),
-    }
 }
 
 /// Trial photos the user decided about, those the model got wrong first.

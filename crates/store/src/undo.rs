@@ -1,11 +1,14 @@
 //! What people did last, and taking it back as a whole (ARCHITECTURE.md 2).
 //!
 //! Every change of a person writes [`Before`] items in its own transaction with
-//! [`record`]. New kinds of changes add a variant instead of an undo of their own.
+//! [`record`]. New kinds of changes add a variant instead of an undo of their own. A
+//! decision that cannot be taken back calls [`forget`] instead.
 
 use potoa_core::{
+    criteria::TagDefinition,
     date::PartialDate,
     ids::{ClusterId, FaceId, PersonId, PhotoId, RevisionId, TagId, ValueId},
+    tag::Strictness,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -24,7 +27,7 @@ use crate::{
 #[serde(rename_all = "camelCase")]
 pub struct Change {
     pub kind: ChangeKind,
-    /// Photos, faces or groups that changed. 0: nothing did, and there is nothing to undo.
+    /// Photos, faces, groups or tags that changed. 0: nothing did, and there is nothing to undo.
     pub count: u32,
 }
 
@@ -38,6 +41,11 @@ pub enum ChangeKind {
     Merge,
     Split,
     PairAnswer,
+    /// A tag was switched on or off.
+    TagEnabled,
+    Strictness,
+    /// Other words for a tag: its question, criteria, name, scope or values.
+    Question,
 }
 
 impl Words for ChangeKind {
@@ -49,6 +57,9 @@ impl Words for ChangeKind {
         (Self::Merge, "merge"),
         (Self::Split, "split"),
         (Self::PairAnswer, "pair_answer"),
+        (Self::TagEnabled, "tag_enabled"),
+        (Self::Strictness, "strictness"),
+        (Self::Question, "question"),
     ];
 }
 
@@ -94,6 +105,19 @@ pub enum Before {
     PairAnswer {
         faces: (FaceId, FaceId),
         answer: Option<PairVerdict>,
+    },
+    TagEnabled {
+        tag: TagId,
+        enabled: bool,
+    },
+    Strictness {
+        tag: TagId,
+        strictness: Strictness,
+    },
+    Question {
+        tag: TagId,
+        revision: RevisionId,
+        definition: TagDefinition,
     },
     /// What the review page sent, to show it again.
     ReviewPage(ReviewSubmission),
@@ -197,6 +221,13 @@ pub fn undo(db: &Transaction<'_>) -> StoreResult<Option<(Change, Vec<Before>)>> 
             Before::PairAnswer { faces, answer } => {
                 people::put_answer(db, *faces, *answer)?;
             }
+            Before::TagEnabled { tag, enabled } => tags::put_enabled(db, *tag, *enabled)?,
+            Before::Strictness { tag, strictness } => tags::put_strictness(db, *tag, *strictness)?,
+            Before::Question {
+                tag,
+                revision,
+                definition,
+            } => tags::put_question(db, *tag, *revision, definition)?,
             Before::ReviewPage(_) => {}
         }
     }
@@ -238,6 +269,13 @@ pub(crate) fn rebuild_people(db: &Transaction<'_>, items: &[Before]) -> StoreRes
     photos.dedup();
     people::rebuild(db, Photos::Only(&photos))?;
     faces::rebuild_people(db, &clusters)
+}
+
+/// For a decision that cannot be taken back: the step before it must not be undone in its
+/// place.
+pub fn forget(db: &Transaction<'_>) -> StoreResult<()> {
+    db.execute("DELETE FROM change_batch", [])?;
+    Ok(())
 }
 
 /// Takes the last step off when it changed groups of faces. For when its items would not

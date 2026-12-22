@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::{
-    Engine,
+    Change, Engine,
     jobs::{
         JobKind,
         plan::{Questions, Scope},
@@ -152,7 +152,7 @@ impl Engine {
     }
 
     /// Never starts the AI: built-in answers are there already.
-    pub fn set_tag_enabled(&self, tag: TagId, enabled: bool) -> AppResult<()> {
+    pub fn set_tag_enabled(&self, tag: TagId, enabled: bool) -> AppResult<Change> {
         self.change(|db| {
             if !enabled && is_photo_kind(&tags::get(db, tag)?) {
                 return Err(AppError::invalid("tag", problem::FIXED).into());
@@ -170,12 +170,13 @@ impl Engine {
         })
     }
 
-    pub fn set_strictness(&self, tag: TagId, strictness: Strictness) -> AppResult<()> {
+    pub fn set_strictness(&self, tag: TagId, strictness: Strictness) -> AppResult<Change> {
         self.change(|db| tags::set_strictness(db, tag, strictness))
     }
 
     /// Old results stay, marked as outdated. A wording used before gets its old results
     /// back. The kind never changes, and a built-in tag also keeps its name, scope and values.
+    /// `undo` takes it back.
     pub fn update_tag(&self, tag: TagId, definition: TagDefinition) -> AppResult<Tag> {
         self.change(|db| {
             let current = tags::get(db, tag)?;
@@ -193,11 +194,8 @@ impl Engine {
     }
 
     /// Only for built-in tags.
-    pub fn reset_tag(&self, tag: TagId) -> AppResult<Tag> {
-        self.change(|db| {
-            tags::reset(db, tag)?;
-            describe(db, tags::get(db, tag)?)
-        })
+    pub fn reset_tag(&self, tag: TagId) -> AppResult<Change> {
+        self.change(|db| tags::reset(db, tag))
     }
 
     pub fn get_unfinished_tag(&self) -> AppResult<Option<UnfinishedTag>> {
@@ -214,7 +212,7 @@ impl Engine {
 
     /// As a draft. The trial and `apply_tag` or `confirm_tag` come next.
     pub fn create_tag(&self, definition: TagDefinition) -> AppResult<Tag> {
-        self.change(|db| {
+        self.change_for_good(|db| {
             let definition = criteria::validate(definition, &tags::taken_words(db, None)?)?;
             let tag = tags::create(db, &definition)?;
             settings::set(db, UNFINISHED_TAG, &None::<UnfinishedTag>)?;
@@ -224,7 +222,7 @@ impl Engine {
 
     /// Only tags the user made. Ask first: `counts.confirmed` answers go too.
     pub fn delete_tag(&self, tag: TagId) -> AppResult<()> {
-        self.change(|db| {
+        self.change_for_good(|db| {
             if tags::get(db, tag)?.builtin_key.is_some() {
                 return Err(AppError::invalid("tag", problem::FIXED).into());
             }

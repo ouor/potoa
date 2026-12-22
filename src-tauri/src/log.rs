@@ -3,10 +3,18 @@
 //! Never log paths, file names, tag values, people, accounts, places or searches: ids,
 //! counts, codes and durations are enough (PRD 2, privacy).
 
-use std::{fs, io, path::Path, sync::Mutex};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+
+pub fn folder(data: &Path) -> PathBuf {
+    data.join("logs")
+}
 
 pub fn start(data: &Path) -> io::Result<()> {
-    let folder = data.join("logs");
+    let folder = folder(data);
     fs::create_dir_all(&folder)?;
     let current = folder.join("potoa.log");
     if current.exists() {

@@ -22,7 +22,7 @@ use potoa_store::Store;
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event as _;
 
-use crate::commands::AppEvent;
+use crate::{commands::AppEvent, log};
 
 /// `POTOA_DEV_DATA`: another data folder for a second app that runs beside the first one,
 /// for tests. Only in debug builds.
@@ -81,6 +81,7 @@ pub struct Backend {
     /// and the UI offers the backup.
     engine: AppResult<Arc<Engine>>,
     pub database: PathBuf,
+    pub logs: PathBuf,
 }
 
 impl Backend {
@@ -97,7 +98,11 @@ impl Backend {
                 }
             });
         }
-        Self { engine, database }
+        Self {
+            engine,
+            database,
+            logs: log::folder(&folders.data),
+        }
     }
 
     pub fn engine(&self) -> AppResult<Arc<Engine>> {

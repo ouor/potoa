@@ -35,11 +35,11 @@ export const commands = {
 	getLastChange: (options?: InvokeOptions) => typedError<Change | null, AppError>(__TAURI_INVOKE("get_last_change", undefined, options)),
 	undo: (options?: InvokeOptions) => typedError<Change, AppError>(__TAURI_INVOKE("undo", undefined, options)),
 	listTags: (options?: InvokeOptions) => typedError<Tag[], AppError>(__TAURI_INVOKE("list_tags", undefined, options)),
-	setTagEnabled: (tag: TagId, enabled: boolean, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("set_tag_enabled", { tag, enabled }, options)),
+	setTagEnabled: (tag: TagId, enabled: boolean, options?: InvokeOptions) => typedError<Change, AppError>(__TAURI_INVOKE("set_tag_enabled", { tag, enabled }, options)),
 	previewStrictness: (tag: TagId, strictness: Strictness, options?: InvokeOptions) => typedError<StrictnessPreview, AppError>(__TAURI_INVOKE("preview_strictness", { tag, strictness }, options)),
-	setStrictness: (tag: TagId, strictness: Strictness, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("set_strictness", { tag, strictness }, options)),
+	setStrictness: (tag: TagId, strictness: Strictness, options?: InvokeOptions) => typedError<Change, AppError>(__TAURI_INVOKE("set_strictness", { tag, strictness }, options)),
 	updateTag: (tag: TagId, definition: TagDefinition, options?: InvokeOptions) => typedError<Tag, AppError>(__TAURI_INVOKE("update_tag", { tag, definition }, options)),
-	resetTag: (tag: TagId, options?: InvokeOptions) => typedError<Tag, AppError>(__TAURI_INVOKE("reset_tag", { tag }, options)),
+	resetTag: (tag: TagId, options?: InvokeOptions) => typedError<Change, AppError>(__TAURI_INVOKE("reset_tag", { tag }, options)),
 	estimateApply: (tag: TagId, target: ApplyTarget, options?: InvokeOptions) => typedError<ApplyEstimate, AppError>(__TAURI_INVOKE("estimate_apply", { tag, target }, options)),
 	applyTag: (tag: TagId, target: ApplyTarget, options?: InvokeOptions) => typedError<JobId, AppError>(__TAURI_INVOKE("apply_tag", { tag, target }, options)),
 	confirmTag: (tag: TagId, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("confirm_tag", { tag }, options)),
@@ -94,6 +94,14 @@ export const commands = {
 	listBackups: (options?: InvokeOptions) => typedError<Backup[], AppError>(__TAURI_INVOKE("list_backups", undefined, options)),
 	/** Goes back to the newest backup and restarts the app. */
 	restoreBackup: (options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("restore_backup", undefined, options)),
+	/**
+	 * For a damaged database without a backup: restarts the app with an empty library. The
+	 * damaged file is kept beside it, and photos stay as they are. `InvalidInput` when the
+	 * database is not damaged.
+	 */
+	startNewLibrary: (options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("start_new_library", undefined, options)),
+	/** Shows the log files in the Explorer. Works while the database is damaged. */
+	openLogFolder: (options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("open_log_folder", undefined, options)),
 	/** Stops the jobs and closes the app. */
 	quit: (options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("quit", undefined, options)),
 };
@@ -206,11 +214,15 @@ export type BlockedFile = {
 /**  One undoable step a person took. Shown in a toast with "취소". */
 export type Change = {
 	kind: ChangeKind,
-	/**  Photos, faces or groups that changed. 0: nothing did, and there is nothing to undo. */
+	/**  Photos, faces, groups or tags that changed. 0: nothing did, and there is nothing to undo. */
 	count: number,
 };
 
-export type ChangeKind = "tags" | "people" | "dates" | "review" | "merge" | "split" | "pairAnswer";
+export type ChangeKind = "tags" | "people" | "dates" | "review" | "merge" | "split" | "pairAnswer" | 
+/**  A tag was switched on or off. */
+"tagEnabled" | "strictness" | 
+/**  Other words for a tag: its question, criteria, name, scope or values. */
+"question";
 
 export type ClusterCard = {
 	id: ClusterId,

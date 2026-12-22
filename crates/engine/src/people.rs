@@ -10,7 +10,7 @@ use potoa_core::{
 use potoa_store::{
     StoreResult, Transaction, backup, faces,
     people::{self, Naming, ShownFace},
-    undo::PairVerdict,
+    undo::{self, PairVerdict},
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -194,19 +194,24 @@ impl Engine {
 
     /// Also renames a person.
     pub fn name_group(&self, group: Group, name: String) -> AppResult<NameOutcome> {
-        Ok(match self.change(|db| people::name_group(db, group, &name))? {
-            Naming::Named(person) => NameOutcome::Named { person },
-            Naming::Taken(by) => NameOutcome::Taken { by },
+        self.change(|db| {
+            Ok(match people::name_group(db, group, &name)? {
+                Naming::Named(person) => {
+                    undo::forget(db)?;
+                    NameOutcome::Named { person }
+                }
+                Naming::Taken(by) => NameOutcome::Taken { by },
+            })
         })
     }
 
     pub fn remove_name(&self, person: PersonId) -> AppResult<()> {
-        self.change(|db| people::remove_name(db, person))
+        self.change_for_good(|db| people::remove_name(db, person))
     }
 
     /// A person without faces yet, for photos that show them from behind.
     pub fn create_person(&self, name: String) -> AppResult<PersonId> {
-        self.change(|db| people::create(db, &name))
+        self.change_for_good(|db| people::create(db, &name))
     }
 
     /// `keep` is the person whose name stays, when more than one has a name.
@@ -244,7 +249,7 @@ impl Engine {
     /// stored. `names_too` also deletes people and what the user decided about them.
     pub fn delete_faces(&self, names_too: bool) -> AppResult<()> {
         self.stop_faces()?;
-        self.change(|db| {
+        self.change_for_good(|db| {
             if names_too {
                 people::delete_names(db)?;
             }

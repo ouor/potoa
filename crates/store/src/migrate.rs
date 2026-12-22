@@ -4,7 +4,10 @@ use rusqlite::Connection;
 use rusqlite_migration::{M, Migrations};
 
 /// Never edit a released migration. Add the next file and list it here.
-const STEPS: &[M<'_>] = &[M::up(include_str!("../migrations/0001_initial.sql")).foreign_key_check()];
+const STEPS: &[M<'_>] = &[
+    M::up(include_str!("../migrations/0001_initial.sql")).foreign_key_check(),
+    M::up(include_str!("../migrations/0002_undo_tag_settings.sql")).foreign_key_check(),
+];
 const MIGRATIONS: Migrations<'_> = Migrations::from_slice(STEPS);
 
 #[derive(Debug, thiserror::Error)]

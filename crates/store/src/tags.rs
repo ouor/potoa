@@ -428,6 +428,22 @@ pub struct ValueRow {
     pub criterion: String,
 }
 
+impl TagRow {
+    pub fn definition(&self) -> TagDefinition {
+        let values = self.values.iter().map(|value| ValueDefinition {
+            label: value.label.clone(),
+            criterion: value.criterion.clone(),
+        });
+        TagDefinition {
+            name: self.name.clone(),
+            kind: self.kind,
+            scope: self.scope,
+            question: self.question.clone(),
+            values: values.collect(),
+        }
+    }
+}
+
 /// In the order to show: built-in tags, then the user's from old to new.
 pub fn list(db: &Transaction<'_>) -> StoreResult<Vec<TagRow>> {
     let mut statement = db.prepare("SELECT id FROM tag ORDER BY position")?;
@@ -487,23 +503,42 @@ fn values(db: &Transaction<'_>, tag: TagId) -> StoreResult<Vec<ValueRow>> {
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-pub fn set_enabled(db: &Transaction<'_>, tag: TagId, enabled: bool) -> StoreResult<()> {
-    changed_one(
-        db.execute(
-            "UPDATE tag SET enabled = ?2 WHERE id = ?1",
-            params![tag.0, enabled],
-        )?,
-        "tag",
-    )
+/// One undoable step, like everything here that returns a [`Change`].
+pub fn set_enabled(db: &Transaction<'_>, tag: TagId, enabled: bool) -> StoreResult<Change> {
+    let before = get(db, tag)?.enabled;
+    if before == enabled {
+        return undo::record(db, ChangeKind::TagEnabled, 0, &[]);
+    }
+    put_enabled(db, tag, enabled)?;
+    let before = Before::TagEnabled { tag, enabled: before };
+    undo::record(db, ChangeKind::TagEnabled, 1, &[before])
 }
 
-pub fn set_strictness(db: &Transaction<'_>, tag: TagId, strictness: Strictness) -> StoreResult<()> {
-    changed_one(
-        db.execute(
-            "UPDATE tag SET strictness = ?2 WHERE id = ?1",
-            params![tag.0, Db(strictness)],
-        )?,
-        "tag",
+pub(crate) fn put_enabled(db: &Transaction<'_>, tag: TagId, enabled: bool) -> StoreResult<()> {
+    db.execute(
+        "UPDATE tag SET enabled = ?2 WHERE id = ?1",
+        params![tag.0, enabled],
+    )?;
+    Ok(())
+}
+
+pub fn set_strictness(db: &Transaction<'_>, tag: TagId, strictness: Strictness) -> StoreResult<Change> {
+    let before = get(db, tag)?.strictness;
+    if before == strictness {
+        return undo::record(db, ChangeKind::Strictness, 0, &[]);
+    }
+    put_strictness(db, tag, strictness)?;
+    let before = Before::Strictness {
+        tag,
+        strictness: before,
+    };
+    undo::record(db, ChangeKind::Strictness, 1, &[before])
+}
+
+pub(crate) fn put_strictness(db: &Transaction<'_>, tag: TagId, strictness: Strictness) -> StoreResult<()> {
+    db.execute(
+        "UPDATE tag SET strictness = ?2 WHERE id = ?1",
+        params![tag.0, Db(strictness)],
     )?;
     rebuild_tag(db, tag, Photos::All)
 }
@@ -544,33 +579,71 @@ pub fn create(db: &Transaction<'_>, definition: &TagDefinition) -> StoreResult<T
 
 /// Changes a tag of the user to a validated definition of the same kind. Old answers
 /// stay and are marked as outdated.
-pub fn update(db: &Transaction<'_>, tag: TagId, definition: &TagDefinition) -> StoreResult<()> {
+pub fn update(db: &Transaction<'_>, tag: TagId, definition: &TagDefinition) -> StoreResult<Change> {
+    let before = get(db, tag)?;
+    write_definition(db, tag, definition)?;
+    select_question(db, tag, definition)?;
+    question_changed(db, &before)
+}
+
+/// Asks a built-in tag in other words. Its name and values are fixed.
+pub fn reword(db: &Transaction<'_>, tag: TagId, definition: &TagDefinition) -> StoreResult<Change> {
+    let before = get(db, tag)?;
+    select_question(db, tag, definition)?;
+    question_changed(db, &before)
+}
+
+/// Back to the built-in question, whose answers are all still there.
+pub fn reset(db: &Transaction<'_>, tag: TagId) -> StoreResult<Change> {
+    let before = get(db, tag)?;
+    let reset = db.execute(
+        "UPDATE tag SET current_revision_id = r.id
+         FROM tag_revision r WHERE r.tag_id = tag.id AND r.builtin = 1 AND tag.id = ?1",
+        [tag.0],
+    )?;
+    if reset == 0 {
+        return Err(not_found("built-in question"));
+    }
+    question_changed(db, &before)
+}
+
+fn question_changed(db: &Transaction<'_>, before: &TagRow) -> StoreResult<Change> {
+    rebuild_tag(db, before.id, Photos::All)?;
+    if get(db, before.id)? == *before {
+        return undo::record(db, ChangeKind::Question, 0, &[]);
+    }
+    let before = Before::Question {
+        tag: before.id,
+        revision: before.revision,
+        definition: before.definition(),
+    };
+    undo::record(db, ChangeKind::Question, 1, &[before])
+}
+
+/// Back to a question the tag had, for undo.
+pub(crate) fn put_question(
+    db: &Transaction<'_>,
+    tag: TagId,
+    revision: RevisionId,
+    definition: &TagDefinition,
+) -> StoreResult<()> {
+    if get(db, tag)?.builtin_key.is_none() {
+        write_definition(db, tag, definition)?;
+    }
+    db.execute(
+        "UPDATE tag SET current_revision_id = ?2 WHERE id = ?1",
+        [tag.0, revision.0],
+    )?;
+    rebuild_tag(db, tag, Photos::All)
+}
+
+/// All but the question.
+fn write_definition(db: &Transaction<'_>, tag: TagId, definition: &TagDefinition) -> StoreResult<()> {
     db.execute(
         "UPDATE tag SET name = ?2, scope = ?3 WHERE id = ?1",
         params![tag.0, definition.name, Db(definition.scope)],
     )?;
-    write_values(db, tag, definition)?;
-    select_question(db, tag, definition)?;
-    rebuild_tag(db, tag, Photos::All)
-}
-
-/// Asks a built-in tag in other words. Its name and values are fixed.
-pub fn reword(db: &Transaction<'_>, tag: TagId, definition: &TagDefinition) -> StoreResult<()> {
-    select_question(db, tag, definition)?;
-    rebuild_tag(db, tag, Photos::All)
-}
-
-/// Back to the built-in question, whose answers are all still there.
-pub fn reset(db: &Transaction<'_>, tag: TagId) -> StoreResult<()> {
-    changed_one(
-        db.execute(
-            "UPDATE tag SET current_revision_id = r.id
-             FROM tag_revision r WHERE r.tag_id = tag.id AND r.builtin = 1 AND tag.id = ?1",
-            [tag.0],
-        )?,
-        "built-in question",
-    )?;
-    rebuild_tag(db, tag, Photos::All)
+    write_values(db, tag, definition)
 }
 
 /// Also deletes answers of people and the AI. Words in files are found by the next save.
@@ -749,8 +822,4 @@ fn add_one_builtin(db: &Transaction<'_>, position: usize, tag: &BuiltinTag) -> S
 
 pub(crate) fn not_found(what: &str) -> crate::StoreError {
     AppError::new(ErrorCode::NotFound, what).into()
-}
-
-fn changed_one(rows: usize, what: &str) -> StoreResult<()> {
-    if rows == 0 { Err(not_found(what)) } else { Ok(()) }
 }

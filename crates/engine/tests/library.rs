@@ -176,9 +176,11 @@ fn an_edited_photo_asks_before_it_takes_decisions_over() {
     assert_eq!(app.engine.get_library_summary().unwrap().edit_questions, 1);
     let question = app.engine.list_edit_questions().unwrap().remove(0);
     assert_eq!(question.old_photo, old[0]);
+    assert!(app.engine.get_last_change().unwrap().is_some());
     app.engine
         .answer_edit_question(question.clone(), PairAnswer::Same)
         .unwrap();
+    assert_eq!(app.engine.get_last_change().unwrap(), None);
     let tags = app.engine.get_photo(question.new_photo).unwrap().tags;
     assert_eq!(
         (tags[0].state, tags[0].value),
@@ -546,7 +548,8 @@ fn a_built_in_question_can_be_changed_and_reset() {
         (edited.edited, edited.question.as_str()),
         (true, "무엇을 찍었나?")
     );
-    assert_eq!(app.engine.reset_tag(kind.id).unwrap(), kind);
+    app.engine.reset_tag(kind.id).unwrap();
+    assert_eq!(app.engine.list_tags().unwrap()[0], kind);
     definition.values.pop();
     assert_eq!(
         app.engine.update_tag(kind.id, definition).unwrap_err().detail,

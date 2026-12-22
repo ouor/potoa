@@ -125,14 +125,14 @@ impl Engine {
             .to_str()
             .ok_or_else(|| AppError::invalid("path", "not Unicode"))?;
         let path = tidy(path);
-        let folder = self.change(|db| library::add_folder(db, &path, now()))?;
+        let folder = self.change_for_good(|db| library::add_folder(db, &path, now()))?;
         self.start_import(Some(folder))?;
         Ok(folder)
     }
 
     /// Only takes it off the list. Files and decisions stay.
     pub fn remove_folder(&self, folder: FolderId) -> AppResult<()> {
-        self.change(|db| library::remove_folder(db, folder, now()))
+        self.change_for_good(|db| library::remove_folder(db, folder, now()))
     }
 
     /// Looks for changes in all folders. Does not start any AI.
@@ -192,7 +192,7 @@ impl Engine {
             PairAnswer::Different => Some(false),
             PairAnswer::Unknown => None,
         };
-        self.change(|db| library::answer_edit_question(db, old_photo, new_photo, is_same))
+        self.change_for_good(|db| library::answer_edit_question(db, old_photo, new_photo, is_same))
     }
 
     pub fn show_in_explorer(&self, file: FileId) -> AppResult<()> {

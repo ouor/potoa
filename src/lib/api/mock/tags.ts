@@ -1,5 +1,6 @@
 /** The tags screen: list, making, trial and applying. */
 import type {
+  ChangeKind,
   DraftOutcome,
   PhotoId,
   SearchQuery,
@@ -13,7 +14,7 @@ import type {
   UnfinishedTag,
   ValueRole,
 } from "../bindings";
-import { byId, emit, fail, ok, overview, photos, startJob, type Answers } from "./core";
+import { byId, changed, emit, fail, ok, overview, photos, startJob, type Answers } from "./core";
 import {
   askedAgain,
   countTags,
@@ -278,14 +279,46 @@ function draft(request: string): TagDefinition {
 }
 const slowly = () => new Promise((done) => setTimeout(done, 1200));
 
+/** One step for undo. */
+function changedTag(kind: ChangeKind, tag: Tag, apply: () => void) {
+  const before = { ...tag };
+  apply();
+  return changed(kind, [], () => {}, { count: 1, back: () => Object.assign(tag, before) });
+}
+
+function reword(tag: Tag, definition: TagDefinition) {
+  const { id } = tag;
+  const values = valuesOf(id, definition);
+  const { name, scope, question } = definition;
+  const keeps = values.length === tag.values.length;
+  tag.values = keeps
+    ? tag.values.map((old, i) => ({
+        ...old,
+        label: values[i]?.label ?? old.label,
+        criterion: values[i]?.criterion ?? "",
+      }))
+    : values;
+  Object.assign(tag, { name, scope, question });
+  const isOriginal = JSON.stringify(definitionOf(tag)) === JSON.stringify(originals.get(id));
+  tag.edited = tag.builtin !== null && !isOriginal;
+  if (tag.builtin && isOriginal) {
+    rounds.delete(id);
+    askedAgain.delete(id);
+    tag.applied = "everything";
+    if (trials.size > 0) tryOut(tag);
+  } else {
+    rounds.set(id, roundOf(tag) + 1);
+    askedAgain.set(id, new Set());
+    tag.applied = "later";
+  }
+}
+
 export const tagAnswers: Answers = {
   listTags: () => ok(TAGS.map((tag) => ({ ...tag }))),
   setTagEnabled: (id, enabled) => {
     const tag = findTag(id);
     if (!tag) return fail("notFound");
-    tag.enabled = enabled;
-    show();
-    return ok(null);
+    return changedTag("tagEnabled", tag, () => (tag.enabled = enabled));
   },
   previewStrictness: (id, strictness) => {
     const tag = findTag(id);
@@ -294,46 +327,20 @@ export const tagAnswers: Answers = {
   setStrictness: (id, strictness) => {
     const tag = findTag(id);
     if (!tag) return fail("notFound");
-    tag.strictness = strictness;
-    emit({ type: "libraryChanged" });
-    return ok(null);
+    return changedTag("strictness", tag, () => (tag.strictness = strictness));
   },
   updateTag: (id, definition) => {
     const tag = findTag(id);
     if (!tag) return fail("notFound");
     const field = takenField(definition, tag);
     if (field) return fail("invalidInput", field);
-    const values = valuesOf(id, definition);
-    const { name, scope, question } = definition;
-    const keeps = values.length === tag.values.length;
-    tag.values = keeps
-      ? tag.values.map((old, i) => ({
-          ...old,
-          label: values[i]?.label ?? old.label,
-          criterion: values[i]?.criterion ?? "",
-        }))
-      : values;
-    Object.assign(tag, { name, scope, question });
-    const isOriginal = JSON.stringify(definitionOf(tag)) === JSON.stringify(originals.get(id));
-    tag.edited = tag.builtin !== null && !isOriginal;
-    if (tag.builtin && isOriginal) {
-      rounds.delete(id);
-      askedAgain.delete(id);
-      tag.applied = "everything";
-      if (trials.size > 0) tryOut(tag);
-    } else {
-      rounds.set(id, roundOf(tag) + 1);
-      askedAgain.set(id, new Set());
-      tag.applied = "later";
-    }
-    show();
+    void changedTag("question", tag, () => reword(tag, definition));
     return ok({ ...tag });
   },
   resetTag: (id) => {
-    const original = originals.get(id);
-    return original && tagAnswers.updateTag
-      ? tagAnswers.updateTag(id, original)
-      : fail("invalidInput", "tag");
+    const [tag, original] = [findTag(id), originals.get(id)];
+    if (!tag || !original) return fail("notFound");
+    return changedTag("question", tag, () => reword(tag, original));
   },
   getUnfinishedTag: () => ok(unfinished),
   keepUnfinishedTag: (tag) => {

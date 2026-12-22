@@ -320,14 +320,14 @@ fn moved_faces_never_come_back() {
 }
 
 #[test]
-fn a_merge_can_only_be_undone_while_its_names_are_free() {
+fn a_new_name_ends_the_undo_of_a_merge() {
     let app = scanned(&TWO_PEOPLE);
     let engine = app.engine();
     let (first, second) = (app.name(1, "첫째"), app.name(4, "둘째"));
     let both = vec![Group::Person(first), Group::Person(second)];
     engine.merge_groups(both, Some(first)).unwrap();
     engine.create_person("둘째".into()).unwrap();
-    assert_eq!(code(engine.undo()), ErrorCode::Stale);
+    assert_eq!(code(engine.undo()), ErrorCode::NotFound);
     assert_eq!(app.found(first).0.len(), 6);
     engine.remove_name(first).unwrap();
     assert_eq!(code(engine.undo()), ErrorCode::NotFound);

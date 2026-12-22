@@ -1,0 +1,180 @@
+//! What `undo` takes back after everything a person can do: that, nothing, or the decision
+//! before when it was none. Never silently an older decision (see library.md).
+
+#![allow(clippy::unwrap_used)] // Helpers outside #[test] functions.
+
+mod library_app;
+
+use library_app::App;
+use potoa_core::{
+    criteria::{TagDefinition, ValueDefinition},
+    ids::{PersonId, PhotoId},
+    tag::{Strictness, TagKind, TagScope},
+};
+use potoa_engine::{
+    Change, ChangeKind,
+    people::{Group, NameOutcome},
+    tags::Tag,
+};
+
+const PHOTO: PhotoId = PhotoId(1);
+
+fn app() -> (App, PersonId) {
+    let app = App::new();
+    app.many(3);
+    let person = app.person("첫째", &[], "human");
+    (app, person)
+}
+
+fn tag(app: &App, key: &str) -> Tag {
+    let tags = app.engine.list_tags().unwrap();
+    tags.into_iter()
+        .find(|tag| tag.builtin.as_deref() == Some(key))
+        .unwrap()
+}
+
+fn definition(name: &str, question: &str) -> TagDefinition {
+    TagDefinition {
+        name: name.into(),
+        kind: TagKind::YesNo,
+        scope: TagScope::Everything,
+        question: question.into(),
+        values: vec![],
+    }
+}
+
+/// The decision that must not disappear unnoticed.
+fn decide(app: &App) -> Change {
+    let date = "2020".parse().unwrap();
+    app.engine.set_dates(vec![PHOTO], date, true).unwrap()
+}
+
+fn date_is_decided(app: &App) -> bool {
+    let date = app.engine.get_photo(PHOTO).unwrap().date.unwrap();
+    date.value.to_string() == "2020"
+}
+
+#[test]
+fn settings_of_tags_are_undone_instead_of_the_decision_before() {
+    type Step = fn(&App) -> Change;
+    let steps: [(ChangeKind, Step); 3] = [
+        (ChangeKind::TagEnabled, |app| {
+            let tag = tag(app, "venue");
+            app.engine.set_tag_enabled(tag.id, !tag.enabled).unwrap()
+        }),
+        (ChangeKind::Strictness, |app| {
+            let tag = tag(app, "kind");
+            app.engine.set_strictness(tag.id, Strictness::Strict).unwrap()
+        }),
+        (ChangeKind::Question, |app| {
+            let tag = tag(app, "venue");
+            app.engine.reset_tag(tag.id).unwrap()
+        }),
+    ];
+    for (kind, step) in steps {
+        let (app, _) = app();
+        // For the reset.
+        let venue = tag(&app, "venue");
+        let values = venue.values.iter().map(|value| ValueDefinition {
+            label: value.label.clone(),
+            criterion: value.criterion.clone(),
+        });
+        let other_words = TagDefinition {
+            name: venue.name.clone(),
+            kind: venue.kind,
+            scope: venue.scope,
+            question: "어떤 곳인가?".into(),
+            values: values.collect(),
+        };
+        app.engine.update_tag(venue.id, other_words).unwrap();
+        decide(&app);
+        let before = app.engine.list_tags().unwrap();
+
+        assert_eq!(step(&app), Change { kind, count: 1 });
+        assert_ne!(app.engine.list_tags().unwrap(), before);
+        assert_eq!(app.engine.undo().unwrap().kind, kind);
+        assert_eq!(app.engine.list_tags().unwrap(), before, "{kind:?}");
+        assert!(date_is_decided(&app), "{kind:?}");
+        assert!(app.engine.undo().is_err(), "one step");
+    }
+}
+
+#[test]
+fn settings_that_were_like_that_are_no_step() {
+    let (app, _) = app();
+    let decision = decide(&app);
+    let tag = tag(&app, "kind");
+    let nothing = [
+        app.engine.set_tag_enabled(tag.id, true).unwrap(),
+        app.engine.set_strictness(tag.id, tag.strictness).unwrap(),
+        app.engine.reset_tag(tag.id).unwrap(),
+    ];
+    assert!(nothing.iter().all(|change| change.count == 0));
+    assert_eq!(app.engine.get_last_change().unwrap(), Some(decision));
+}
+
+#[test]
+fn a_decision_for_good_leaves_nothing_to_undo() {
+    type Step = fn(&App, PersonId);
+    let steps: [(&str, Step); 6] = [
+        ("create a tag", |app, _| {
+            app.engine.create_tag(definition("컵", "컵인가?")).unwrap();
+        }),
+        ("name", |app, person| {
+            app.engine
+                .name_group(Group::Person(person), "둘째".into())
+                .unwrap();
+        }),
+        ("remove a name", |app, person| {
+            app.engine.remove_name(person).unwrap()
+        }),
+        ("create a person", |app, _| {
+            app.engine.create_person("셋째".into()).unwrap();
+        }),
+        ("delete faces", |app, _| app.engine.delete_faces(false).unwrap()),
+        ("add and remove a folder", |app, _| {
+            app.add(&app.photos());
+            assert_eq!(app.engine.get_last_change().unwrap(), None);
+            decide(app);
+            let folder = app.engine.list_folders().unwrap()[0].id;
+            app.engine.remove_folder(folder).unwrap();
+        }),
+    ];
+    for (what, step) in steps {
+        let (app, person) = app();
+        decide(&app);
+        step(&app, person);
+        assert_eq!(app.engine.get_last_change().unwrap(), None, "{what}");
+        assert!(app.engine.undo().is_err(), "{what}");
+        assert!(date_is_decided(&app), "{what}");
+    }
+
+    let (app, _) = app();
+    let cup = app.engine.create_tag(definition("컵", "컵인가?")).unwrap().id;
+    decide(&app);
+    app.engine.delete_tag(cup).unwrap();
+    assert_eq!(app.engine.get_last_change().unwrap(), None);
+}
+
+#[test]
+fn what_is_no_decision_about_the_library_leaves_the_last_one() {
+    let (app, person) = app();
+    let decision = decide(&app);
+    app.engine.rescan().unwrap();
+    app.settle();
+    app.engine.retry_problem_files(vec![]).unwrap();
+    app.settle();
+    app.engine.list_review_groups().unwrap();
+    app.engine.cancel_downloads().unwrap();
+    app.engine.keep_unfinished_tag(None).unwrap();
+    let settings = app.engine.get_settings().unwrap();
+    app.engine.update_settings(settings).unwrap();
+    // Somebody has that name: the user is asked first.
+    let second = app.person("둘째", &[], "human");
+    let asked = app.engine.name_group(Group::Person(second), "첫째".into());
+    assert_eq!(asked.unwrap(), NameOutcome::Taken { by: person });
+    app.engine.set_person(vec![PHOTO], person, None).unwrap();
+    assert_eq!(app.engine.get_last_change().unwrap(), Some(decision));
+    app.engine.undo().unwrap();
+    assert!(!date_is_decided(&app));
+}

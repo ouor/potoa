@@ -32,7 +32,7 @@ use potoa_core::{
         AssetStore, FaceAnalyzer, FileSystem, MetadataTool, ModelHost, PhotoDecoder, PlaceLookup, Power,
     },
 };
-use potoa_store::{Store, StoreResult, Transaction};
+use potoa_store::{Store, StoreResult, Transaction, undo};
 
 use crate::jobs::{Models, Scheduler};
 
@@ -103,10 +103,21 @@ impl Engine {
         Ok(self.context.store.read(f)?)
     }
 
-    /// For commands that change what the UI shows of the library.
+    /// For commands that change what the UI shows of the library. What a person decides here
+    /// is recorded for `undo`, or goes through [`Self::change_for_good`].
     fn change<T>(&self, f: impl FnOnce(&Transaction<'_>) -> StoreResult<T>) -> AppResult<T> {
         let result = self.context.store.write(f)?;
         self.context.events.emit(Event::LibraryChanged);
         Ok(result)
+    }
+
+    /// For decisions that `undo` cannot take back. It must not take back the one before
+    /// in their place.
+    fn change_for_good<T>(&self, f: impl FnOnce(&Transaction<'_>) -> StoreResult<T>) -> AppResult<T> {
+        self.change(|db| {
+            let result = f(db)?;
+            undo::forget(db)?;
+            Ok(result)
+        })
     }
 }

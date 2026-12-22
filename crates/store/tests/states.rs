@@ -90,6 +90,29 @@ fn strictness_moves_photos_between_automatic_and_unsure() {
         (0, 1, 1, 0)
     );
     assert_eq!(preview, after);
+
+    library.write(undo::undo);
+    assert_eq!(library.read(|db| tags::counts(db, tag.id)), before);
+}
+
+#[test]
+fn a_new_wording_can_be_undone_with_its_name_and_values() {
+    let (library, photo, tag) = with_tag();
+    let sea = value(&tag, "바다");
+    library.write(|db| tags::answer(db, &[photo], tag.id, Some(sea)));
+    let other = choice("경치", &["바다", "강", "모르겠음"]);
+    library.write(|db| tags::update(db, tag.id, &other));
+    assert_eq!(library.read(|db| tags::get(db, tag.id)).name, "경치");
+    let same = library.write(|db| tags::update(db, tag.id, &other));
+    assert_eq!(same.count, 0, "nothing new, so the step before stays");
+
+    library.write(undo::undo);
+    let back = library.read(|db| tags::get(db, tag.id));
+    assert_eq!(
+        (back.definition(), back.revision),
+        (tag.definition(), tag.revision)
+    );
+    assert_eq!(state(&library, photo, tag.id).1, Some(sea));
 }
 
 #[test]

@@ -63,7 +63,8 @@ macro_rules! commands {
                 .disable_serde_phases()
                 .commands(collect_commands![
                     $($name,)*
-                    choose_folder, choose_model_file, get_app_version, list_backups, restore_backup, quit
+                    choose_folder, choose_model_file, get_app_version, list_backups, restore_backup,
+                    start_new_library, open_log_folder, quit
                 ])
                 .events(collect_events![AppEvent])
         }
@@ -109,11 +110,11 @@ commands! {
 
     // tags
     list_tags() -> Vec<Tag>;
-    set_tag_enabled(tag: TagId, enabled: bool) -> ();
+    set_tag_enabled(tag: TagId, enabled: bool) -> Change;
     preview_strictness(tag: TagId, strictness: Strictness) -> StrictnessPreview;
-    set_strictness(tag: TagId, strictness: Strictness) -> ();
+    set_strictness(tag: TagId, strictness: Strictness) -> Change;
     update_tag(tag: TagId, definition: TagDefinition) -> Tag;
-    reset_tag(tag: TagId) -> Tag;
+    reset_tag(tag: TagId) -> Change;
     estimate_apply(tag: TagId, target: ApplyTarget) -> ApplyEstimate;
     apply_tag(tag: TagId, target: ApplyTarget) -> JobId;
     confirm_tag(tag: TagId) -> ();
@@ -224,6 +225,24 @@ async fn restore_backup(app: AppHandle, backend: State<'_, Backend>) -> AppResul
     blocking(move || backup::restore_at_next_start(&database)).await?;
     app.request_restart();
     Ok(())
+}
+
+/// For a damaged database without a backup: restarts the app with an empty library. The
+/// damaged file is kept beside it, and photos stay as they are. `InvalidInput` when the
+/// database is not damaged.
+#[tauri::command]
+async fn start_new_library(app: AppHandle, backend: State<'_, Backend>) -> AppResult<()> {
+    let database = backend.database.clone();
+    blocking(move || backup::start_new_at_next_start(&database)).await?;
+    app.request_restart();
+    Ok(())
+}
+
+/// Shows the log files in the Explorer. Works while the database is damaged.
+#[tauri::command]
+async fn open_log_folder(backend: State<'_, Backend>) -> AppResult<()> {
+    let logs = backend.logs.clone();
+    blocking(move || potoa_platform::open_folder(&logs)).await
 }
 
 /// Stops the jobs and closes the app.

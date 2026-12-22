@@ -16,6 +16,7 @@ use potoa_core::{
     tag::{TagKind, TagScope, TagState},
 };
 use potoa_engine::{
+    ChangeKind,
     jobs::{IdleState, JobKind, JobStatus, ResumeMode},
     tags::{Applied, ApplyTarget, DraftOutcome, GuessAnswer, UnfinishedTag},
 };
@@ -336,6 +337,8 @@ fn a_tag_is_made_tried_improved_and_applied() {
         ..bicycle()
     };
     app.store.write(|db| tags::update(db, tag, &better)).unwrap();
+    assert_eq!(engine.undo().unwrap().kind, ChangeKind::Question);
+    app.store.write(|db| tags::update(db, tag, &better)).unwrap();
     app.models.reply([yes(0.05)]);
     engine.start_trial(Some(tag)).unwrap();
     app.wait_until_idle();
@@ -349,7 +352,11 @@ fn a_tag_is_made_tried_improved_and_applied() {
     let estimate = engine.estimate_apply(tag, ApplyTarget::Everything).unwrap();
     assert_eq!(estimate.photos, 30);
     assert!(estimate.seconds.is_some());
+    // Trying is no decision, applying is one for good.
+    let last = engine.get_last_change().unwrap();
+    assert_eq!(last.unwrap().kind, ChangeKind::Question);
     engine.apply_tag(tag, ApplyTarget::Everything).unwrap();
+    assert_eq!(engine.get_last_change().unwrap(), None);
     app.wait_until_idle();
     assert_eq!(
         engine

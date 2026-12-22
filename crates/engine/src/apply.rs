@@ -10,7 +10,7 @@ use potoa_store::{
     analysis::{self as rows, Range},
     search,
     tags::{self, TagRow},
-    trial,
+    trial, undo,
 };
 
 use crate::{
@@ -49,7 +49,7 @@ impl Engine {
             if fixed.is_none() {
                 rows::apply_to_everything(db, tag.revision)?;
             }
-            Ok(())
+            undo::forget(db)
         })?;
         let scope = Scope {
             questions: Questions::Tag {
@@ -68,7 +68,10 @@ impl Engine {
     /// Keeps the tag for the trial photos, to be applied later.
     pub fn confirm_tag(&self, tag: TagId) -> AppResult<()> {
         let tag = self.separate_tag(tag)?;
-        Ok(self.context.store.write(|db| rows::confirm(db, tag.id))?)
+        Ok(self.context.store.write(|db| {
+            rows::confirm(db, tag.id)?;
+            undo::forget(db)
+        })?)
     }
 
     /// The built-in questions are asked about every photo anyway, so they cannot be applied.
