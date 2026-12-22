@@ -556,6 +556,15 @@ fn screenshots_are_not_asked_about_tags_for_ordinary_photos() {
         (counts.not_applicable, counts.not_analyzed)
     };
     assert_eq!(counts(), (1, 4));
+
+    // As an earlier version left it. The next start puts it right.
+    app.store
+        .write(|db| Ok(db.execute("DELETE FROM photo_tag WHERE state = 'not_applicable'", [])?))
+        .unwrap();
+    assert_eq!(counts(), (0, 5));
+    potoa_store::Store::open(&app.folder.path().join("potoa.db")).unwrap();
+    assert_eq!(counts(), (1, 4));
+
     app.engine().start_trial(Some(tag)).unwrap();
     app.wait_until_idle();
     assert_eq!(app.models.asked().len() - asked, 4);

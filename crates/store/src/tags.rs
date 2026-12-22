@@ -61,6 +61,23 @@ pub fn rebuild(db: &Transaction<'_>, photos: Photos<'_>) -> StoreResult<()> {
     people::rebuild(db, Photos::Only(&photos))
 }
 
+/// Earlier versions left tags for ordinary photos as not analyzed on screenshots.
+pub(crate) fn rebuild_forgotten(db: &Transaction<'_>) -> StoreResult<()> {
+    let photos: Vec<_> = db
+        .prepare(
+            "SELECT photo_id FROM not_ordinary n
+             WHERE EXISTS (SELECT 1 FROM tag t WHERE t.scope = 'ordinary_photos'
+                 AND NOT EXISTS (SELECT 1 FROM photo_tag p
+                     WHERE p.photo_id = n.photo_id AND p.tag_id = t.id))",
+        )?
+        .query_map([], |row| Ok(PhotoId(row.get(0)?)))?
+        .collect::<Result<_, _>>()?;
+    if photos.is_empty() {
+        return Ok(());
+    }
+    rebuild(db, Photos::Only(&photos))
+}
+
 /// Derives the states of one tag again. The photo kind takes the other tags along where
 /// it changed from or to an ordinary photo.
 pub fn rebuild_tag(db: &Transaction<'_>, tag: TagId, photos: Photos<'_>) -> StoreResult<()> {

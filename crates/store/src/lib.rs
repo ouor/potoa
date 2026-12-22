@@ -95,6 +95,7 @@ impl Store {
             copying: Mutex::default(),
         };
         store.write(tags::add_builtin)?;
+        store.write(tags::rebuild_forgotten)?;
         Ok(store)
     }
 
