@@ -5,7 +5,30 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::photo::PhotoFormat;
+use crate::{
+    ids::{FileId, SaveRunId},
+    photo::PhotoFormat,
+};
+
+const WORK_PREFIX: &str = ".potoa-";
+
+/// Name of a copy or backup that lies next to a photo while it is being saved. `ending`
+/// is "bak" or "tmp.jpg".
+pub fn work_name(run: SaveRunId, file: FileId, ending: &str) -> String {
+    format!("{WORK_PREFIX}{}-{}.{ending}", run.0, file.0)
+}
+
+/// Such a file is never a photo of its own.
+pub fn is_work_name(name: &str) -> bool {
+    name.starts_with(WORK_PREFIX)
+}
+
+/// The photo file that a [`work_name`] belongs to.
+pub fn file_of_work_name(name: &str) -> Option<FileId> {
+    let (_, rest) = name.strip_prefix(WORK_PREFIX)?.split_once('-')?;
+    let (file, _) = rest.split_once('.')?;
+    file.parse().ok().map(FileId)
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -194,6 +217,16 @@ mod tests {
             wanted: &set(wanted),
             google_description,
         })
+    }
+
+    #[test]
+    fn work_files_name_their_photo() {
+        let name = work_name(SaveRunId(12), FileId(345), "tmp.jpg");
+        assert_eq!(name, ".potoa-12-345.tmp.jpg");
+        assert!(is_work_name(&name));
+        assert_eq!(file_of_work_name(&name), Some(FileId(345)));
+        assert_eq!(file_of_work_name(".potoa-notes.txt"), None);
+        assert!(!is_work_name("potoa-12-345.jpg"));
     }
 
     #[test]

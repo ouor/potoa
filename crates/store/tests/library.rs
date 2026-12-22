@@ -3,7 +3,7 @@
 mod common;
 
 use common::{Library, NOW, file, names, open, value};
-use potoa_core::{ErrorCode, ids::PhotoId, search::SearchQuery};
+use potoa_core::{ErrorCode, date::DateSource, ids::PhotoId, search::SearchQuery};
 use potoa_store::{
     library::{self, ProblemStage, SkipReason, Stamp},
     photos, search, tags,
@@ -174,11 +174,17 @@ fn problems_are_kept_with_the_state_of_the_file() {
 fn impossible_dates_do_not_count() {
     let library = open();
     library.add_folder("C:\\p");
-    let mut future = file("C:\\p\\IMG_20230501_101010.jpg", "a");
-    future.metadata.captured = Some("2031-01-01T10:00:00".parse().unwrap());
-    let photo = library.put(future);
-    let date = library.read(|db| photos::get(db, photo)).date.unwrap();
-    assert_eq!(date.source, potoa_core::date::DateSource::FileName);
+    for captured in ["2031-01-01T10:00:00", "2026-12-04", "1899-12-31T23:59:59"] {
+        let mut wrong = file("C:\\p\\IMG_20230501_101010.jpg", captured);
+        wrong.metadata.captured = Some(captured.parse().unwrap());
+        let photo = library.put(wrong);
+        let date = library.read(|db| photos::get(db, photo)).date.unwrap();
+        assert_eq!(date.source, DateSource::FileName, "{captured}");
+    }
+    let mut old = file("C:\\p\\scan.jpg", "scan");
+    old.metadata.captured = Some("1900-01-01".parse().unwrap());
+    let photo = library.put(old);
+    assert!(library.read(|db| photos::get(db, photo)).date.is_some());
 }
 
 #[test]

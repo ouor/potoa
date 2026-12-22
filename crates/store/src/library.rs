@@ -321,7 +321,13 @@ pub fn put_file(db: &Transaction<'_>, file: &ReadFile, names: &NameContext) -> S
     refresh_photo(db, photo, names.now)?;
     if let Some(old) = at_this_path.filter(|old| old.photo != photo) {
         refresh_photo(db, old.photo, names.now)?;
-        replaced(db, &old, photo, file.metadata.captured, is_new_photo)?;
+        let believable = |date: &PartialDate| is_plausible(*date, names.now);
+        let old = OldFile {
+            captured: old.captured.filter(believable),
+            ..old
+        };
+        let captured = file.metadata.captured.filter(believable);
+        replaced(db, &old, photo, captured, is_new_photo)?;
     }
     clear_problem(db, &file.path, ProblemStage::Read)?;
     Ok(Some(photo))
