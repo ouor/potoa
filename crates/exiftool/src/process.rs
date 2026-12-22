@@ -134,6 +134,9 @@ fn until(pipe: &Receiver<Vec<u8>>, mark: &str, deadline: Instant) -> AppResult<V
     }
 }
 
+/// The process died. That says nothing about the photo.
+pub const STOPPED: &str = "exiftool stopped";
+
 fn stopped() -> AppError {
-    AppError::new(ErrorCode::FileCorrupt, "exiftool stopped")
+    AppError::new(ErrorCode::Internal, STOPPED)
 }

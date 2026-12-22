@@ -209,7 +209,7 @@ fn writing_changes_only_our_fields_and_can_be_taken_back() {
         assert_eq!(fs::read(&file).unwrap(), original, "the source was touched");
         if let Err(error) = result {
             println!("{name}: {error}");
-            assert_eq!(error.code, ErrorCode::FormatUnsupported);
+            assert_eq!(error.code, ErrorCode::FormatUnsupported, "{name}: {error}");
             problems.push(Path::new(name).file_name().unwrap().to_owned());
         }
         let _ = fs::remove_file(saved);
@@ -218,6 +218,46 @@ fn writing_changes_only_our_fields_and_can_be_taken_back() {
     // They have two IPTC blocks and ExifTool changes both. Refusing them is right.
     problems.sort();
     assert_eq!(problems, ["AFCP.jpg", "ExifTool.jpg", "FotoStation.jpg"]);
+}
+
+/// Virus scanners open every new file, and then it cannot be replaced for a moment.
+#[test]
+#[ignore = "needs .local"]
+fn a_program_that_holds_new_files_does_no_harm() {
+    use std::{os::windows::fs::OpenOptionsExt, sync::mpsc, thread, time::Duration};
+    const SHARE_READ_AND_WRITE: u32 = 3;
+
+    let copies = Copies::new();
+    let tool = tool();
+    let file = copies.of(&format!("{IMAGES}/IPTC.jpg"));
+    let copy = copies.path("copy.jpg");
+    let fields = korean(PhotoFormat::Jpeg);
+    tool.read_fields(&file).unwrap(); // Starts the process, which is slow.
+    let (finish, finished) = mpsc::channel::<()>();
+    let scanner = thread::spawn({
+        let copy = copy.clone();
+        move || {
+            let open = || {
+                fs::File::options()
+                    .read(true)
+                    .share_mode(SHARE_READ_AND_WRITE)
+                    .open(&copy)
+            };
+            let held = loop {
+                if let Ok(file) = open() {
+                    break file;
+                }
+                thread::sleep(Duration::from_millis(1));
+            };
+            let _ = finished.recv();
+            drop(held);
+        }
+    });
+    let result = tool.write_copy(&file, &copy, &fields);
+    drop(finish);
+    scanner.join().unwrap();
+    result.unwrap();
+    tool.verify_copy(&file, &copy, &fields).unwrap();
 }
 
 #[test]

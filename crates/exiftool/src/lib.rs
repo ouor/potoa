@@ -70,7 +70,11 @@ impl ExifTool {
     fn tags(&self, path: &Path, options: impl IntoIterator<Item = String>) -> AppResult<Tags> {
         fs::File::open(path).map_err(|e| AppError::io(&e))?;
         let arguments = JSON.into_iter().map(str::to_owned).chain(options);
-        let reply = self.run(arguments.chain(file_arguments(path)?).collect())?;
+        let arguments: Vec<_> = arguments.chain(file_arguments(path)?).collect();
+        let reply = match self.run(arguments.clone()) {
+            Err(error) if error.detail == process::STOPPED => self.run(arguments)?,
+            reply => reply?,
+        };
         Tags::parse(&reply.output)
     }
 
@@ -91,14 +95,29 @@ impl ExifTool {
         self.tags(path, options.map(str::to_owned))
     }
 
-    fn write(&self, target: &Path, assignments: Vec<String>) -> AppResult<()> {
+    /// Writes a new file and leaves `source` alone.
+    fn write_new(&self, source: &Path, target: &Path, assignments: Vec<String>) -> AppResult<()> {
+        let [.., name] = file_arguments(target)?;
+        let mut arguments = assignments;
+        // In this option `%` stands for parts of the source's name.
+        arguments.extend(["-o".to_owned(), name.replace('%', "%%")]);
+        arguments.extend(file_arguments(source)?);
+        self.write(arguments, target)
+    }
+
+    /// Creates `target`, or changes it, for which ExifTool swaps two files.
+    fn write_in_place(&self, target: &Path, assignments: Vec<String>) -> AppResult<()> {
         let mut arguments = assignments;
         arguments.push("-overwrite_original".to_owned());
         arguments.extend(file_arguments(target)?);
+        self.write(arguments, target)
+    }
+
+    fn write(&self, arguments: Vec<String>, target: &Path) -> AppResult<()> {
         let reply = self.run(arguments)?;
         let failed = reply.errors.lines().any(|line| line.starts_with("Error"));
         if failed || !target.is_file() {
-            return Err(AppError::new(ErrorCode::FileCorrupt, "exiftool did not write"));
+            return Err(not_written(&reply.errors));
         }
         Ok(())
     }
@@ -119,16 +138,18 @@ impl MetadataTool for ExifTool {
         Ok(self.tags(path, read::field_arguments())?.fields())
     }
 
-    /// ExifTool works on the copy only, because it refuses files whose extension is wrong
-    /// and the caller gives `target` the right one.
     fn write_copy(&self, source: &Path, target: &Path, fields: &WritableFields) -> AppResult<()> {
         let iptc = read::field_arguments().chain(["-IPTC:All".to_owned()]);
         let assignments = write::assignments(&self.tags(source, iptc)?, fields)?;
+        if !assignments.is_empty() && has_same_extension(source, target) {
+            return self.write_new(source, target, assignments);
+        }
         copy_new(source, target)?;
         if assignments.is_empty() {
             return Ok(());
         }
-        self.write(target, assignments)
+        // ExifTool refuses a source whose extension is wrong, but the copy has the right one.
+        self.write_in_place(target, assignments)
     }
 
     fn verify_copy(&self, source: &Path, copy: &Path, fields: &WritableFields) -> AppResult<()> {
@@ -155,7 +176,7 @@ impl MetadataTool for ExifTool {
         if target.exists() {
             return Err(AppError::new(ErrorCode::FileChanged, "the sidecar exists"));
         }
-        self.write(target, write::assignments(&Tags(Default::default()), fields)?)
+        self.write_in_place(target, write::assignments(&Tags(Default::default()), fields)?)
     }
 
     fn raw_preview(&self, path: &Path) -> AppResult<Vec<u8>> {
@@ -181,6 +202,26 @@ impl MetadataTool for ExifTool {
     }
 }
 
+/// Keeps only which step failed: the message itself quotes paths.
+fn not_written(errors: &str) -> AppError {
+    let steps = [
+        "renaming",
+        "opening",
+        "creating",
+        "writing",
+        "reading",
+        "Not a valid",
+    ];
+    match steps.into_iter().find(|step| errors.contains(step)) {
+        // ExifTool swaps files too, and a virus scanner can hold a new file for a moment.
+        Some(step @ "renaming") => AppError::new(ErrorCode::FileInUse, format!("exiftool: {step}")),
+        step => AppError::new(
+            ErrorCode::FileCorrupt,
+            format!("exiftool did not write: {}", step.unwrap_or("unknown")),
+        ),
+    }
+}
+
 /// The options for file names, and the name. A full path cannot look like an option.
 fn file_arguments(path: &Path) -> AppResult<[String; 5]> {
     let full = std::path::absolute(path).map_err(|e| AppError::io(&e))?;
@@ -194,6 +235,18 @@ fn file_arguments(path: &Path) -> AppResult<[String; 5]> {
         "WindowsLongPath=1".to_owned(),
         name.to_owned(),
     ])
+}
+
+fn has_same_extension(a: &Path, b: &Path) -> bool {
+    let extension = |path: &Path| {
+        let extension = path.extension()?.to_str()?.to_lowercase();
+        Some(if extension == "jpeg" {
+            "jpg".to_owned()
+        } else {
+            extension
+        })
+    };
+    extension(a) == extension(b)
 }
 
 /// Copies the content only: attributes like "read-only" would get in the way.
