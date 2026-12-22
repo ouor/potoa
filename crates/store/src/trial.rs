@@ -152,7 +152,7 @@ pub fn states(db: &Transaction<'_>, tag: TagId) -> StoreResult<Vec<(PhotoId, Tag
     Ok(rows.query_map([tag.0], read)?.collect::<Result<_, _>>()?)
 }
 
-/// What the user says about a guess of the model, as one undoable step like in the review.
+/// What the user says about a guess of the model, as one undoable step.
 pub fn judge_guess(
     db: &Transaction<'_>,
     photo: PhotoId,
@@ -173,6 +173,6 @@ pub fn judge_guess(
     };
     tags::rebuild_tag(db, tag.id, Photos::Only(&[photo]))?;
     let before: Vec<_> = before.into_iter().collect();
-    undo::record(db, ChangeKind::Review, before.len(), &before)?;
+    undo::record(db, ChangeKind::Tags, before.len(), &before)?;
     Ok(())
 }

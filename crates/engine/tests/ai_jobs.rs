@@ -501,6 +501,38 @@ fn a_tag_is_made_tried_improved_and_applied() {
 }
 
 #[test]
+fn a_wrong_choice_is_put_on_hold_and_not_asked_again() {
+    let app = App::new(2, FakeModels::default());
+    app.finish_trial();
+    let weather = TagDefinition {
+        name: "날씨".into(),
+        kind: TagKind::Choice,
+        question: "날씨는?".into(),
+        values: ["맑음", "비", "해당 없음"]
+            .map(|label| ValueDefinition {
+                label: label.into(),
+                criterion: label.into(),
+            })
+            .into(),
+        ..bicycle()
+    };
+    let tag = app.create_tag(weather);
+    let unsure = [("맑음", 0.5), ("비", 0.4), ("해당 없음", 0.1)];
+    let unsure = RawAnswer::Choice(unsure.map(|(key, p)| (key.to_owned(), p)).into());
+    app.models.reply([Ok([("tag".to_owned(), unsure)].into())]);
+    let engine = app.engine();
+    engine.start_trial(Some(tag)).unwrap();
+    app.wait_until_idle();
+    let question = engine.list_tag_questions(tag).unwrap().remove(0);
+    engine
+        .answer_tag_question(tag, question, GuessAnswer::Wrong)
+        .unwrap();
+    assert_eq!(app.count("SELECT count(*) FROM review_hold"), 1);
+    assert_eq!(app.count("SELECT count(*) FROM human_answer"), 0);
+    assert!(engine.list_tag_questions(tag).unwrap().is_empty());
+}
+
+#[test]
 fn a_tag_for_a_search_covers_only_the_photos_found_now() {
     let app = App::new(230, FakeModels::default());
     app.finish_trial();
