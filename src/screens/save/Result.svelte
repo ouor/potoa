@@ -48,6 +48,13 @@
     </ul>
   {/if}
 
+  {#if saved && run.longDescriptions > 0}
+    <p class="sub">
+      {count(run.longDescriptions)}개는 설명이 길어서, 일부 프로그램에서는 새 설명이 보이지 않을 수
+      있어요. 태그는 모두 적었어요
+    </p>
+  {/if}
+
   {#if !saved && run.restoreSkipped.length > 0}
     <div>
       <p>{count(run.restoreSkipped.length)}개는 저장한 뒤에 바뀌어서 그대로 뒀어요</p>

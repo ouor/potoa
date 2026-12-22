@@ -1,11 +1,14 @@
 <script lang="ts" generics="File extends BlockedFile">
-  import type { BlockedFile } from "$lib/api";
+  import { commands, type BlockedFile } from "$lib/api";
+  import { attempt } from "$lib/app/library.svelte";
+  import FolderOpen from "@lucide/svelte/icons/folder-open";
   import { hintsFor, reasonText } from "$lib/app/save-words";
   import { count, shortPath } from "$lib/text";
   import { createVirtualizer } from "@tanstack/svelte-virtual";
   import { untrack, type Snippet } from "svelte";
   import Button from "./Button.svelte";
   import Dialog from "./Dialog.svelte";
+  import IconButton from "./IconButton.svelte";
   import LinkButton from "./LinkButton.svelte";
 
   /** Files with the reason for each: the first few, and all of them in a dialog. */
@@ -16,7 +19,7 @@
     /** 0: only the button that opens the dialog. */
     first?: number;
     reason?: (file: File) => string;
-    /** Buttons for each file. */
+    /** More buttons for each file, after the one that shows it in Explorer. */
     actions?: Snippet<[File]>;
   };
   let {
@@ -46,7 +49,7 @@
   <table>
     <thead>
       <tr>
-        <th>{title}</th><th>이유</th>{#if actions}<th></th>{/if}
+        <th>{title}</th><th>이유</th><th></th>
       </tr>
     </thead>
     <tbody>
@@ -54,7 +57,7 @@
         <tr>
           <td title={file.path}>{shortPath(file.path)}</td>
           <td>{reason(file)}</td>
-          {#if actions}<td><div class="buttons">{@render actions(file)}</div></td>{/if}
+          <td>{@render buttons(file)}</td>
         </tr>
       {/each}
     </tbody>
@@ -65,6 +68,22 @@
     {first > 0 ? `${count(files.length - first)}개 더 보기` : "목록 보기"}
   </LinkButton>
 {/if}
+
+{#snippet buttons(file: File)}
+  {const { file: id } = $derived(file)}
+  <div class="buttons">
+    {#if typeof id === "number"}
+      <IconButton
+        icon={FolderOpen}
+        label="탐색기에서 보기"
+        size="s"
+        quiet
+        onclick={() => attempt(commands.showInExplorer(id))}
+      />
+    {/if}
+    {@render actions?.(file)}
+  </div>
+{/snippet}
 
 {#snippet close()}
   <Button onclick={() => (open = false)}>닫기</Button>
@@ -93,7 +112,7 @@
           <div class="row" style:transform="translateY({start}px)">
             <span class="ellipsis" title={file.path}>{file.path}</span>
             <span class="sub">{reason(file)}</span>
-            {#if actions}<div class="buttons">{@render actions(file)}</div>{/if}
+            {@render buttons(file)}
           </div>
         {/if}
       {/each}

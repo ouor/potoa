@@ -49,6 +49,9 @@ function wantedWords(photo: Photo, { humanOnly, includePeople }: SaveOptions): S
   return words;
 }
 
+const tagOf = (word: string) =>
+  TAGS.find((tag) => tag.values.some(({ keyword }) => keyword === word))?.id;
+
 /** What the app wrote into the files of a photo. */
 const written = new Map<Photo, Set<string>>();
 /** Not at once: other files still make up answers. */
@@ -93,7 +96,7 @@ function preview(target: SaveTarget, options: SaveOptions) {
     if (added.length + removed.length === 0) continue;
     const code = problemOf(photo);
     if (code) {
-      blocked.push({ file: null, path: pathOf(photo), code });
+      blocked.push({ file: photo.id, path: pathOf(photo), code });
       continue;
     }
     ready.push(photo);
@@ -110,7 +113,14 @@ function preview(target: SaveTarget, options: SaveOptions) {
     photos: ready.length,
     files: fileCount(ready),
     added: countWords(lists.added),
-    removed: countWords(lists.removed).map((word) => ({ ...word, replacedBy: [] })),
+    removed: countWords(lists.removed).map((word) => ({
+      ...word,
+      replacedBy: countWords(
+        lists.added
+          .filter((_, i) => lists.removed[i]?.includes(word.keyword))
+          .map((words) => words.filter((other) => tagOf(other) === tagOf(word.keyword))),
+      ),
+    })),
     blocked,
     unsure: having("unsure"),
     notAnalyzed: having("notAnalyzed"),
@@ -143,7 +153,7 @@ function newRun(startedAt: number, target: SaveTarget, planned: number, change: 
   return run;
 }
 const files = (paths: string[], code: ErrorCode): BlockedFile[] =>
-  paths.map((path) => ({ file: null, path, code }));
+  paths.map((path, i) => ({ file: i + 1, path, code }));
 
 let runs: SaveRun[] = [];
 /** To take the words back out. */
@@ -218,6 +228,7 @@ function follow(run: SaveRun, restores: boolean, already: number) {
           "fileReadOnly",
         ).concat(files(["D:\\가족사진\\2025\\생일\\IMG_8812.HEIC"], "fileInUse"));
       }
+      if (!restores && run.options.googleDescription) run.longDescriptions = 3;
       end(run.planned - already);
     },
     cancelled: (done) => {

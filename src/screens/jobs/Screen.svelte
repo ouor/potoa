@@ -2,7 +2,6 @@
   import Check from "@lucide/svelte/icons/check";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import Clock from "@lucide/svelte/icons/clock";
-  import FolderOpen from "@lucide/svelte/icons/folder-open";
   import Pause from "@lucide/svelte/icons/pause";
   import Play from "@lucide/svelte/icons/play";
   import X from "@lucide/svelte/icons/x";
@@ -104,7 +103,6 @@
     say(byModel ? "다음에 분석할 때 다시 해 볼게요" : "파일을 다시 읽어 볼게요");
     await Promise.all([load(), library.loadJobs()]);
   }
-  const show = (file: number) => attempt(commands.showInExplorer(file));
   let editing = $state(false);
 </script>
 
@@ -237,16 +235,6 @@
             reason={({ code }) => ERROR_WORDS[code].title}
           >
             {#snippet actions(problem)}
-              {const { file } = $derived(problem)}
-              {#if typeof file === "number"}
-                <IconButton
-                  icon={FolderOpen}
-                  label="탐색기에서 보기"
-                  size="s"
-                  quiet
-                  onclick={() => show(file)}
-                />
-              {/if}
               <Button size="s" onclick={() => retry([problem])}>다시 시도</Button>
             {/snippet}
           </FileList>

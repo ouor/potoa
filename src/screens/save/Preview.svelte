@@ -165,6 +165,12 @@
     await start(next);
   }
 
+  /** ", 대신 바다 12개, 식당 2개" */
+  const instead = (words: KeywordCount[]) =>
+    words.length === 0
+      ? ""
+      : `, 대신 ${words.map(({ keyword, files }) => `${keyword} ${count(files)}개`).join(", ")}`;
+
   const nameList = $derived(
     addedNames.length > 3
       ? `${addedNames
@@ -303,12 +309,13 @@
             <section>
               <h3>뺄 태그</h3>
               {#if preview.removed.length > 0}
-                <p>
-                  {#each preview.removed as { keyword, files }, i (keyword)}
-                    {i > 0 ? ", " : ""}{keyword}
-                    <span class="sub">{count(files)}개</span>
+                <ul>
+                  {#each preview.removed as { keyword, files, replacedBy } (keyword)}
+                    <li>
+                      {keyword} <span class="sub">{count(files)}개{instead(replacedBy)}</span>
+                    </li>
                   {/each}
-                </p>
+                </ul>
                 <p class="sub">전에 이 앱이 적었지만 이제 맞지 않아요</p>
               {:else}<p class="sub">없어요</p>{/if}
             </section>

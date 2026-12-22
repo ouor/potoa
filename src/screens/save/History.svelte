@@ -73,7 +73,11 @@
       {#if run.restoreWaiting > 0}
         <Button onclick={() => saves.restore(run)}>남은 파일 되돌리기</Button>
       {:else}
-        <span class="meta state"><Undo2 size={16} strokeWidth={1.75} />되돌림</span>
+        <span class="meta state">
+          <Undo2 size={16} strokeWidth={1.75} />{run.restoredAt
+            ? `${momentText(run.restoredAt)}에 되돌림`
+            : "되돌림"}
+        </span>
       {/if}
     {:else if run.status === "running" || run.status === "restoring"}
       <span class="meta">{run.status === "running" ? "저장하는 중" : "되돌리는 중"}</span>
