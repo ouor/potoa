@@ -1,16 +1,27 @@
 //! Writing tags into files and taking it back (PRD 4.7, S10). Steps: ARCHITECTURE.md 6.
 
+mod plan;
+pub(crate) mod work;
+
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    sync::{Mutex, MutexGuard, PoisonError},
+};
+
 use potoa_core::{
     AppError, AppResult, ErrorCode,
     ids::{JobId, PhotoId, SavePreviewId, SaveRunId},
     save::SaveOptions,
     search::SearchQuery,
 };
+use potoa_store::save::{self as rows, RunRow, RunStatus, Step};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use specta_typescript::Number;
 
-use crate::Engine;
+use crate::{Engine, jobs::JobKind};
+
+use self::{plan::Plan, work::Scope};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -65,6 +76,8 @@ pub struct SaveRun {
     pub saved: u32,
     pub skipped: Vec<BlockedFile>,
     pub failed: Vec<BlockedFile>,
+    /// JPEGs whose description is too long for IPTC, so that only XMP has the new one.
+    pub long_descriptions: u32,
     pub restored: u32,
     /// Changed by another program, so left as they are.
     pub restore_skipped: Vec<BlockedFile>,
@@ -78,7 +91,7 @@ pub struct SaveRun {
 #[serde(rename_all = "camelCase")]
 pub enum SaveStatus {
     Running,
-    /// The app ended while saving. Ask what to do before anything else.
+    /// The app ended while saving or restoring. Ask what to do before anything else.
     Interrupted,
     Done,
     Restoring,
@@ -93,31 +106,237 @@ pub enum InterruptedChoice {
     Leave,
 }
 
+/// The last preview. Only one is on the screen at a time.
+#[derive(Default)]
+pub(crate) struct LastPreview(Mutex<Option<Shown>>);
+
+#[derive(Clone)]
+struct Shown {
+    id: SavePreviewId,
+    target: SaveTarget,
+    options: SaveOptions,
+    plan: Plan,
+}
+
+impl LastPreview {
+    fn lock(&self) -> MutexGuard<'_, Option<Shown>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 impl Engine {
     /// Reads the files and writes nothing.
-    pub fn preview_save(&self, _target: SaveTarget, _options: SaveOptions) -> AppResult<SavePreview> {
-        Err(AppError::not_implemented("save.preview_save"))
+    pub fn preview_save(&self, target: SaveTarget, options: SaveOptions) -> AppResult<SavePreview> {
+        let plan = plan::make(&self.context, &target, options)?;
+        let mut last = self.context.save_preview.lock();
+        let id = SavePreviewId(last.as_ref().map_or(1, |shown| shown.id.0 + 1));
+        let photos: BTreeSet<_> = plan.files.iter().map(|file| file.photo).collect();
+        let preview = SavePreview {
+            id,
+            photos: photos.len() as u32,
+            files: plan.files.len() as u32,
+            added: count_keywords(plan.files.iter().flat_map(|file| &file.added)),
+            removed: count_keywords(plan.files.iter().flat_map(|file| &file.removed)),
+            blocked: plan.blocked.clone(),
+            unsure: plan.left_out.unsure,
+            not_analyzed: plan.left_out.not_analyzed,
+            human_dates: plan.left_out.human_dates,
+        };
+        *last = Some(Shown {
+            id,
+            target,
+            options,
+            plan,
+        });
+        Ok(preview)
     }
 
-    /// `Stale` when tags changed after the preview.
-    pub fn start_save(&self, _preview: SavePreviewId) -> AppResult<JobId> {
-        Err(AppError::not_implemented("save.start_save"))
+    /// Writes what the preview showed. `Stale` when something changed for one of its files,
+    /// or while another save is not finished.
+    pub fn start_save(&self, preview: SavePreviewId) -> AppResult<JobId> {
+        let store = &self.context.store;
+        let shown = self.context.save_preview.lock().clone();
+        let shown = shown.filter(|shown| shown.id == preview).ok_or_else(changed)?;
+        if shown.plan.files.is_empty() {
+            return Err(AppError::invalid("preview", "nothing to save"));
+        }
+        if self.runs()?.iter().any(|run| is_open(run.status)) {
+            return Err(changed());
+        }
+        // A running analysis may add files meanwhile. They wait for the next save.
+        let now = plan::make(&self.context, &shown.target, shown.options)?.files;
+        let now: HashMap<_, _> = now.iter().map(|file| (file.file, file)).collect();
+        if shown
+            .plan
+            .files
+            .iter()
+            .any(|file| now.get(&file.file) != Some(&file))
+        {
+            return Err(changed());
+        }
+        let files = shown.plan.files.into_iter();
+        let files: Vec<_> = files.map(|file| (file.file, file.path, file.after)).collect();
+        let target = serde_json::to_string(&shown.target)
+            .map_err(|_| AppError::new(ErrorCode::Internal, "target as JSON"))?;
+        let run = store.write(|db| rows::start(db, shown.options, &target, &files))?;
+        *self.context.save_preview.lock() = None;
+        self.start_job(JobKind::Save, &Scope { run }, None)
+            .inspect_err(|_| {
+                let _ = store.write(|db| rows::discard(db, run));
+            })
     }
 
-    pub fn retry_save(&self, _run: SaveRunId) -> AppResult<JobId> {
-        Err(AppError::not_implemented("save.retry_save"))
+    /// Tries the files again that failed, were skipped or were not reached. Only for the
+    /// newest run: an older one would undo what came after it.
+    pub fn retry_save(&self, run: SaveRunId) -> AppResult<JobId> {
+        let newest = self.runs()?.into_iter().next().ok_or_else(changed)?;
+        if newest.id != run || newest.status != RunStatus::Done {
+            return Err(changed());
+        }
+        self.context.store.write(|db| {
+            rows::plan_again(db, run)?;
+            rows::set_status(db, run, RunStatus::Running)
+        })?;
+        self.start_or_end(JobKind::Save, run)
     }
 
     /// Newest first.
     pub fn list_save_runs(&self) -> AppResult<Vec<SaveRun>> {
-        Err(AppError::not_implemented("save.list_save_runs"))
+        let runs = self.runs()?;
+        let restorable = restorable(&runs);
+        runs.into_iter()
+            .map(|run| {
+                let can_restore = Some(run.id) == restorable;
+                describe(run, can_restore)
+            })
+            .collect()
     }
 
-    pub fn restore_save(&self, _run: SaveRunId) -> AppResult<JobId> {
-        Err(AppError::not_implemented("save.restore_save"))
+    /// For the run with `can_restore`, and for restored ones with files still waiting.
+    pub fn restore_save(&self, run: SaveRunId) -> AppResult<JobId> {
+        let runs = self.runs()?;
+        let is_waiting =
+            |row: &RunRow| row.id == run && row.status == RunStatus::Restored && row.in_effect > 0;
+        let is_busy = runs.iter().any(|row| is_open(row.status));
+        if is_busy || restorable(&runs) != Some(run) && !runs.iter().any(is_waiting) {
+            return Err(changed());
+        }
+        let store = &self.context.store;
+        store.write(|db| rows::set_status(db, run, RunStatus::Restoring))?;
+        self.start_or_end(JobKind::Restore, run)
     }
 
-    pub fn resolve_interrupted_save(&self, _run: SaveRunId, _choice: InterruptedChoice) -> AppResult<()> {
-        Err(AppError::not_implemented("save.resolve_interrupted_save"))
+    pub fn resolve_interrupted_save(&self, run: SaveRunId, choice: InterruptedChoice) -> AppResult<()> {
+        let runs = self.runs()?;
+        let status = runs.iter().find(|row| row.id == run).map(|row| row.status);
+        let kind = match status {
+            Some(RunStatus::Interrupted) => JobKind::Save,
+            Some(RunStatus::RestoreInterrupted) => JobKind::Restore,
+            _ => return Err(changed()),
+        };
+        if choice == InterruptedChoice::Continue {
+            // The interrupted job has the same scope and goes on.
+            return self.start_job(kind, &Scope { run }, None).map(drop);
+        }
+        let store = &self.context.store;
+        if let Some(job) = store.read(|db| rows::open_job(db, run))? {
+            self.cancel_job(job)?;
+        }
+        store.write(|db| rows::set_status(db, run, RunStatus::Done))?;
+        // Nothing was written yet: nothing to take back.
+        if choice == InterruptedChoice::Restore && restorable(&self.runs()?) == Some(run) {
+            self.restore_save(run)?;
+        }
+        Ok(())
+    }
+
+    fn runs(&self) -> AppResult<Vec<RunRow>> {
+        Ok(self.context.store.write(|db| {
+            rows::end_cancelled(db)?;
+            rows::runs(db)
+        })?)
+    }
+
+    fn start_or_end(&self, kind: JobKind, run: SaveRunId) -> AppResult<JobId> {
+        self.start_job(kind, &Scope { run }, None).inspect_err(|_| {
+            let _ = self
+                .context
+                .store
+                .write(|db| rows::set_status(db, run, RunStatus::Done));
+        })
     }
 }
+
+fn changed() -> AppError {
+    AppError::new(ErrorCode::Stale, "the save changed")
+}
+
+fn is_open(status: RunStatus) -> bool {
+    !matches!(status, RunStatus::Done | RunStatus::Restored)
+}
+
+/// The newest run with something in the files, unless it is still being worked on.
+fn restorable(runs: &[RunRow]) -> Option<SaveRunId> {
+    let newest = runs
+        .iter()
+        .find(|run| is_open(run.status) || run.status == RunStatus::Done && run.in_effect > 0)?;
+    (newest.status == RunStatus::Done).then_some(newest.id)
+}
+
+fn describe(run: RunRow, can_restore: bool) -> AppResult<SaveRun> {
+    let problems = |wanted: fn(Step) -> bool| -> Vec<BlockedFile> {
+        let fitting = run.problems.iter().filter(|problem| wanted(problem.step));
+        fitting
+            .map(|problem| BlockedFile {
+                path: problem.path.clone(),
+                code: problem.code,
+            })
+            .collect()
+    };
+    Ok(SaveRun {
+        id: run.id,
+        started_at: run.started_at,
+        options: run.options,
+        target: serde_json::from_str(&run.target)
+            .map_err(|_| AppError::new(ErrorCode::Internal, "stored target"))?,
+        status: match run.status {
+            RunStatus::Running => SaveStatus::Running,
+            RunStatus::Interrupted | RunStatus::RestoreInterrupted => SaveStatus::Interrupted,
+            RunStatus::Done => SaveStatus::Done,
+            RunStatus::Restoring => SaveStatus::Restoring,
+            RunStatus::Restored => SaveStatus::Restored,
+        },
+        planned: run.planned,
+        saved: run.saved,
+        skipped: problems(|step| step == Step::Skipped),
+        failed: problems(|step| matches!(step, Step::Failed | Step::Replacing)),
+        long_descriptions: run.captions_too_long,
+        restored: run.restored,
+        restore_skipped: problems(|step| step == Step::RestoreSkipped),
+        restore_waiting: match run.status {
+            RunStatus::Restoring | RunStatus::RestoreInterrupted | RunStatus::Restored => run.in_effect,
+            _ => 0,
+        },
+        can_restore,
+    })
+}
+
+/// Most used first.
+fn count_keywords<'a>(words: impl Iterator<Item = &'a String>) -> Vec<KeywordCount> {
+    let mut counts = BTreeMap::new();
+    for word in words {
+        *counts.entry(word).or_insert(0) += 1;
+    }
+    let mut counts: Vec<_> = counts
+        .into_iter()
+        .map(|(keyword, files)| KeywordCount {
+            keyword: keyword.clone(),
+            files,
+        })
+        .collect();
+    counts.sort_by_key(|count| std::cmp::Reverse(count.files));
+    counts
+}
+
+#[cfg(test)]
+mod tests;

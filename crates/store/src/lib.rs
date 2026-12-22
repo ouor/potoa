@@ -14,6 +14,7 @@ pub mod people;
 pub mod photos;
 pub mod pictures;
 pub mod review;
+pub mod save;
 pub mod search;
 pub mod settings;
 pub mod tags;

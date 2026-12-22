@@ -64,6 +64,7 @@ pub(crate) struct Context {
     pub ports: Ports,
     pub events: Arc<dyn EventSink>,
     pub downloads: models::Downloads,
+    pub save_preview: save::LastPreview,
     /// Small pictures. May be deleted at any time.
     pub cache: PathBuf,
     pub models: Models,
@@ -87,9 +88,13 @@ impl Engine {
             ports,
             events,
             downloads: models::Downloads::default(),
+            save_preview: save::LastPreview::default(),
             cache,
             models,
         });
+        // First of all: until then a photo may exist only under its backup name, and a scan
+        // would think it is gone.
+        save::work::recover(&context)?;
         let jobs = Scheduler::new(context.clone())?;
         Ok(Self { context, jobs })
     }

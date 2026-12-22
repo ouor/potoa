@@ -7,11 +7,14 @@ use potoa_core::{
     date::{DatePrecision, PartialDate, PhotoDate, is_plausible},
     ids::{ClusterId, FaceId, FileId, PersonId, PhotoId, TagId, ValueId},
     photo::PhotoFormat,
+    save::{SaveInput, plan},
     search::PersonState,
     tag::TagState,
 };
 use potoa_store::{
+    StoreResult, Transaction,
     photos::{self, FileRow},
+    save::{last_saves, wanted_words},
     tags, undo,
 };
 use serde::{Deserialize, Serialize};
@@ -91,7 +94,7 @@ pub struct PhotoFile {
 pub enum FileSaveState {
     NotSaved,
     Saved,
-    /// Tags changed in the app since the last save.
+    /// Saving again, with the same choices as last time, would change the file.
     ChangedSince,
 }
 
@@ -155,7 +158,7 @@ impl Engine {
                 faces: faces.collect(),
                 people: people.into_iter().map(describe_person).collect(),
                 unsure_people: unsure.into_iter().map(describe_person).collect(),
-                files: photos::files(db, photo)?.into_iter().map(describe_file).collect(),
+                files: describe_files(db, photo, row.format)?,
             })
         })
     }
@@ -238,18 +241,37 @@ impl Engine {
     }
 }
 
-fn describe_file(row: FileRow) -> PhotoFile {
-    let written: BTreeSet<String> = row.written.into_iter().collect();
-    let original_keywords = row.fields.keywords().difference(&written).cloned().collect();
-    PhotoFile {
-        id: row.id,
-        path: row.path,
-        available: row.present && row.connected,
-        saved: if written.is_empty() {
-            FileSaveState::NotSaved
-        } else {
-            FileSaveState::Saved
-        },
-        original_keywords,
-    }
+fn describe_files(db: &Transaction<'_>, photo: PhotoId, format: PhotoFormat) -> StoreResult<Vec<PhotoFile>> {
+    let mut saves = last_saves(db, photo)?;
+    let describe = |row: FileRow| {
+        let written: BTreeSet<String> = row.written.into_iter().collect();
+        let mut saved = FileSaveState::NotSaved;
+        if !written.is_empty() {
+            saved = FileSaveState::Saved;
+            if let Some((options, after)) = saves.remove(&row.id) {
+                // The row of a RAW describes the RAW, not the sidecar with the words.
+                let is_raw = format == PhotoFormat::Raw;
+                let current = if is_raw { &after.fields } else { &row.fields };
+                let wanted = wanted_words(db, &[photo], options)?.remove(&photo);
+                let next = plan(&SaveInput {
+                    format,
+                    current,
+                    written_by_app: &written,
+                    wanted: &wanted.unwrap_or_default(),
+                    google_description: options.google_description,
+                });
+                if next.is_some() {
+                    saved = FileSaveState::ChangedSince;
+                }
+            }
+        }
+        Ok(PhotoFile {
+            id: row.id,
+            path: row.path,
+            available: row.present && row.connected,
+            saved,
+            original_keywords: row.fields.keywords().difference(&written).cloned().collect(),
+        })
+    };
+    photos::files(db, photo)?.into_iter().map(describe).collect()
 }

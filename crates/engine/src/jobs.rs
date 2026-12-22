@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use specta::Type;
 
 use self::{faces::FindFaces, tagging::Tagging};
-use crate::{Context, Engine, import::Import, trial::is_ready};
+use crate::{Context, Engine, import::Import, save::work::FileWork, trial::is_ready};
 
 pub(crate) use models::Models;
 pub(crate) use scheduler::Scheduler;
@@ -71,8 +71,7 @@ pub(crate) fn open(
         JobKind::Import => Ok(Box::new(Import::new(context.clone(), read_scope(scope)?))),
         JobKind::Trial | JobKind::Tags => Ok(Box::new(Tagging::open(context.clone(), job, kind, scope)?)),
         JobKind::Faces => Ok(Box::new(FindFaces::open(context.clone(), job)?)),
-        JobKind::Save => Err(AppError::not_implemented("jobs.save")),
-        JobKind::Restore => Err(AppError::not_implemented("jobs.restore")),
+        JobKind::Save | JobKind::Restore => Ok(Box::new(FileWork::open(context, kind, read_scope(scope)?)?)),
     }
 }
 

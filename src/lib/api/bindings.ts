@@ -320,7 +320,7 @@ export type FaceTarget = { type: "newGroup" } | { type: "person"; id: PersonId }
 export type FileId = number;
 
 export type FileSaveState = "notSaved" | "saved" | 
-/**  Tags changed in the app since the last save. */
+/**  Saving again, with the same choices as last time, would change the file. */
 "changedSince";
 
 export type Folder = {
@@ -648,6 +648,8 @@ export type SaveRun = {
 	saved: number,
 	skipped: BlockedFile[],
 	failed: BlockedFile[],
+	/**  JPEGs whose description is too long for IPTC, so that only XMP has the new one. */
+	longDescriptions: number,
 	restored: number,
 	/**  Changed by another program, so left as they are. */
 	restoreSkipped: BlockedFile[],
@@ -660,7 +662,7 @@ export type SaveRun = {
 export type SaveRunId = number;
 
 export type SaveStatus = "running" | 
-/**  The app ended while saving. Ask what to do before anything else. */
+/**  The app ended while saving or restoring. Ask what to do before anything else. */
 "interrupted" | "done" | "restoring" | "restored";
 
 export type SaveTarget = { type: "allChanges" } | { type: "search"; query: SearchQuery } | { type: "photos"; photos: PhotoId[] };
