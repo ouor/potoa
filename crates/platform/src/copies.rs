@@ -15,10 +15,13 @@ use std::{
 use potoa_core::{
     AppError, AppResult, ErrorCode,
     copy::{is_plain_name, is_unfinished},
-    ports::{CopyError, CopyFiles, CopyFolder, FileStat, FileSystem},
+    ports::{CopyError, CopyFiles, CopyFolder, FileStat, FileSystem, SyncService},
 };
 use windows_sys::Win32::{
     Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS},
+    Storage::CloudFilters::{
+        CF_SYNC_ROOT_INFO_PROVIDER, CF_SYNC_ROOT_PROVIDER_INFO, CfGetSyncRootInfoByPath,
+    },
     Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_NO_RECALL,
         FILE_FLAG_SEQUENTIAL_SCAN, FILE_SHARE_DELETE, FILE_SHARE_READ, GetFileInformationByHandle,
@@ -27,7 +30,7 @@ use windows_sys::Win32::{
     UI::Shell::{FOLDERID_Desktop, SHGetKnownFolderPath},
 };
 
-use crate::files::{WindowsFiles, is_in_the_cloud, move_new, open_folder, read_all, sha256};
+use crate::files::{WindowsFiles, is_in_the_cloud, move_new, open_folder, read_all, sha256, wide};
 
 impl CopyFiles for WindowsFiles {
     fn stat(&self, path: &Path) -> AppResult<FileStat> {
@@ -53,6 +56,15 @@ impl CopyFiles for WindowsFiles {
         // SAFETY: the caller frees it, also after an error. Null is fine.
         unsafe { CoTaskMemFree(text.cast()) };
         path
+    }
+
+    fn sync_service(&self, folder: &Path) -> Option<SyncService> {
+        // Also the end of a link: the place where the copies really land.
+        let nearest = folder
+            .ancestors()
+            .find_map(|folder| fs::canonicalize(folder).ok())?;
+        let name = sync_root(&nearest).ok()?;
+        Some(SyncService { name })
     }
 
     fn is_inside(&self, folder: &Path, others: &[PathBuf]) -> AppResult<bool> {
@@ -165,6 +177,35 @@ impl CopyFolder for Folder {
             _ => Ok(()),
         }
     }
+}
+
+/// The name of the service that has registered `folder` or a parent of it with Windows. An
+/// error is what Windows answers otherwise. Reads nothing in the folder.
+fn sync_root(folder: &Path) -> Result<Option<String>, i32> {
+    let path = wide(folder).map_err(|_| 0)?;
+    let mut found = CF_SYNC_ROOT_PROVIDER_INFO::default();
+    // SAFETY: a NUL-terminated string and a buffer of the size and kind that belongs to the
+    // question. The length of the answer may be null.
+    let result = unsafe {
+        CfGetSyncRootInfoByPath(
+            path.as_ptr(),
+            CF_SYNC_ROOT_INFO_PROVIDER,
+            (&raw mut found).cast(),
+            size_of::<CF_SYNC_ROOT_PROVIDER_INFO>() as u32,
+            ptr::null_mut(),
+        )
+    };
+    if result < 0 {
+        return Err(result);
+    }
+    Ok(service_name(&found.ProviderName))
+}
+
+/// Text in a field of a fixed size, which ends at the first zero.
+fn service_name(field: &[u16]) -> Option<String> {
+    let text = String::from_utf16_lossy(field.split(|&unit| unit == 0).next()?);
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
 fn not_ours() -> AppError {
@@ -321,6 +362,27 @@ mod tests {
         folder.copy_in(&photo, TEMP).unwrap();
         let copy = fs::metadata(root.path().join(TEMP)).unwrap();
         assert_eq!((copy.created().unwrap(), copy.modified().unwrap()), (old, old));
+    }
+
+    #[test]
+    fn a_folder_that_no_service_registered_is_not_known_to_be_uploaded() {
+        let root = tempfile::tempdir().unwrap();
+        for folder in [
+            root.path(),
+            &root.path().join("not/there"),
+            Path::new(r"Q:\not\there"),
+        ] {
+            assert_eq!(WindowsFiles.sync_service(folder), None);
+        }
+        // "Not under a sync root", or "invalid function" on a drive without any. Not "not
+        // found": Windows understands the form of the path.
+        let real = fs::canonicalize(root.path()).unwrap();
+        let error = sync_root(&real).unwrap_err() as u32;
+        assert!([0x8007_0186, 0x8007_0001].contains(&error), "{error:x}");
+        assert_eq!(sync_root(&real.join("none")).unwrap_err() as u32, 0x8007_0002);
+        let field = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0; 4]).collect() };
+        assert_eq!(service_name(&field("OneDrive")).as_deref(), Some("OneDrive"));
+        assert_eq!(service_name(&field(" ")), None);
     }
 
     #[test]

@@ -158,6 +158,7 @@ export const COPY_SCENES = {
   readonly: { label: "쓸 수 없는 폴더" },
   library: { label: "등록한 폴더 안" },
   full: { label: "복사할 공간 부족" },
+  synced: { label: "OneDrive 안" },
 };
 
 const address = new URLSearchParams(globalThis.location?.search ?? "");

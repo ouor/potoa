@@ -15,7 +15,7 @@ use std::{
 
 use potoa_core::{
     date::PartialDate,
-    ports::{CopyError, CopyFiles, CopyFolder, FileStat, FileSystem},
+    ports::{CopyError, CopyFiles, CopyFolder, FileStat, FileSystem, SyncService},
     search::{DateCondition, UnsureMode},
 };
 use potoa_platform::WindowsFiles;
@@ -39,6 +39,7 @@ type Hook = dyn Fn(&str, &Path, &str) -> AppResult<()> + Send + Sync;
 struct Disturbed {
     hook: Arc<Hook>,
     free: Option<u64>,
+    service: Option<SyncService>,
 }
 
 impl CopyFiles for Disturbed {
@@ -51,6 +52,9 @@ impl CopyFiles for Disturbed {
     }
     fn desktop(&self) -> Option<PathBuf> {
         None
+    }
+    fn sync_service(&self, _: &Path) -> Option<SyncService> {
+        self.service.clone()
     }
     fn is_inside(&self, folder: &Path, others: &[PathBuf]) -> AppResult<bool> {
         WindowsFiles.is_inside(folder, others)
@@ -107,6 +111,7 @@ fn disturbed(hook: impl Fn(&str, &Path, &str) -> AppResult<()> + Send + Sync + '
     Disturbed {
         hook: Arc::new(hook),
         free: None,
+        service: None,
     }
 }
 
@@ -347,6 +352,27 @@ fn a_folder_that_is_there_is_never_used() {
     let next = library.engine.preview_copy(library.chosen(), None, None).unwrap();
     assert_eq!(Path::new(&next.place), library.out());
     assert_eq!(next.name, format!("포토아 사진 {}", now().date()));
+}
+
+#[test]
+fn a_folder_that_is_uploaded_says_so_and_still_takes_copies() {
+    let root = tempfile::tempdir().unwrap();
+    for (n, name) in [Some("OneDrive".to_owned()), None].into_iter().enumerate() {
+        let root = root.path().join(n.to_string());
+        let synced = Disturbed {
+            service: Some(SyncService { name: name.clone() }),
+            ..disturbed(|_, _, _| Ok(()))
+        };
+        let library = Library::new(&root, ports(synced), &["a.jpg"]);
+        let preview = library.preview("new");
+        assert_eq!(preview.uploads, Some(CopyUploads { service: name }));
+        assert_eq!(preview.problem, None);
+        library.engine.start_copy(preview.id).unwrap();
+        library.wait("finished", |library| !library.run().is_open);
+        assert_eq!(library.run().copied, 1);
+    }
+    let library = Library::open(&root.path().join("0"), calm());
+    assert_eq!(library.preview("new").uploads, None);
 }
 
 #[test]

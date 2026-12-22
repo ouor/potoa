@@ -13,7 +13,7 @@
   import TextField from "$lib/ui/TextField.svelte";
   import { onDestroy, onMount } from "svelte";
   import { copies } from "../copies.svelte";
-  import { placeProblem } from "../copy-words";
+  import { placeProblem, uploadWords } from "../copy-words";
   import { attempt } from "../library.svelte";
   import LoadProblem from "../LoadProblem.svelte";
 
@@ -69,6 +69,7 @@
   }
 
   const problem = $derived(refused ?? preview?.problem ?? null);
+  const uploads = $derived(preview && uploadWords(preview));
   const name = $derived(typed ?? preview?.name ?? "");
   const renamed = $derived(typed !== null && preview !== null && preview.name !== typed.trim());
 
@@ -124,6 +125,8 @@
     {#if problem && preview}
       {const words = $derived(placeProblem(problem, preview))}
       <Notice tone="danger" title={words.title} text={words.text} />
+    {:else if uploads}
+      <Notice title={uploads.title} text={uploads.text} />
     {/if}
 
     <TextField

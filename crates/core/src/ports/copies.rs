@@ -11,6 +11,10 @@ pub trait CopyFiles: Send + Sync {
     fn free_space(&self, folder: &Path) -> AppResult<u64>;
     /// `None` when Windows does not tell.
     fn desktop(&self) -> Option<PathBuf>;
+    /// Who uploads what is put into `folder`, as far as Windows knows. For one that is not
+    /// there, its nearest parent counts. `None` is no promise: some services upload without
+    /// telling Windows.
+    fn sync_service(&self, folder: &Path) -> Option<SyncService>;
     /// Whether `folder` is one of `others` or inside one, wherever links, other names of a
     /// drive and the like may lead. `folder` has to exist; `others` may be out of reach.
     fn is_inside(&self, folder: &Path, others: &[PathBuf]) -> AppResult<bool>;
@@ -19,6 +23,12 @@ pub trait CopyFiles: Send + Sync {
     fn show_folder(&self, folder: &Path) -> AppResult<()>;
     /// `None`: it is not there.
     fn open_folder(&self, folder: &Path) -> AppResult<Option<Box<dyn CopyFolder>>>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncService {
+    /// "OneDrive". `None`: it has not told its name.
+    pub name: Option<String>,
 }
 
 /// A folder the app made for copies. All names are plain names in it.

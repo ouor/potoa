@@ -53,9 +53,19 @@ pub struct CopyPreview {
     /// `None` when that cannot be told now.
     #[specta(type = Option<Number>)]
     pub free_bytes: Option<u64>,
+    /// What is copied there goes to the internet by itself. That is no `problem`, but the user
+    /// should know. `None`: not that Windows knows of, which is no promise.
+    pub uploads: Option<CopyUploads>,
     /// Why it cannot start: `folderInLibrary`, `folderDisconnected`, `folderReadOnly` or
     /// `diskFull`.
     pub problem: Option<ErrorCode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CopyUploads {
+    /// "OneDrive", as the service calls itself.
+    pub service: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -137,6 +147,7 @@ impl Engine {
         let problem = refuse_library(&self.context, &place)
             .err()
             .map(|error| error.code);
+        let service = self.context.ports.copies.sync_service(&place);
         let mut last = self.context.copy_preview.lock();
         let id = CopyPreviewId(last.as_ref().map_or(1, |shown| shown.id.0 + 1));
         let is_free = |name: &String| place.join(name).symlink_metadata().is_err();
@@ -148,6 +159,9 @@ impl Engine {
             place: shown_place.to_owned(),
             name: names(&name).find(is_free).unwrap_or_default(),
             free_bytes: room.free,
+            uploads: service.map(|service| CopyUploads {
+                service: service.name,
+            }),
             problem: problem.or(room.missing.map(|_| ErrorCode::DiskFull)),
         };
         *last = Some(Shown {

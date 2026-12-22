@@ -150,7 +150,7 @@ pub(crate) fn move_new(from: &Path, to: &Path) -> AppResult<io::Result<()>> {
 }
 
 /// `\\?\` form, so paths over 260 characters work without a system setting.
-fn wide(path: &Path) -> AppResult<Vec<u16>> {
+pub(crate) fn wide(path: &Path) -> AppResult<Vec<u16>> {
     let full = std::path::absolute(path).map_err(|e| AppError::io(&e))?;
     let text: Vec<u16> = full.as_os_str().encode_wide().collect();
     if text.contains(&0) {

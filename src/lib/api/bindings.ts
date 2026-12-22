@@ -281,6 +281,11 @@ export type CopyPreview = {
 	/**  `None` when that cannot be told now. */
 	freeBytes?: number | null,
 	/**
+	 *  What is copied there goes to the internet by itself. That is no `problem`, but the user
+	 *  should know. `None`: not that Windows knows of, which is no promise.
+	 */
+	uploads?: CopyUploads | null,
+	/**
 	 *  Why it cannot start: `folderInLibrary`, `folderDisconnected`, `folderReadOnly` or
 	 *  `diskFull`.
 	 */
@@ -313,6 +318,11 @@ export type CopyTarget = {
 	query: SearchQuery,
 	/**  Only these. `None`: every photo the query shows, which needs a condition then. */
 	photos?: PhotoId[] | null,
+};
+
+export type CopyUploads = {
+	/**  "OneDrive", as the service calls itself. */
+	service?: string | null,
 };
 
 /**

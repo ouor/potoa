@@ -81,6 +81,7 @@ export const copyAnswers: Answers = {
       place,
       name: fresh,
       freeBytes: free,
+      uploads: copyScene === "synced" && place === DESKTOP ? { service: "OneDrive" } : null,
       problem: inside ? "folderInLibrary" : bytes > free ? "diskFull" : null,
     });
   },

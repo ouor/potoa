@@ -73,6 +73,17 @@ export function placeProblem(code: ErrorCode, { bytes, freeBytes }: CopyPreview)
   return PLACES[code] ?? { title, text: help };
 }
 
+/** Nothing is said for `null`: not every service tells Windows what it uploads. */
+export function uploadWords({ uploads }: CopyPreview): Words | null {
+  if (!uploads) return null;
+  return {
+    title: uploads.service
+      ? `이 폴더는 ${uploads.service}에 있어요`
+      : "이 폴더는 인터넷 저장소와 이어져 있어요",
+    text: "복사한 사진이 인터넷에 올라갈 수 있어요",
+  };
+}
+
 const STOPS: Partial<Record<ErrorCode, Words>> = {
   folderDisconnected: {
     title: "복사할 폴더를 찾을 수 없어요",

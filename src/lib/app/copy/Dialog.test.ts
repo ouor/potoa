@@ -34,6 +34,22 @@ test("a folder that takes no files is explained in place, and another one can be
   expect(refuse).toHaveBeenCalledTimes(2);
 });
 
+test("a folder that is uploaded says so and still takes the copies", async () => {
+  const real = commands.previewCopy;
+  vi.spyOn(commands, "previewCopy").mockImplementation(async (...asked) => {
+    const answer = await real(...asked);
+    const uploads = asked[1] === null ? { service: "OneDrive" } : null;
+    return answer.status === "ok" ? { ...answer, data: { ...answer.data, uploads } } : answer;
+  });
+  const start = await open();
+  screen.getByText("이 폴더는 OneDrive에 있어요");
+  expect(start.disabled).toBe(false);
+  await fireEvent.click(screen.getByRole("button", { name: "다른 곳 고르기" }));
+  await vi.waitFor(() => {
+    expect(screen.queryByText("이 폴더는 OneDrive에 있어요")).toBeNull();
+  });
+});
+
 test("Enter right after typing copies under the name just typed", async () => {
   const start = await open();
   const previews = vi.spyOn(commands, "previewCopy");
