@@ -98,6 +98,7 @@ function suggestions(text: string, query: SearchQuery): Suggestion[] {
 
 function detail(photo: Photo): PhotoDetail {
   const people = [...photo.people].filter(([, state]) => state !== "unsure");
+  const unsurePeople = [...photo.people].filter(([, state]) => state === "unsure");
   return {
     id: photo.id,
     format: photo.file.endsWith("HEIC") ? "heic" : "jpeg",
@@ -130,6 +131,11 @@ function detail(photo: Photo): PhotoDetail {
       id,
       name: PEOPLE.get(id) ?? "",
       confirmed: state === "yes",
+    })),
+    unsurePeople: unsurePeople.map(([id]) => ({
+      id,
+      name: PEOPLE.get(id) ?? "",
+      confirmed: false,
     })),
     files: [
       {
@@ -210,11 +216,25 @@ export const photoAnswers: Answers = {
       if (present === false) photo.people.delete(person);
       else photo.people.set(person, present ? "yes" : "auto");
     }),
+  replacePerson: (ids, from, to) => {
+    const targets = find(ids).filter((photo) => photo.people.has(from));
+    return changed("people", targets, (photo) => {
+      photo.people.delete(from);
+      photo.people.set(to, "yes");
+    });
+  },
   describeDates: (ids) => {
     const chosen = find(ids);
+    const captured = chosen
+      .map(dateOf)
+      .filter((date) => date?.source === "capture")
+      .map((date) => date?.value ?? "")
+      .sort();
+    const [first, last] = [captured[0], captured.at(-1)];
     return ok({
       sources: countSources(chosen),
       undated: chosen.filter((p) => !dateOf(p)).length,
+      captured: first && last ? { first, last } : null,
     });
   },
   setDates: (ids, value, includeCaptured) => {

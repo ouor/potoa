@@ -28,6 +28,7 @@ export const commands = {
 	getPhoto: (photo: PhotoId, options?: InvokeOptions) => typedError<PhotoDetail, AppError>(__TAURI_INVOKE("get_photo", { photo }, options)),
 	setTagValue: (photos: PhotoId[], tag: TagId, value: ValueId | null, options?: InvokeOptions) => typedError<Change, AppError>(__TAURI_INVOKE("set_tag_value", { photos, tag, value }, options)),
 	setPerson: (photos: PhotoId[], person: PersonId, present: boolean | null, options?: InvokeOptions) => typedError<Change, AppError>(__TAURI_INVOKE("set_person", { photos, person, present }, options)),
+	replacePerson: (photos: PhotoId[], from: PersonId, to: PersonId, options?: InvokeOptions) => typedError<Change, AppError>(__TAURI_INVOKE("replace_person", { photos, from, to }, options)),
 	describeDates: (photos: PhotoId[], options?: InvokeOptions) => typedError<DateSelection, AppError>(__TAURI_INVOKE("describe_dates", { photos }, options)),
 	setDates: (photos: PhotoId[], date: string, includeCaptured: boolean, options?: InvokeOptions) => typedError<Change, AppError>(__TAURI_INVOKE("set_dates", { photos, date, includeCaptured }, options)),
 	clearDates: (photos: PhotoId[], options?: InvokeOptions) => typedError<Change, AppError>(__TAURI_INVOKE("clear_dates", { photos }, options)),
@@ -224,10 +225,17 @@ export type DateCondition =
 /**  Photos known by this year alone. */
 { type: "monthUnknown"; year: number } | { type: "unknown" };
 
+export type DateRange = {
+	first: string,
+	last: string,
+};
+
 /**  Asked before dates are set, to word the dialog (DESIGN 4.3). */
 export type DateSelection = {
 	sources: SourceCount[],
 	undated: number,
+	/**  First and last capture date among them, for "이 사진의 촬영일은 ...". */
+	captured?: DateRange | null,
 };
 
 /**  Where a date came from. Never call `Post` a capture date. */
@@ -237,6 +245,11 @@ export type DateSpan = {
 	from: PhotoDate,
 	to: string,
 };
+
+/**  One condition of the query that a photo fits only perhaps. */
+export type Doubt = { type: "tag"; id: TagId; 
+/**  The best guess is "모르겠음", so the photo could be anything. */
+saysUnknown: boolean } | { type: "person"; id: PersonId };
 
 export type DraftOutcome = { type: "draft"; definition: TagDefinition } | 
 /**  Another feature fits better. The user can insist. */
@@ -461,6 +474,8 @@ export type PhotoDetail = {
 	tags: PhotoTag[],
 	faces: PhotoFace[],
 	people: PhotoPerson[],
+	/**  "아마 첫째". `set_person` confirms or rejects them. */
+	unsurePeople: PhotoPerson[],
 	files: PhotoFile[],
 };
 
@@ -651,10 +666,17 @@ export type SearchResult = {
 	photos: PhotoId[],
 	/**  Width divided by height, upright. Same order as `photos`. */
 	ratios: number[],
+	/**
+	 *  Dates as numbers, in the same order: 20230501, 20230500 without a day, 20230000
+	 *  without a month, 0 for unknown.
+	 */
+	days: number[],
 	/**  In order; their counts add up to `photos`. */
 	sections: Section[],
 	/**  Members of `photos` with a mark. Without a tag or person condition both are empty. */
 	unsure: PhotoId[],
+	/**  What is unsure about each photo of `unsure`, in the same order. Never empty. */
+	doubts: Doubt[][],
 	confirmed: PhotoId[],
 	/**  Placed by a post date. */
 	posted: PhotoId[],

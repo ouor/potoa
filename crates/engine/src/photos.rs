@@ -28,6 +28,8 @@ pub struct PhotoDetail {
     pub tags: Vec<PhotoTag>,
     pub faces: Vec<PhotoFace>,
     pub people: Vec<PhotoPerson>,
+    /// "아마 첫째". `set_person` confirms or rejects them.
+    pub unsure_people: Vec<PhotoPerson>,
     pub files: Vec<PhotoFile>,
 }
 
@@ -87,6 +89,15 @@ pub enum FileSaveState {
 pub struct DateSelection {
     pub sources: Vec<SourceCount>,
     pub undated: u32,
+    /// First and last capture date among them, for "이 사진의 촬영일은 ...".
+    pub captured: Option<DateRange>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DateRange {
+    pub first: PartialDate,
+    pub last: PartialDate,
 }
 
 impl Engine {
@@ -112,6 +123,12 @@ impl Engine {
         _present: Option<bool>,
     ) -> AppResult<Change> {
         Err(AppError::not_implemented("photos.set_person"))
+    }
+
+    /// Puts `to` where `from` is, as one step to undo. Photos without `from` stay as they
+    /// are.
+    pub fn replace_person(&self, _photos: Vec<PhotoId>, _from: PersonId, _to: PersonId) -> AppResult<Change> {
+        Err(AppError::not_implemented("photos.replace_person"))
     }
 
     pub fn describe_dates(&self, _photos: Vec<PhotoId>) -> AppResult<DateSelection> {

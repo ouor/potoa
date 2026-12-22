@@ -97,6 +97,7 @@ commands! {
     get_photo(photo: PhotoId) -> PhotoDetail;
     set_tag_value(photos: Vec<PhotoId>, tag: TagId, value: Option<ValueId>) -> Change;
     set_person(photos: Vec<PhotoId>, person: PersonId, present: Option<bool>) -> Change;
+    replace_person(photos: Vec<PhotoId>, from: PersonId, to: PersonId) -> Change;
     describe_dates(photos: Vec<PhotoId>) -> DateSelection;
     set_dates(photos: Vec<PhotoId>, date: PartialDate, include_captured: bool) -> Change;
     clear_dates(photos: Vec<PhotoId>) -> Change;

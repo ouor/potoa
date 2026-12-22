@@ -21,10 +21,15 @@ pub struct SearchResult {
     /// Width divided by height, upright. Same order as `photos`.
     #[specta(type = Vec<Number>)]
     pub ratios: Vec<f32>,
+    /// Dates as numbers, in the same order: 20230501, 20230500 without a day, 20230000
+    /// without a month, 0 for unknown.
+    pub days: Vec<u32>,
     /// In order; their counts add up to `photos`.
     pub sections: Vec<Section>,
     /// Members of `photos` with a mark. Without a tag or person condition both are empty.
     pub unsure: Vec<PhotoId>,
+    /// What is unsure about each photo of `unsure`, in the same order. Never empty.
+    pub doubts: Vec<Vec<Doubt>>,
     pub confirmed: Vec<PhotoId>,
     /// Placed by a post date.
     pub posted: Vec<PhotoId>,
@@ -40,6 +45,21 @@ pub struct SearchResult {
     pub undated: u32,
     /// Match everything, but only their year is known.
     pub less_precise: u32,
+}
+
+/// One condition of the query that a photo fits only perhaps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Doubt {
+    #[serde(rename_all = "camelCase")]
+    Tag {
+        id: TagId,
+        /// The best guess is "모르겠음", so the photo could be anything.
+        says_unknown: bool,
+    },
+    Person {
+        id: PersonId,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

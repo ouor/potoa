@@ -11,6 +11,7 @@ import type {
   PhotoId,
   SearchQuery,
   SearchResult,
+  Doubt,
   Section,
   SourceCount,
   Tag,
@@ -327,6 +328,27 @@ function dateMatch(photo: Photo, dates: DateCondition[]): "yes" | "no" | "lessPr
 
 type Match = { sure: boolean; confirmed: boolean; notAnalyzed: boolean } | null;
 
+function doubtsOf(photo: Photo, query: SearchQuery): Doubt[] {
+  const people = query.people.filter((id) => photo.people.get(id) === "unsure");
+  const tags = new Set(query.values.map((value) => value.tag));
+  const unsure = TAGS.filter(
+    (tag) => tags.has(tag.id) && photo.answers.get(tag.id)?.state === "unsure",
+  );
+  return [
+    ...people.map((id) => ({ type: "person" as const, id })),
+    ...unsure.map((tag) => {
+      const guess = tag.values.find((value) => value.id === photo.answers.get(tag.id)?.value);
+      return { type: "tag" as const, id: tag.id, saysUnknown: guess?.role === "unknown" };
+    }),
+  ];
+}
+
+/** 20230501, with zeros for what is unknown. */
+function dayNumber(photo: Photo): number {
+  const digits = dateOf(photo)?.value.slice(0, 10).replaceAll("-", "") ?? "";
+  return Number(digits.padEnd(8, "0"));
+}
+
 /** People, tags, places and accounts; dates are looked at separately. */
 function match(photo: Photo, query: SearchQuery): Match {
   let sure = true;
@@ -419,12 +441,15 @@ export function search(all: Photo[], query: SearchQuery): SearchResult {
     (sections.at(-1) as Section).count++;
     last = key;
   }
+  const listedUnsure = query.unsure === "hide" ? [] : unsure.filter(fromSource);
   const marked = query.people.length + query.values.length > 0;
   return {
     photos: listed.map((p) => p.id),
     ratios: listed.map((p) => p.picture.width / p.picture.height),
     sections,
-    unsure: query.unsure === "hide" ? [] : unsure.filter(fromSource).map((p) => p.id),
+    days: listed.map(dayNumber),
+    unsure: listedUnsure.map((p) => p.id),
+    doubts: listedUnsure.map((p) => doubtsOf(p, query)),
     confirmed: marked ? listed.filter((p) => confirmed.has(p.id)).map((p) => p.id) : [],
     posted: listed.filter((p) => dateOf(p)?.source === "post").map((p) => p.id),
     sureCount: sure.filter(fromSource).length,
