@@ -29,6 +29,8 @@ pub enum ErrorCode {
     GpuUnavailable,
     GpuOutOfMemory,
     ModelTimeout,
+    /// The question and the photo do not fit into the model together.
+    QuestionTooLong,
     DownloadFailed,
     ChecksumMismatch,
     DiskFull,

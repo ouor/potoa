@@ -24,6 +24,10 @@ export const ERROR_WORDS: Record<ErrorCode, Words> = {
     help: "끝난 결과는 저장돼 있고 원본 사진은 그대로예요",
   },
   modelTimeout: { title: "시간이 너무 오래 걸려 분석하지 못했어요" },
+  questionTooLong: {
+    title: "태그 설명이 너무 길어요",
+    help: "태그를 고쳐 설명을 줄이면 이어서 할 수 있어요",
+  },
   downloadFailed: {
     title: "인터넷이 끊겨 멈췄어요",
     help: "받은 곳부터 이어서 받을 수 있어요",

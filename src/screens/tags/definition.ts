@@ -15,6 +15,7 @@ const WORDS: Record<string, string> = {
   empty: "비워 둘 수 없어요",
   taken: "이미 있는 이름이에요",
   tooLong: "20자까지 쓸 수 있어요",
+  tooLongTogether: "설명이 너무 길어요. 조금씩 줄여 주세요",
   tooManyBytes: "이름이 너무 길어요. 조금 줄여 주세요",
   forbiddenCharacter: "쉼표와 세미콜론은 쓸 수 없어요",
   valueCount: "값은 2개에서 8개까지 만들 수 있어요",

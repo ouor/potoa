@@ -14,8 +14,10 @@ pub const MAX_NAME_CHARS: usize = 20;
 /// IPTC keywords hold 64 bytes.
 pub const MAX_NAME_BYTES: usize = 64;
 pub const FORBIDDEN_IN_NAMES: [char; 2] = [',', ';'];
-/// Keeps a photo and one question inside the model's batch (ARCHITECTURE.md 5).
 pub const MAX_CRITERION_CHARS: usize = 200;
+/// The question and all criteria together. Keeps them and a photo inside the model's batch
+/// (ARCHITECTURE.md 5): 1,350 characters and a square photo were 1,905 of 2,048 tokens.
+pub const MAX_QUESTION_CHARS: usize = 1200;
 /// Values of a choice, without "해당 없음" and "모르겠음".
 pub const MIN_VALUES: usize = 2;
 pub const MAX_VALUES: usize = 8;
@@ -54,6 +56,11 @@ pub fn validate(definition: TagDefinition, taken: &[String]) -> AppResult<TagDef
         TagKind::YesNo => yes_no_values(definition.values)?,
         TagKind::Choice => choice_values(definition.values, used)?,
     };
+    let criteria = values.iter().map(|value| value.criterion.as_str());
+    let texts = criteria.chain([question.as_str()]);
+    if texts.map(|text| text.chars().count()).sum::<usize>() > MAX_QUESTION_CHARS {
+        return Err(AppError::invalid("values", problem::TOO_LONG_TOGETHER));
+    }
     Ok(TagDefinition {
         name,
         question,
@@ -93,6 +100,8 @@ pub mod problem {
     pub const EMPTY: &str = "empty";
     pub const TAKEN: &str = "taken";
     pub const TOO_LONG: &str = "tooLong";
+    /// Each criterion is short enough, but not all of them together.
+    pub const TOO_LONG_TOGETHER: &str = "tooLongTogether";
     pub const TOO_MANY_BYTES: &str = "tooManyBytes";
     pub const FORBIDDEN_CHARACTER: &str = "forbiddenCharacter";
     pub const VALUE_COUNT: &str = "valueCount";
@@ -211,6 +220,40 @@ fn core_words(text: &str, label: &str) -> BTreeSet<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_criteria_together_have_a_limit() {
+        let value = |label: &str, chars: usize| ValueDefinition {
+            label: label.into(),
+            criterion: "가".repeat(chars),
+        };
+        let check = |last: usize| {
+            let definition = TagDefinition {
+                name: "계절".into(),
+                kind: TagKind::Choice,
+                scope: TagScope::Everything,
+                question: "가".repeat(200),
+                values: [
+                    ("봄", 200),
+                    ("여름", 200),
+                    ("가을", 200),
+                    ("겨울", 200),
+                    ("없음", last),
+                ]
+                .map(|(label, chars)| value(label, chars))
+                .into(),
+            };
+            validate(definition, &[])
+        };
+        assert!(check(200).is_ok());
+        let mut long = check(200).unwrap();
+        long.values.insert(4, value("장마", 1));
+        let error = validate(long, &[]).unwrap_err();
+        assert_eq!(
+            (error.field.as_deref(), error.detail.as_str()),
+            (Some("values"), "tooLongTogether")
+        );
+    }
 
     #[test]
     fn the_same_words_in_another_dress_are_no_revision() {
