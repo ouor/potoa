@@ -42,6 +42,7 @@
   import TagValueMenu from "$lib/ui/TagValueMenu.svelte";
   import { DropdownMenu } from "bits-ui";
   import NoResults from "./NoResults.svelte";
+  import ResumeLine from "../setup/ResumeLine.svelte";
   import QuickAnswer from "./QuickAnswer.svelte";
   import SearchBar from "./SearchBar.svelte";
   import YearRail from "./YearRail.svelte";
@@ -338,6 +339,7 @@
   </div>
 {:else}
   <div class="screen" bind:this={screen}>
+    <ResumeLine />
     <SearchBar />
 
     {#if !results}

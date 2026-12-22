@@ -92,3 +92,20 @@ export function todayLike(like: string): string {
     like.length,
   );
 }
+
+/** The values worth naming in one line: "집, 식당, 바다, 산, 도심", "예, 아니오". */
+export const valuesText = (tag: Tag) =>
+  tag.values
+    .filter((value) => value.role !== "none" || tag.builtin === "people")
+    .map((value) => value.label)
+    .join(", ");
+
+/** For estimates: 3,214 is "3,200", 87 is "90". */
+export function roughCount(value: number): string {
+  const step = value >= 1000 ? 100 : value >= 20 ? 10 : 1;
+  return count(Math.round(value / step) * step);
+}
+
+/** As on the pages the files come from: 1,099,636,928 is "1.10". */
+export const gigabytes = (bytes: number, digits = 1) => (bytes / 1e9).toFixed(digits);
+export const bytesText = (bytes: number, digits = 2) => `${gigabytes(bytes, digits)}GB`;

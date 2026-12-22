@@ -1,12 +1,12 @@
 /** Settings, versions, licences and backups. */
 import type { Settings } from "../bindings";
 import { ok, type Answers } from "./core";
-import { themeName } from "./scenes";
+import { SETUP_SCENES, setupName, themeName } from "./scenes";
 
 let settings: Settings = {
   theme: themeName === "light" || themeName === "dark" ? themeName : "system",
   facesEnabled: true,
-  setupStep: null,
+  setupStep: SETUP_SCENES[setupName].step,
   dismissed: [],
 };
 

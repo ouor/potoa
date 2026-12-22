@@ -91,7 +91,7 @@ export function randomNumbers(seed: number): () => number {
   };
 }
 
-const noCounts = (): TagCounts => ({
+export const noCounts = (): TagCounts => ({
   auto: 0,
   unsure: 0,
   confirmed: 0,
@@ -461,14 +461,20 @@ export function search(all: Photo[], query: SearchQuery): SearchResult {
   };
 }
 
+/** Tags whose question was changed, with the photos that were asked the new one. */
+export const askedAgain = new Map<number, Set<PhotoId>>();
+
 /** Counts of all tags, from the answers of all photos. */
 export function countTags(all: Photo[]) {
   for (const tag of TAGS) {
     const counts = noCounts();
+    const fresh = askedAgain.get(tag.id);
     for (const photo of all) {
       const answer = photo.answers.get(tag.id);
+      if (fresh && answer && answer.state !== "human" && !fresh.has(photo.id)) counts.outdated++;
       const role = tag.values.find((v) => v.id === answer?.value)?.role;
       if (!answer) counts.notAnalyzed++;
+      else if (answer.state === "notApplicable") counts.notApplicable++;
       else if (answer.state === "human") counts.confirmed++;
       else if (answer.state === "unsure") {
         counts.unsure++;

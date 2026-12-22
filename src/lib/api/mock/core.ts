@@ -13,7 +13,7 @@ import type {
   PhotoId,
 } from "../bindings";
 import { countTags, faceCrop, makePhotos, type Photo } from "./library";
-import { delay, jobScene, scene, sceneName } from "./scenes";
+import { delay, jobScene, scene } from "./scenes";
 
 export type Commands = typeof real;
 export type Answers = Partial<Commands>;
@@ -46,7 +46,7 @@ export function onMockEvent(listener: (event: AppEvent) => void): () => void {
 
 // Jobs
 
-let idle: IdleState = sceneName === "nofolder" ? "noFolder" : (jobScene.idle ?? "trialDone");
+let idle: IdleState = scene.noFolders ? "noFolder" : (jobScene.idle ?? "trialDone");
 
 const totals = {
   import: null,
@@ -70,19 +70,31 @@ export let job: Job | null = jobScene.kind
       position: { type: "undated" },
     }
   : null;
-if (photos.length === 0) job = null;
+if (photos.length === 0 || scene.noFolders) job = null;
+
+/** Where the job ends, also while its total is not shown, and how fast it gets there. */
+let goal: number | null = job?.total ?? null;
+let step = job?.kind === "import" ? 37 : 1;
+
+type After = { idle?: IdleState; done?: () => void };
+let after: After | null = null;
+/** Gave way to a more urgent job and goes on after it. */
+let waiting: { job: Job; goal: number | null; step: number; after: After | null } | null = null;
 
 export const overview = (): JobsOverview => ({
-  jobs: job ? [{ ...job }] : [],
+  jobs: [
+    ...(job ? [{ ...job }] : []),
+    ...(waiting ? [{ ...waiting.job, status: "yielding" as const }] : []),
+  ],
   idle,
   photos: photos.length,
 });
 
 setInterval(() => {
   if (job?.status !== "running") return;
-  job.done += job.kind === "import" ? 37 : 1;
+  job.done = Math.min(job.done + step, goal ?? Infinity);
   if (job.secondsLeft) job.secondsLeft -= 1;
-  if (job.done === job.total) endJob();
+  if (job.done === goal) endJob();
   emit({ type: "jobs", overview: overview() });
 }, 1000);
 
@@ -92,18 +104,20 @@ export function setJob(change: Partial<Job>) {
   return ok(null);
 }
 
-/** Starts a job that counts up by itself. `then` is called when it is through. */
-export function startJob(
-  kind: JobKind,
-  total: number,
-  then?: { idle?: IdleState; done?: () => void },
-) {
+/**
+ * Starts a job that counts up by itself, in half a minute at most. `then.done` is called
+ * when it is through. A running job waits and goes on afterwards.
+ */
+export function startJob(kind: JobKind, total: number, then?: After) {
+  if (job && !waiting) waiting = { job, goal, step, after };
+  goal = total;
+  step = Math.max(1, Math.ceil(total / 30));
   job = {
     id: (job?.id ?? 1) + 1,
     kind,
     status: "running",
     done: 0,
-    total,
+    total: kind === "import" ? null : total,
     secondsLeft: null,
     problem: null,
     position: { type: "undated" },
@@ -113,16 +127,18 @@ export function startJob(
   return ok(job.id);
 }
 
-let after: { idle?: IdleState; done?: () => void } | null = null;
-
 /** Also for a cancelled job, with `finished` false. */
 export function endJob(finished = true) {
-  job = null;
+  const ended = after;
+  job = waiting?.job ?? null;
+  goal = waiting?.goal ?? null;
+  step = waiting?.step ?? 1;
+  after = waiting?.after ?? null;
+  waiting = null;
   if (finished) {
-    idle = after?.idle ?? idle;
-    after?.done?.();
+    idle = ended?.idle ?? idle;
+    ended?.done?.();
   }
-  after = null;
   emit({ type: "jobs", overview: overview() });
 }
 

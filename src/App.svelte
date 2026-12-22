@@ -4,6 +4,7 @@
   import { library } from "$lib/app/library.svelte";
   import { MENUS, navigation, type Screen } from "$lib/app/navigation.svelte";
   import { settings } from "$lib/app/settings.svelte";
+  import { setup } from "$lib/app/setup.svelte";
   import Sidebar from "$lib/app/Sidebar.svelte";
   import StatusBar from "$lib/app/StatusBar.svelte";
   import { sayError } from "$lib/app/toasts.svelte";
@@ -17,6 +18,7 @@
   import Review from "./screens/review/Screen.svelte";
   import Save from "./screens/save/Screen.svelte";
   import Settings from "./screens/settings/Screen.svelte";
+  import Setup from "./screens/setup/Screen.svelte";
   import Tags from "./screens/tags/Screen.svelte";
 
   const screens: Record<Screen, Component> = {
@@ -31,9 +33,14 @@
   const Current = $derived(screens[navigation.screen]);
 
   onMount(() => {
-    settings.load().catch(sayError);
+    settings
+      .load()
+      .then(() => setup.begin())
+      .catch(sayError);
     return library.start();
   });
+
+  $effect(() => setup.tellWhenRead());
 
   let frame = $state<HTMLDivElement | null>(null);
 
@@ -59,6 +66,7 @@
     if (event.defaultPrevented) return;
     const modal = document.querySelector("[role=dialog], [role=alertdialog]");
     if (modal) return;
+    if (setup.open && event.key !== "F6") return;
     const menu = event.ctrlKey && /^Digit([1-6])$/.exec(event.code)?.[1];
     if (menu) navigation.open(MENUS[Number(menu) - 1] ?? "photos");
     else if (event.ctrlKey && event.code === "KeyF") void findPhotos();
@@ -76,8 +84,12 @@
 <Tooltip.Provider delayDuration={500}>
   <div class="frame" bind:this={frame}>
     <!-- Below the detail view everything keeps its place, but cannot be reached. -->
-    <div class="side" data-area inert={!!navigation.viewer}><Sidebar /></div>
-    <main data-area inert={!!navigation.viewer}><Current /></main>
+    {#if setup.open}
+      <div class="viewer"><Setup /></div>
+    {:else}
+      <div class="side" data-area inert={!!navigation.viewer}><Sidebar /></div>
+      <main data-area inert={!!navigation.viewer}><Current /></main>
+    {/if}
     {#if navigation.viewer}
       {const viewer = $derived(navigation.viewer)}
       <div class="viewer" data-area>

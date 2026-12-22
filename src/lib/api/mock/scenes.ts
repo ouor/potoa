@@ -2,7 +2,7 @@
  * Situations to look at, chosen by the address: `?scene=undated&job=paused&theme=dark`.
  * The list in the corner of the page changes them; `&panel=0` hides it for pictures.
  */
-import type { ErrorCode, IdleState, JobKind, JobStatus } from "../bindings";
+import type { ErrorCode, IdleState, JobKind, JobStatus, SetupStep } from "../bindings";
 
 export type LibraryScene = {
   label: string;
@@ -20,6 +20,8 @@ export type LibraryScene = {
   faces?: "off" | "none";
   /** `searchPhotos` fails. */
   broken?: boolean;
+  /** Not chosen yet. */
+  noFolders?: boolean;
 };
 
 const usual: LibraryScene = {
@@ -36,10 +38,11 @@ export const LIBRARY_SCENES = {
   dated: usual,
   undated: { ...usual, label: "날짜 모름이 많음", dated: 0.074, posted: 0.8, places: false },
   allundated: { ...usual, label: "날짜를 모두 모름", dated: 0, places: false, newPhotos: 0 },
-  nofolder: { ...usual, label: "폴더 없음", photos: 0 },
+  nofolder: { ...usual, label: "폴더 없음", photos: 0, noFolders: true },
   nophotos: { ...usual, label: "폴더에 사진 없음", photos: 0 },
   notices: { ...usual, label: "연결 끊김, 편집 질문", disconnected: true, editQuestions: 6 },
   fresh: { ...usual, label: "아직 분석 안 함", analyzed: 0 },
+  first: { ...usual, label: "처음 켬", analyzed: 0, noFolders: true },
   few: { ...usual, label: "사진 40장", photos: 40 },
   facesoff: { ...usual, label: "사람 묶기 꺼짐", faces: "off" },
   nofaces: { ...usual, label: "얼굴 없음", faces: "none" },
@@ -74,6 +77,26 @@ export const JOB_SCENES = {
   allDone: { label: "모두 끝", idle: "allDone" },
 } satisfies Record<string, JobScene>;
 
+/** How far the first run has come: `?setup=folder&scene=fresh&job=imported`. */
+export const SETUP_SCENES = {
+  done: { label: "첫 실행 끝남", step: null },
+  folder: { label: "1 폴더", step: "folder" },
+  models: { label: "2 분석 프로그램", step: "models" },
+  tags: { label: "3 태그", step: "tags" },
+  trial: { label: "4 시험", step: "trial" },
+  apply: { label: "5 적용", step: "apply" },
+} satisfies Record<string, { label: string; step: SetupStep | null }>;
+
+export const MODEL_SCENES = {
+  ready: { label: "프로그램 있음" },
+  missing: { label: "프로그램 없음" },
+  downloading: { label: "받는 중" },
+  cancelled: { label: "받다 취소함" },
+  offline: { label: "인터넷 끊김" },
+  full: { label: "공간 부족" },
+  broken: { label: "파일 손상" },
+};
+
 const address = new URLSearchParams(globalThis.location?.search ?? "");
 
 function chosen<T extends object>(from: T, name: string, fallback: keyof T): keyof T {
@@ -85,6 +108,12 @@ export const sceneName = chosen(LIBRARY_SCENES, "scene", "dated");
 export const scene: LibraryScene = LIBRARY_SCENES[sceneName];
 export const jobName = chosen(JOB_SCENES, "job", "tags");
 export const jobScene: JobScene = JOB_SCENES[jobName];
+export const setupName = chosen(SETUP_SCENES, "setup", "done");
+export const modelScene = chosen(
+  MODEL_SCENES,
+  "models",
+  setupName === "folder" || setupName === "models" ? "missing" : "ready",
+);
 export const themeName = address.get("theme");
 /** Milliseconds every answer takes. */
 export const delay = Number(address.get("delay") ?? 30);
@@ -111,6 +140,8 @@ export function showScenePanel() {
   panel.append(
     choice("scene", LIBRARY_SCENES, sceneName),
     choice("job", JOB_SCENES, jobName),
+    choice("setup", SETUP_SCENES, setupName),
+    choice("models", MODEL_SCENES, modelScene),
     choice(
       "theme",
       { system: { label: "Windows" }, light: { label: "밝게" }, dark: { label: "어둡게" } },

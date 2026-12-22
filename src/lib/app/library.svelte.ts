@@ -34,11 +34,16 @@ class Library {
   /** Loads everything and follows events until the returned function is called. */
   start(): () => void {
     void this.#load();
-    void this.#read(commands.getJobs(), (jobs) => (this.jobs = jobs));
+    void this.loadJobs();
     return onAppEvent((event) => {
       if (event.type === "jobs") this.jobs = event.overview;
       if (event.type === "libraryChanged") this.changed(false);
     });
+  }
+
+  /** Right after starting or resuming a job, not to wait for its first event. */
+  loadJobs() {
+    return this.#read(commands.getJobs(), (jobs) => (this.jobs = jobs));
   }
 
   changed(own: boolean) {
