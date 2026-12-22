@@ -102,7 +102,9 @@
       {#each [{ photo: question.oldPhoto, label: "전에 있던 사진" }, { photo: question.newPhoto, label: "지금 있는 사진" }] as side (side.label)}
         <figure>
           {#if missing.includes(side.photo)}
-            <p class="missing">이전 그림이 없어요</p>
+            <p class="missing">
+              {side.photo === question.oldPhoto ? "이전 그림이 없어요" : "그림을 열 수 없어요"}
+            </p>
           {:else}
             <img
               src={pictureUrl("tile", side.photo)}
