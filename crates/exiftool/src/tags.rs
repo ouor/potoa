@@ -68,12 +68,11 @@ impl Tags {
     pub fn format(&self) -> Option<PhotoFormat> {
         // It can say more, like "WEBP (lossless)".
         match self.text("File:FileType")?.split(" (").next()? {
-            "JPEG" | "MPO" => Some(PhotoFormat::Jpeg),
-            "HEIC" | "HEIF" | "HEICS" | "HEIFS" => Some(PhotoFormat::Heic),
-            "PNG" => Some(PhotoFormat::Png),
-            "WEBP" | "Extended WEBP" => Some(PhotoFormat::Webp),
-            "CR2" | "CR3" | "NEF" | "ARW" | "DNG" | "RAF" | "RW2" | "ORF" => Some(PhotoFormat::Raw),
-            _ => None,
+            "MPO" => Some(PhotoFormat::Jpeg),
+            "HEICS" | "HEIFS" => Some(PhotoFormat::Heic),
+            "Extended WEBP" => Some(PhotoFormat::Webp),
+            // The other names are extensions too.
+            name => PhotoFormat::from_extension(name),
         }
     }
 

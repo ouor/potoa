@@ -119,18 +119,6 @@ pub(crate) fn name_context() -> NameContext {
     }
 }
 
-/// `None`: not a photo.
-fn format_of(extension: &str) -> Option<PhotoFormat> {
-    match extension {
-        "jpg" | "jpeg" => Some(PhotoFormat::Jpeg),
-        "heic" | "heif" => Some(PhotoFormat::Heic),
-        "png" => Some(PhotoFormat::Png),
-        "webp" => Some(PhotoFormat::Webp),
-        "cr2" | "cr3" | "nef" | "arw" | "dng" | "raf" | "rw2" | "orf" => Some(PhotoFormat::Raw),
-        _ => None,
-    }
-}
-
 /// Not worth mentioning as skipped: files of Windows, and notes next to RAW files.
 fn is_silent(extension: &str) -> bool {
     matches!(extension, "db" | "ini" | "lnk" | "xmp")
@@ -381,7 +369,7 @@ impl Walk {
             }
             return;
         }
-        if format_of(&extension).is_none() {
+        if PhotoFormat::from_extension(&extension).is_none() {
             if !is_silent(&extension) {
                 self.skip(SkipReason::Unsupported, extension);
             }

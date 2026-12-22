@@ -14,7 +14,7 @@ use potoa_core::{
     date::{DateSource, PartialDate, PhotoDate, choose_automatic, is_plausible},
     file_name::{NameContext, NameFacts, RULES_VERSION, parse},
     ids::{FileId, FolderId, PhotoId},
-    photo::{ContentHash, Coordinates, Fingerprint, PhotoFormat},
+    photo::{ContentHash, Coordinates, Fingerprint},
     ports::{FileMetadata, FileStat, PlaceNames},
 };
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -397,18 +397,13 @@ fn put_photo(db: &Transaction<'_>, file: &ReadFile, key: &str) -> StoreResult<(P
     Ok((photo, known.is_none()))
 }
 
+/// Stored, and how a photo is found again: it must never change.
 fn fingerprint_text(fingerprint: &Fingerprint) -> String {
     let (algorithm, hash) = match &fingerprint.hash {
         ContentHash::ImageData(hash) => ("image", hash),
         ContentHash::WholeFile(hash) => ("file", hash),
     };
-    let format = match fingerprint.format {
-        PhotoFormat::Jpeg => "jpeg",
-        PhotoFormat::Heic => "heic",
-        PhotoFormat::Png => "png",
-        PhotoFormat::Webp => "webp",
-        PhotoFormat::Raw => "raw",
-    };
+    let format = fingerprint.format.name();
     let Fingerprint { width, height, .. } = fingerprint;
     format!("{format}:{width}:{height}:{algorithm}:{hash}")
 }
@@ -838,4 +833,31 @@ pub fn file_path(db: &Transaction<'_>, file: FileId) -> StoreResult<String> {
         })
         .optional()?;
     path.ok_or_else(|| not_found("file"))
+}
+
+#[cfg(test)]
+mod tests {
+    use potoa_core::photo::PhotoFormat;
+
+    use super::*;
+
+    /// Another text for the same photo would lose everything that is known about it.
+    #[test]
+    fn fingerprints_never_change() {
+        let text = |format, hash| {
+            fingerprint_text(&Fingerprint {
+                format,
+                width: 4000,
+                height: 3000,
+                hash,
+            })
+        };
+        let image = || ContentHash::ImageData("ab".to_owned());
+        assert_eq!(text(PhotoFormat::Jpeg, image()), "jpeg:4000:3000:image:ab");
+        assert_eq!(text(PhotoFormat::Heic, image()), "heic:4000:3000:image:ab");
+        assert_eq!(text(PhotoFormat::Png, image()), "png:4000:3000:image:ab");
+        assert_eq!(text(PhotoFormat::Webp, image()), "webp:4000:3000:image:ab");
+        let whole = ContentHash::WholeFile("cd".to_owned());
+        assert_eq!(text(PhotoFormat::Raw, whole), "raw:4000:3000:file:cd");
+    }
 }

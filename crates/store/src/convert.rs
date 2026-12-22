@@ -53,7 +53,6 @@ macro_rules! words {
 words! {
     DateSource { Human = "human", Capture = "capture", FileName = "file_name", Post = "post" }
     Origin { X = "x", KakaoTalk = "kakao_talk", Camera = "camera", Unknown = "unknown" }
-    PhotoFormat { Jpeg = "jpeg", Heic = "heic", Png = "png", Webp = "webp", Raw = "raw" }
     PersonState { Auto = "auto", Unsure = "unsure", HumanYes = "human_yes", HumanNo = "human_no" }
     Strictness { Strict = "strict", Normal = "normal", Loose = "loose" }
     TagKind { YesNo = "yes_no", Choice = "choice" }
@@ -63,6 +62,16 @@ words! {
         Auto = "auto", Unsure = "unsure", Human = "human", NotApplicable = "not_applicable", Failed = "failed",
     }
     ValueRole { Normal = "normal", Yes = "yes", No = "no", None = "none", Unknown = "unknown" }
+}
+
+impl Words for PhotoFormat {
+    const WORDS: &'static [(Self, &'static str)] = &[
+        (Self::Jpeg, Self::Jpeg.name()),
+        (Self::Heic, Self::Heic.name()),
+        (Self::Png, Self::Png.name()),
+        (Self::Webp, Self::Webp.name()),
+        (Self::Raw, Self::Raw.name()),
+    ];
 }
 
 /// The columns `*_start`, `*_end` and `*_precision` of a date.

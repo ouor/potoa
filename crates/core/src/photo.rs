@@ -13,6 +13,34 @@ pub enum PhotoFormat {
     Raw,
 }
 
+/// In lower case.
+pub const RAW_EXTENSIONS: [&str; 8] = ["cr2", "cr3", "nef", "arw", "dng", "raf", "rw2", "orf"];
+
+impl PhotoFormat {
+    /// As stored, also in fingerprints. Never change one.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Jpeg => "jpeg",
+            Self::Heic => "heic",
+            Self::Png => "png",
+            Self::Webp => "webp",
+            Self::Raw => "raw",
+        }
+    }
+
+    /// `None`: not a photo.
+    pub fn from_extension(extension: &str) -> Option<Self> {
+        match extension.to_ascii_lowercase().as_str() {
+            "jpg" | "jpeg" => Some(Self::Jpeg),
+            "heic" | "heif" => Some(Self::Heic),
+            "png" => Some(Self::Png),
+            "webp" => Some(Self::Webp),
+            raw if RAW_EXTENSIONS.contains(&raw) => Some(Self::Raw),
+            _ => None,
+        }
+    }
+}
+
 /// Identifies image content, not a file: saving tags, renaming and moving keep it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Fingerprint {

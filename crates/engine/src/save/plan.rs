@@ -9,7 +9,7 @@ use std::{
 use potoa_core::{
     AppError, AppResult, ErrorCode,
     ids::{FileId, PhotoId},
-    photo::PhotoFormat,
+    photo::{PhotoFormat, RAW_EXTENSIONS},
     ports::{FileStat, FileSystem},
     save::{SaveInput, SaveOptions, WritableFields, plan},
 };
@@ -149,8 +149,6 @@ pub(super) fn writable(found: FileStat) -> AppResult<FileStat> {
         _ => Ok(found),
     }
 }
-
-const RAW_EXTENSIONS: [&str; 8] = ["cr2", "cr3", "nef", "arw", "dng", "raf", "rw2", "orf"];
 
 /// The photo itself, or the `.xmp` next to a RAW (PRD 4.7).
 fn target_path(files: &dyn FileSystem, file: &SavableFile) -> PathBuf {
