@@ -86,7 +86,7 @@ pub fn role_of(label: &str) -> ValueRole {
     }
 }
 
-/// Reasons of [`validate`], in the `detail` of the error. The UI words them.
+/// Reasons why a definition is refused, in the `detail` of the error. The UI words them.
 pub mod problem {
     pub const EMPTY: &str = "empty";
     pub const TAKEN: &str = "taken";
@@ -94,10 +94,17 @@ pub mod problem {
     pub const TOO_MANY_BYTES: &str = "tooManyBytes";
     pub const FORBIDDEN_CHARACTER: &str = "forbiddenCharacter";
     pub const VALUE_COUNT: &str = "valueCount";
+    /// People answered with a value that the new definition drops.
+    pub const IN_USE: &str = "inUse";
+    /// The name and values of a built-in tag and the kind of every tag cannot change.
+    pub const FIXED: &str = "fixed";
 }
 
 fn yes_no_values(values: Vec<ValueDefinition>) -> AppResult<Vec<ValueDefinition>> {
-    if !matches!(values.len(), 0 | 2) {
+    if values.iter().all(|value| value.criterion.trim().is_empty()) {
+        return Ok(Vec::new());
+    }
+    if values.len() != 2 {
         return Err(AppError::invalid("values", problem::VALUE_COUNT));
     }
     let labeled = values.into_iter().zip(["예", "아니오"]).enumerate();
@@ -142,7 +149,8 @@ fn choice_values(values: Vec<ValueDefinition>, mut used: Vec<String>) -> AppResu
     Ok(checked)
 }
 
-fn checked_text(field: impl Into<String>, text: &str) -> AppResult<String> {
+/// A question or criterion.
+pub fn checked_text(field: impl Into<String>, text: &str) -> AppResult<String> {
     let text = text.trim();
     if text.is_empty() {
         Err(AppError::invalid(field, problem::EMPTY))

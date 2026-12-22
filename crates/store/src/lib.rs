@@ -4,10 +4,20 @@
 //! change and everything derived from it land in one transaction.
 
 pub mod backup;
+mod convert;
+pub mod library;
 mod migrate;
+pub mod people;
+pub mod photos;
+pub mod review;
+pub mod search;
+pub mod settings;
+pub mod tags;
+pub mod undo;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use potoa_core::{AppError, ErrorCode};
 use rusqlite::{Connection, OpenFlags, Transaction};
@@ -20,6 +30,12 @@ pub enum StoreError {
     Sqlite(#[from] rusqlite::Error),
     #[error(transparent)]
     Migrate(#[from] MigrateError),
+    /// A stored value is not what this version writes.
+    #[error("unreadable JSON")]
+    Json(#[from] serde_json::Error),
+    /// The request makes no sense for the data, for example an unknown id.
+    #[error(transparent)]
+    Refused(#[from] AppError),
 }
 
 pub type StoreResult<T> = Result<T, StoreError>;
@@ -28,7 +44,9 @@ impl From<StoreError> for AppError {
     fn from(error: StoreError) -> Self {
         use rusqlite::ErrorCode as Sql;
         // Only the SQLite code is kept: messages can quote values.
-        let sqlite = match &error {
+        let sqlite = match error {
+            StoreError::Refused(error) => return error,
+            StoreError::Json(_) => return Self::new(ErrorCode::Internal, "stored JSON"),
             StoreError::Sqlite(e) | StoreError::Migrate(MigrateError::Sqlite(e)) => e.sqlite_error_code(),
             StoreError::Migrate(_) => None,
         };
@@ -51,14 +69,21 @@ impl Store {
     /// Opens or creates the database and brings it to the newest schema. A copy is made
     /// next to it before an existing database is migrated.
     pub fn open(path: &Path) -> StoreResult<Self> {
+        backup::finish_restore(path)?;
         let mut writer = Connection::open(path)?;
         configure(&writer)?;
+        // Damage in the middle of the file would show only later, in some search.
+        if !backup::is_healthy(&writer)? {
+            return Err(AppError::new(ErrorCode::DatabaseDamaged, "quick_check").into());
+        }
         migrate::run(&mut writer, path)?;
-        Ok(Self {
+        let store = Self {
             path: path.to_owned(),
             writer: Mutex::new(writer),
             readers: Mutex::default(),
-        })
+        };
+        store.write(tags::add_builtin)?;
+        Ok(store)
     }
 
     /// Runs `work` in one write transaction. An error rolls everything back.
@@ -106,6 +131,12 @@ fn configure(connection: &Connection) -> rusqlite::Result<()> {
         connection.pragma_update(None, "synchronous", "full")?;
     }
     Ok(())
+}
+
+/// Moments in the database: UTC milliseconds.
+pub(crate) fn now_ms() -> i64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    since.as_millis() as i64
 }
 
 /// A panic elsewhere rolled its transaction back, so the connection is still good.

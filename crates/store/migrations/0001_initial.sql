@@ -131,7 +131,7 @@ CREATE TABLE file_problem (
 CREATE TABLE edit_question (
     old_photo_id INTEGER NOT NULL REFERENCES photo,
     new_photo_id INTEGER NOT NULL REFERENCES photo,
-    answer       TEXT CHECK (answer IN ('same', 'different')),
+    answer       TEXT CHECK (answer IN ('same', 'different', 'unknown')),   -- NULL: not asked yet
     PRIMARY KEY (old_photo_id, new_photo_id)
 ) STRICT, WITHOUT ROWID;
 
@@ -143,15 +143,15 @@ CREATE TABLE tag (
     name        TEXT NOT NULL,
     kind        TEXT NOT NULL CHECK (kind IN ('yes_no', 'choice')),
     scope       TEXT NOT NULL CHECK (scope IN ('everything', 'ordinary_photos')),
-    -- draft: only trial photos may have results (TAG-6). deleted: kept until the words
-    -- the app wrote into files are gone.
-    status      TEXT NOT NULL CHECK (status IN ('draft', 'active', 'deleted')),
+    -- draft: only trial photos may have results (TAG-6). Deleted tags leave no row: the
+    -- words the app wrote into files are in written_keyword.
+    status      TEXT NOT NULL CHECK (status IN ('draft', 'active')),
     enabled     INTEGER NOT NULL CHECK (enabled IN (0, 1)),
     strictness  TEXT NOT NULL CHECK (strictness IN ('strict', 'normal', 'loose')),
     position    INTEGER NOT NULL,
     current_revision_id INTEGER REFERENCES tag_revision DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
-CREATE UNIQUE INDEX tag_name ON tag (name) WHERE status <> 'deleted';
+CREATE UNIQUE INDEX tag_name ON tag (name);
 
 CREATE TABLE tag_value (
     id       INTEGER PRIMARY KEY,
@@ -246,6 +246,14 @@ CREATE TABLE photo_tag (
 CREATE INDEX photo_tag_value ON photo_tag (tag_id, value_id, state, photo_id);
 CREATE INDEX photo_tag_unsure ON photo_tag (tag_id, runner_up_id, photo_id) WHERE state = 'unsure';
 
+-- Screenshots and documents: tags for ordinary photos and faces do not count there. An
+-- unsure or missing photo kind counts as an ordinary photo (RUN-4).
+CREATE VIEW not_ordinary AS
+    SELECT s.photo_id FROM photo_tag s
+    JOIN tag t ON t.id = s.tag_id AND t.builtin_key = 'kind'
+    JOIN tag_value v ON v.id = s.value_id AND v.key <> 'photo'
+    WHERE s.state IN ('auto', 'human');
+
 CREATE TABLE trial_photo (
     photo_id INTEGER PRIMARY KEY REFERENCES photo ON DELETE CASCADE,
     position INTEGER NOT NULL UNIQUE
@@ -324,6 +332,7 @@ CREATE INDEX photo_person_person ON photo_person (person_id, state, photo_id);
 CREATE TABLE change_batch (
     id        INTEGER PRIMARY KEY,
     kind      TEXT NOT NULL CHECK (kind IN ('tags', 'people', 'dates', 'review', 'merge', 'split', 'pair_answer')),
+    count     INTEGER NOT NULL,          -- photos, faces or groups that changed
     at        INTEGER NOT NULL,
     undone_at INTEGER
 ) STRICT;
