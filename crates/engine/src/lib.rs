@@ -4,6 +4,8 @@
 //! are the contract with the UI: `src-tauri` exposes them one to one and the TypeScript
 //! types are made from them. They may block, so callers use a worker thread.
 
+mod apply;
+mod draft;
 pub mod events;
 pub mod jobs;
 pub mod library;
@@ -20,8 +22,11 @@ pub mod trial;
 
 use std::{path::PathBuf, sync::Arc};
 
-use potoa_core::ports::{
-    AssetStore, FaceAnalyzer, FileSystem, MetadataTool, ModelHost, PhotoDecoder, PlaceLookup, Power,
+use potoa_core::{
+    AppResult,
+    ports::{
+        AssetStore, FaceAnalyzer, FileSystem, MetadataTool, ModelHost, PhotoDecoder, PlaceLookup, Power,
+    },
 };
 use potoa_store::Store;
 
@@ -41,22 +46,35 @@ pub struct Ports {
     pub faces: Option<Arc<dyn FaceAnalyzer>>,
 }
 
-pub struct Engine {
-    pub(crate) _store: Arc<Store>,
-    pub(crate) _ports: Ports,
-    pub(crate) _events: Arc<dyn EventSink>,
+/// What commands and background work both use.
+#[allow(dead_code)] // Until the first commands exist.
+pub(crate) struct Context {
+    pub store: Arc<Store>,
+    pub ports: Ports,
+    pub events: Arc<dyn EventSink>,
     /// Small pictures. May be deleted at any time.
-    pub(crate) _cache: PathBuf,
+    pub cache: PathBuf,
+}
+
+#[allow(dead_code)] // As above.
+pub struct Engine {
+    pub(crate) context: Arc<Context>,
 }
 
 impl Engine {
-    pub fn new(store: Arc<Store>, ports: Ports, events: Arc<dyn EventSink>, cache: PathBuf) -> Self {
-        Self {
-            _store: store,
-            _ports: ports,
-            _events: events,
-            _cache: cache,
-        }
+    pub fn new(
+        store: Arc<Store>,
+        ports: Ports,
+        events: Arc<dyn EventSink>,
+        cache: PathBuf,
+    ) -> AppResult<Self> {
+        let context = Arc::new(Context {
+            store,
+            ports,
+            events,
+            cache,
+        });
+        Ok(Self { context })
     }
 }
 

@@ -344,6 +344,7 @@ CREATE TABLE job (
     status     TEXT NOT NULL CHECK (status IN ('queued', 'running', 'paused', 'interrupted', 'done', 'failed', 'cancelled')),
     pause_code TEXT,                    -- ErrorCode when the app paused by itself
     scope      TEXT NOT NULL,           -- JSON, typed in potoa-engine
+    total      INTEGER,                 -- what was left at the start: progress counts from here
     created_at INTEGER NOT NULL,
     ended_at   INTEGER
 ) STRICT;

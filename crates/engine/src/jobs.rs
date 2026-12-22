@@ -1,10 +1,69 @@
 //! What runs in the background (PRD RUN-5 to 10, S11). Scheduling: ARCHITECTURE.md 5.
+#![allow(dead_code)] // Until the scheduler calls it.
 
-use potoa_core::{AppError, AppResult, ErrorCode, ids::JobId};
+use std::sync::Arc;
+
+use potoa_core::{
+    AppError, AppResult, ErrorCode,
+    ids::{JobId, PhotoId},
+};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::Engine;
+use crate::{Context, Engine};
+
+/// A background job as the scheduler sees it: something that does the next bit.
+///
+/// [`open`] makes it from the stored scope whenever the job starts, resumes or gets its
+/// turn back, and the scheduler drops it when the job pauses or gives way. So it finds
+/// out from the database what is left, and stores the result of a step before returning.
+/// Pausing, priorities, events and keeping the PC awake are the scheduler's business.
+pub(crate) trait Work: Send {
+    /// Slow preparations that do not count as work, such as loading a model. Called once,
+    /// before the first step.
+    fn prepare(&mut self) -> AppResult<()> {
+        Ok(())
+    }
+
+    /// Does at most 20 photos or one model request. Problems of a single photo are stored
+    /// with the photo. An error pauses the whole job and is shown as its problem.
+    fn step(&mut self) -> AppResult<Step>;
+
+    fn progress(&self) -> Progress;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Step {
+    More,
+    Finished,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct Progress {
+    /// Photos or files still to do. `None` while counting. The scheduler remembers how
+    /// many there were at the start.
+    pub left: Option<u32>,
+    pub seconds_left: Option<u32>,
+    pub position: Option<Position>,
+}
+
+/// Only reads the database: also used to show the progress of a job that is not running.
+/// `scope` is what the job was started with, as JSON.
+pub(crate) fn open(
+    _context: &Arc<Context>,
+    _job: JobId,
+    kind: JobKind,
+    _scope: &str,
+) -> AppResult<Box<dyn Work>> {
+    match kind {
+        JobKind::Import => Err(AppError::not_implemented("jobs.import")),
+        JobKind::Trial => Err(AppError::not_implemented("jobs.trial")),
+        JobKind::Tags => Err(AppError::not_implemented("jobs.tags")),
+        JobKind::Faces => Err(AppError::not_implemented("jobs.faces")),
+        JobKind::Save => Err(AppError::not_implemented("jobs.save")),
+        JobKind::Restore => Err(AppError::not_implemented("jobs.restore")),
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -96,6 +155,17 @@ pub enum ResumeMode {
 }
 
 impl Engine {
+    /// Queues a job. While the same kind with the same scope is open, that job goes on
+    /// instead. `photos` fixes the set of photos in `job_photo`.
+    pub(crate) fn start_job(
+        &self,
+        _kind: JobKind,
+        _scope: &impl Serialize,
+        _photos: Option<&[PhotoId]>,
+    ) -> AppResult<JobId> {
+        Err(AppError::not_implemented("jobs.start_job"))
+    }
+
     pub fn get_jobs(&self) -> AppResult<JobsOverview> {
         Err(AppError::not_implemented("jobs.get_jobs"))
     }

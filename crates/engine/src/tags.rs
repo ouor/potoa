@@ -1,9 +1,10 @@
-//! Tag settings and making tags (PRD 4.3, S4, S5).
+//! Tag settings (PRD 4.3, S4). Applying a tag is in `apply`, making one with the help of
+//! a model in `draft`.
 
 use potoa_core::{
     AppError, AppResult,
     criteria::{Redirect, TagDefinition},
-    ids::{JobId, PhotoId, TagId, ValueId},
+    ids::{PhotoId, TagId, ValueId},
     search::SearchQuery,
     tag::{Strictness, TagKind, TagScope, ValueRole},
 };
@@ -160,47 +161,8 @@ impl Engine {
         Err(AppError::not_implemented("tags.reset_tag"))
     }
 
-    pub fn estimate_apply(&self, _tag: TagId, _target: ApplyTarget) -> AppResult<ApplyEstimate> {
-        Err(AppError::not_implemented("tags.estimate_apply"))
-    }
-
-    /// For tags that are asked separately. Also turns a draft into a real tag.
-    pub fn apply_tag(&self, _tag: TagId, _target: ApplyTarget) -> AppResult<JobId> {
-        Err(AppError::not_implemented("tags.apply_tag"))
-    }
-
-    /// Keeps the tag for the trial photos, to be applied later.
-    pub fn confirm_tag(&self, _tag: TagId) -> AppResult<()> {
-        Err(AppError::not_implemented("tags.confirm_tag"))
-    }
-
-    /// Checks the rules of `criteria::redirect` first, unless the user insists, and only
-    /// then asks the draft model.
-    pub fn draft_tag(&self, _request: String, _insist: bool) -> AppResult<DraftOutcome> {
-        Err(AppError::not_implemented("tags.draft_tag"))
-    }
-
     pub fn create_tag(&self, _definition: TagDefinition) -> AppResult<Tag> {
         Err(AppError::not_implemented("tags.create_tag"))
-    }
-
-    /// About ten, closest to the pass score first. Empty when the AI is sure everywhere.
-    pub fn list_tag_questions(&self, _tag: TagId) -> AppResult<Vec<TagQuestion>> {
-        Err(AppError::not_implemented("tags.list_tag_questions"))
-    }
-
-    pub fn answer_tag_question(
-        &self,
-        _tag: TagId,
-        _question: TagQuestion,
-        _answer: GuessAnswer,
-    ) -> AppResult<()> {
-        Err(AppError::not_implemented("tags.answer_tag_question"))
-    }
-
-    /// A proposal only. `update_tag` applies it.
-    pub fn suggest_revision(&self, _tag: TagId) -> AppResult<TagDefinition> {
-        Err(AppError::not_implemented("tags.suggest_revision"))
     }
 
     /// Only tags the user made. Ask first: `counts.confirmed` answers go too.

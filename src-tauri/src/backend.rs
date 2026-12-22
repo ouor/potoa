@@ -111,12 +111,12 @@ fn build(app: &AppHandle, folders: &Folders, database: &Path) -> AppResult<Engin
         faces: optional("faces", faces(&*assets)),
         assets,
     };
-    Ok(Engine::new(
+    Engine::new(
         store,
         ports,
         Arc::new(Emitter(app.clone())),
         folders.data.join("cache"),
-    ))
+    )
 }
 
 fn places(assets: &dyn AssetStore) -> AppResult<Arc<dyn PlaceLookup>> {

@@ -38,6 +38,20 @@ pub enum ErrorCode {
     Cancelled,
 }
 
+impl ErrorCode {
+    /// The name used by the UI and stored in the database.
+    pub fn name(self) -> String {
+        match serde_json::to_value(self) {
+            Ok(serde_json::Value::String(name)) => name,
+            _ => unreachable!("a code is written as its name"),
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        serde_json::from_value(name.into()).ok()
+    }
+}
+
 /// `detail` is for developers and goes to the log: never put paths, file names, tag
 /// values, people, accounts or places in it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, thiserror::Error)]
@@ -68,5 +82,20 @@ impl AppError {
             field: Some(field.to_owned()),
             ..Self::new(ErrorCode::InvalidInput, detail)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ErrorCode;
+
+    #[test]
+    fn stored_names_come_back() {
+        assert_eq!(ErrorCode::GpuOutOfMemory.name(), "gpuOutOfMemory");
+        assert_eq!(
+            ErrorCode::from_name("gpuOutOfMemory"),
+            Some(ErrorCode::GpuOutOfMemory)
+        );
+        assert_eq!(ErrorCode::from_name("something else"), None);
     }
 }
