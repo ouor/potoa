@@ -3,7 +3,12 @@
 //! They are always asked together, in this order and with these words, because questions
 //! in one request influence each other. All nine answers are stored whether the tag is on
 //! or off. `tools/model-bench/builtin-questions.json` holds the measured wording; a test
-//! keeps both equal. Any change here needs a new [`QUESTION_SET`].
+//! keeps both equal. Any change here needs a new [`QUESTION_SET`]:
+//! without it, photos that have answers are not asked again.
+//!
+//! Libraries get the tags they lack when they are opened, but the wording and values of
+//! the tags they have stay as they were. The first change to an existing tag has to bring
+//! code that updates them; until then the screen would show the old question.
 
 use crate::tag::{TagKind, TagScope, ValueRole};
 

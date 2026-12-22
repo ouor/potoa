@@ -9,7 +9,7 @@ use potoa_core::{
     ids::{PhotoId, TagId, ValueId},
     tag::{Strictness, TagState},
 };
-use potoa_store::{photos, tags, undo};
+use potoa_store::{Store, photos, tags, undo};
 
 fn state(library: &Library, photo: PhotoId, tag: TagId) -> (TagState, Option<ValueId>, bool) {
     let states = library.read(|db| photos::tag_states(db, photo));
@@ -163,4 +163,36 @@ fn rebuilding_everything_changes_nothing() {
     let before = library.read(|db| photos::tag_states(db, photo));
     library.write(|db| tags::rebuild(db, tags::Photos::All));
     assert_eq!(library.read(|db| photos::tag_states(db, photo)), before);
+}
+
+#[test]
+fn a_new_built_in_tag_never_takes_the_name_of_a_tag_of_the_user() {
+    let library = open();
+    let names = || -> Vec<String> {
+        let store = Store::open(&library.folder.path().join("potoa.db")).unwrap();
+        let tags = store.read(tags::list).unwrap();
+        tags.into_iter().map(|tag| tag.name).collect()
+    };
+    let mut expected = names();
+    // As an older version left it: without the last tag, and the others one place on.
+    let last = library.tag("poor");
+    library.write(|db| {
+        tags::delete(db, last.id)?;
+        db.execute("UPDATE tag SET position = position + 1", [])?;
+        tags::create(db, &choice(&last.name, &["가", "나"]))?;
+        tags::create(db, &choice(&format!("{} (기본)", last.name), &["다", "라"]))
+    });
+
+    *expected.last_mut().unwrap() = format!("{} (기본) (기본)", last.name);
+    expected.extend([last.name.clone(), format!("{} (기본)", last.name)]);
+    assert_eq!(names(), expected);
+    let places = library.read(|db| {
+        Ok(
+            db.query_row("SELECT count(DISTINCT position) FROM tag", [], |row| {
+                row.get::<_, u32>(0)
+            })?,
+        )
+    });
+    assert_eq!(places as usize, expected.len());
+    assert_eq!(names(), expected);
 }

@@ -771,22 +771,37 @@ pub(crate) fn add_builtin(db: &Transaction<'_>) -> StoreResult<()> {
         let exists = db
             .prepare("SELECT 1 FROM tag WHERE builtin_key = ?1")?
             .exists([tag.key])?;
-        if !exists {
+        // Negative, so that they stay before the user's tags. A new one moves the others.
+        let position = position as i64 - builtin::TAGS.len() as i64;
+        if exists {
+            db.execute(
+                "UPDATE tag SET position = ?2 WHERE builtin_key = ?1 AND position <> ?2",
+                params![tag.key, position],
+            )?;
+        } else {
             add_one_builtin(db, position, tag)?;
         }
     }
     Ok(())
 }
 
-fn add_one_builtin(db: &Transaction<'_>, position: usize, tag: &BuiltinTag) -> StoreResult<()> {
-    // Negative, so that they stay before the user's tags.
-    let position = position as i64 - builtin::TAGS.len() as i64;
+/// The user's tag keeps its name. A failure here would keep the app from starting.
+fn free_name(db: &Transaction<'_>, name: &str) -> StoreResult<String> {
+    let mut taken = db.prepare("SELECT 1 FROM tag WHERE name = ?1")?;
+    let mut name = name.to_owned();
+    while taken.exists([&name])? {
+        name.push_str(" (기본)");
+    }
+    Ok(name)
+}
+
+fn add_one_builtin(db: &Transaction<'_>, position: i64, tag: &BuiltinTag) -> StoreResult<()> {
     db.execute(
         "INSERT INTO tag (builtin_key, name, kind, scope, status, enabled, strictness, position)
          VALUES (?1, ?2, ?3, ?4, 'active', ?5, 'normal', ?6)",
         params![
             tag.key,
-            tag.name,
+            free_name(db, tag.name)?,
             Db(tag.kind),
             Db(tag.scope),
             tag.enabled,
