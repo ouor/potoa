@@ -253,9 +253,9 @@ fn sections_and_what_a_date_leaves_out() {
             .count,
         3
     );
-    app.engine.undo().unwrap();
+    app.engine.undo(None).unwrap();
     assert_eq!(app.all().sections, all.sections);
-    assert_eq!(app.engine.undo().unwrap_err().code, ErrorCode::NotFound);
+    assert_eq!(app.engine.undo(None).unwrap_err().code, ErrorCode::NotFound);
     for wrong in ["2200", "2023-01-01T00:00:00"] {
         let error = app
             .engine
@@ -354,7 +354,7 @@ fn a_person_is_replaced_in_one_step() {
         (people(0), people(1), people(2)),
         (vec![second], vec![second], vec![])
     );
-    app.engine.undo().unwrap();
+    app.engine.undo(None).unwrap();
     assert_eq!(
         (people(0), people(1), people(2)),
         (vec![first], vec![first], vec![])
@@ -565,8 +565,9 @@ fn a_review_page_and_its_undo() {
     }
     app.add(&app.photos());
     app.document(&app.all().photos, 0.6);
+    let to_review = || app.engine.get_library_summary().unwrap().to_review;
     let groups = app.engine.list_review_groups().unwrap();
-    assert_eq!((groups.len(), groups[0].photos), (1, 35));
+    assert_eq!((groups.len(), groups[0].photos, to_review()), (1, 35, 35));
     let (list, tag, value) = (ReviewList::Unsure, groups[0].tag, groups[0].value);
     let page = app.engine.get_review_page(list, tag, value, 100).unwrap();
     assert_eq!((page.photos.len(), page.remaining), (30, 35));
@@ -579,6 +580,7 @@ fn a_review_page_and_its_undo() {
     };
     let outcome = app.engine.submit_review(submission.clone()).unwrap();
     assert_eq!((outcome.remaining, outcome.sample), (5, None));
+    assert_eq!(to_review(), 5);
     assert_eq!(app.engine.undo_review().unwrap(), submission);
     assert_eq!(app.engine.undo_review().unwrap_err().code, ErrorCode::Stale);
     assert_eq!(app.engine.list_review_groups().unwrap()[0].photos, 35);

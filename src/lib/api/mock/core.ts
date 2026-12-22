@@ -154,6 +154,7 @@ export function endJob(finished = true) {
 
 // Changes, one step back
 
+let changes = 0;
 export let last: { change: Change; back: () => void } | null = null;
 
 /**
@@ -175,6 +176,7 @@ export function changed(
   targets.forEach(apply);
   countTags(photos);
   const change: Change = {
+    id: ++changes,
     kind,
     count: extra.count ?? targets.length,
     about: extra.about ?? null,

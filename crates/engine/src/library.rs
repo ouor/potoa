@@ -12,12 +12,12 @@ use potoa_core::{
 };
 use potoa_store::{
     library::{self, SkipReason},
-    search,
+    people, review, search,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::{Engine, import::ImportScope, jobs::JobKind, now};
+use crate::{Engine, import::ImportScope, jobs::JobKind, now, people::PHOTOS_TO_SHOW};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -50,6 +50,10 @@ pub struct LibrarySummary {
     /// Found but not analyzed because the user has not asked yet.
     pub new_photos: u32,
     pub edit_questions: u32,
+    /// Photos in the unsure groups of `list_review_groups`.
+    pub to_review: u32,
+    /// Groups to name and questions to answer, as in `get_people`.
+    pub people_to_do: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -155,6 +159,9 @@ impl Engine {
                 with_place: library::count_with_place(db)?,
                 new_photos: library::new_photos(db)?.len() as u32,
                 edit_questions: library::edit_questions(db)?.len() as u32,
+                to_review: review::count_unsure(db)?,
+                people_to_do: people::count_unnamed(db, PHOTOS_TO_SHOW)?
+                    + people::open_questions(db)?.len() as u32,
             })
         })
     }

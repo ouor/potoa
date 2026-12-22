@@ -12,6 +12,8 @@ import {
   TAGS,
   type Photo,
 } from "./library";
+import { countPeopleToDo } from "./people";
+import { countToReview } from "./review";
 import { scene } from "./scenes";
 
 function without(query: SearchQuery, condition: Condition): SearchQuery {
@@ -184,6 +186,8 @@ export const photoAnswers: Answers = {
       withPlace: photos.filter((p) => p.place.length > 0).length,
       newPhotos: scene.newPhotos ?? 0,
       editQuestions: editQuestions.length,
+      toReview: countToReview(),
+      peopleToDo: countPeopleToDo(),
     }),
   listEditQuestions: () => ok(editQuestions),
   answerEditQuestion: (question) => {
@@ -270,8 +274,9 @@ export const photoAnswers: Answers = {
     return changed("dates", targets, (photo) => (photo.human = null));
   },
   getLastChange: () => ok(last?.change ?? null),
-  undo: () => {
-    const change = undoLast();
-    return change ? ok(change) : fail("notFound");
+  undo: (change) => {
+    if (change !== null && change !== last?.change.id) return fail("stale");
+    const undone = undoLast();
+    return undone ? ok(undone) : fail("notFound");
   },
 };

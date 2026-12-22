@@ -226,7 +226,7 @@
         <DropdownMenu.Portal>
           <DropdownMenu.Content class="menu" sideOffset={6} align="end">
             {#if merged}
-              <DropdownMenu.Item class="menu-item" onSelect={undo}>
+              <DropdownMenu.Item class="menu-item" onSelect={() => void undo()}>
                 직전 합치기 취소
               </DropdownMenu.Item>
             {/if}

@@ -128,7 +128,10 @@ impl App {
     }
 
     fn questions(&self) -> u32 {
-        self.engine().get_people().unwrap().questions
+        let people = self.engine().get_people().unwrap();
+        let to_do = self.engine().get_library_summary().unwrap().people_to_do;
+        assert_eq!(to_do, people.unnamed.len() as u32 + people.questions);
+        people.questions
     }
 
     fn answer(&self, answer: PairAnswer) {
@@ -152,6 +155,7 @@ fn faces_are_found_grouped_and_named() {
     assert_eq!(overview.stage, FaceStage::Done);
     assert_eq!(overview.unnamed.len(), 1);
     assert_eq!(overview.unnamed[0].photos, 3);
+    assert_eq!(app.questions(), 0);
     // In two photos only.
     assert_eq!(overview.hidden.len(), 1);
 
@@ -199,7 +203,7 @@ fn new_faces_never_join_a_named_person() {
     app.answer(PairAnswer::Same);
     assert_eq!(app.found(first), (vec![1, 2, 3, 7], vec![]));
     assert_eq!(app.questions(), 0);
-    assert_eq!(app.engine().undo().unwrap().kind, ChangeKind::PairAnswer);
+    assert_eq!(app.engine().undo(None).unwrap().kind, ChangeKind::PairAnswer);
     assert_eq!(app.found(first), (vec![1, 2, 3], vec![7]));
     assert_eq!(app.questions(), 1);
 }
@@ -256,7 +260,7 @@ fn groups_are_merged_and_taken_apart_again() {
     let engine = app.engine();
     let (a, b) = (app.group_of(1), app.group_of(4));
     engine.merge_groups(vec![a, b], None).unwrap();
-    engine.undo().unwrap();
+    engine.undo(None).unwrap();
     assert_eq!((app.group_of(1), app.group_of(4)), (a, b));
 
     // With two names.
@@ -275,7 +279,7 @@ fn groups_are_merged_and_taken_apart_again() {
     engine.merge_groups(both, Some(first)).unwrap();
     assert_eq!(app.found(first).0, [1, 2, 3, 4, 5, 6]);
     assert_eq!(engine.get_people().unwrap().people.len(), 1);
-    engine.undo().unwrap();
+    engine.undo(None).unwrap();
     assert_eq!(app.found(first).0, [1, 2, 3]);
     assert_eq!(app.found(second).0, [2, 4, 5, 6]);
     assert_eq!(engine.get_people().unwrap().people.len(), 2);
@@ -312,7 +316,7 @@ fn moved_faces_never_come_back() {
     // Already there.
     let there = FaceTarget::Person { id: second };
     assert_eq!(engine.move_faces(vec![face], there).unwrap().count, 0);
-    engine.undo().unwrap();
+    engine.undo(None).unwrap();
     assert_eq!(app.found(first).0, [1, 2, 3, 4]);
     assert_eq!(engine.get_people().unwrap().people.len(), 1);
     assert_eq!(app.count("SELECT count(*) FROM face_pair_answer"), 0);
@@ -327,11 +331,11 @@ fn a_new_name_is_undone_and_not_the_merge_before() {
     let both = vec![Group::Person(first), Group::Person(second)];
     engine.merge_groups(both, Some(first)).unwrap();
     engine.create_person("둘째".into()).unwrap();
-    assert_eq!(engine.undo().unwrap().kind, ChangeKind::NewPerson);
-    assert_eq!(code(engine.undo()), ErrorCode::NotFound);
+    assert_eq!(engine.undo(None).unwrap().kind, ChangeKind::NewPerson);
+    assert_eq!(code(engine.undo(None)), ErrorCode::NotFound);
     assert_eq!(app.found(first).0.len(), 6);
     engine.remove_name(first).unwrap();
-    assert_eq!(code(engine.undo()), ErrorCode::NotFound);
+    assert_eq!(code(engine.undo(None)), ErrorCode::NotFound);
     // The merged group stays together without a name.
     app.add_photo(7, &[90.0]);
     assert_eq!(app.photos_in(app.group_of(1)), [1, 2, 3, 4, 5, 6]);
@@ -343,7 +347,7 @@ fn a_name_is_taken_off_again_also_after_another_search() {
     let engine = app.engine();
     let group = app.group_of(1);
     let person = app.name(1, "첫째");
-    assert_eq!(engine.undo().unwrap().kind, ChangeKind::Name);
+    assert_eq!(engine.undo(None).unwrap().kind, ChangeKind::Name);
     assert_eq!(app.group_of(1), group);
     assert_eq!(engine.get_people().unwrap().people, []);
     assert_eq!(app.count("SELECT count(*) FROM photo_person"), 0);
@@ -352,7 +356,7 @@ fn a_name_is_taken_off_again_also_after_another_search() {
     assert_eq!(app.name(1, "첫째"), person);
     app.add_photo(7, &[1.5]);
     assert_eq!(engine.get_last_change().unwrap().unwrap().kind, ChangeKind::Name);
-    engine.undo().unwrap();
+    engine.undo(None).unwrap();
     assert_eq!(engine.get_people().unwrap().people, []);
     assert_eq!(app.count("SELECT count(*) FROM photo_person"), 0);
     app.scan();
@@ -367,7 +371,7 @@ fn a_search_for_faces_leaves_the_decision_before() {
     let decision = engine.set_dates(vec![PhotoId(1)], date, true).unwrap();
     app.scan();
     assert_eq!(engine.get_last_change().unwrap(), Some(decision));
-    assert_eq!(engine.undo().unwrap().kind, ChangeKind::Dates);
+    assert_eq!(engine.undo(None).unwrap().kind, ChangeKind::Dates);
     assert_eq!(
         app.count("SELECT count(*) FROM photo WHERE human_date_start IS NOT NULL"),
         0

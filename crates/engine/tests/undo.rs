@@ -7,6 +7,7 @@ mod library_app;
 
 use library_app::App;
 use potoa_core::{
+    ErrorCode,
     criteria::{TagDefinition, ValueDefinition},
     ids::{PersonId, PhotoId},
     tag::{Strictness, TagKind, TagScope},
@@ -94,10 +95,10 @@ fn settings_of_tags_are_undone_instead_of_the_decision_before() {
         assert_eq!((change.kind, change.count), (kind, 1));
         assert_eq!(app.engine.get_last_change().unwrap(), Some(change));
         assert_ne!(app.engine.list_tags().unwrap(), before);
-        assert_eq!(app.engine.undo().unwrap().kind, kind);
+        assert_eq!(app.engine.undo(None).unwrap().kind, kind);
         assert_eq!(app.engine.list_tags().unwrap(), before, "{kind:?}");
         assert!(date_is_decided(&app), "{kind:?}");
-        assert!(app.engine.undo().is_err(), "one step");
+        assert!(app.engine.undo(None).is_err(), "one step");
     }
 }
 
@@ -141,19 +142,25 @@ fn names_and_new_people_are_undone() {
         .name_group(Group::Person(person), "둘째".into())
         .unwrap();
     assert!(matches!(same, NameOutcome::Named { change, .. } if change.count == 0));
-    assert_eq!(app.engine.undo().unwrap().about, about("둘째"));
+    assert_eq!(app.engine.undo(None).unwrap().about, about("둘째"));
     assert_eq!(names(&app), ["첫째"]);
-    assert!(app.engine.undo().is_err() && date_is_decided(&app), "one step");
+    assert!(
+        app.engine.undo(None).is_err() && date_is_decided(&app),
+        "one step"
+    );
 
     app.engine.create_person("셋째".into()).unwrap();
     assert_eq!(names(&app).len(), 2);
-    let undone = app.engine.undo().unwrap();
+    let undone = app.engine.undo(None).unwrap();
     assert_eq!(
         (undone.kind, undone.about),
         (ChangeKind::NewPerson, about("셋째"))
     );
     assert_eq!(names(&app), ["첫째"]);
-    assert!(app.engine.undo().is_err() && date_is_decided(&app), "one step");
+    assert!(
+        app.engine.undo(None).is_err() && date_is_decided(&app),
+        "one step"
+    );
 }
 
 #[test]
@@ -162,7 +169,7 @@ fn a_new_person_goes_together_with_the_photos() {
     let third = app.engine.create_person("셋째".into()).unwrap();
     let photos = vec![PhotoId(1), PhotoId(2)];
     app.engine.set_person(photos.clone(), third, Some(true)).unwrap();
-    let undone = app.engine.undo().unwrap();
+    let undone = app.engine.undo(None).unwrap();
     assert_eq!((undone.kind, undone.count), (ChangeKind::People, 2));
     assert_eq!(undone.about, about("셋째"));
     assert_eq!(names(&app), ["첫째"]);
@@ -171,11 +178,30 @@ fn a_new_person_goes_together_with_the_photos() {
     // Not when somebody else was put in, or later.
     let third = app.engine.create_person("셋째".into()).unwrap();
     app.engine.set_person(photos.clone(), first, Some(true)).unwrap();
-    app.engine.undo().unwrap();
+    app.engine.undo(None).unwrap();
     assert_eq!(names(&app).len(), 2);
     app.engine.set_person(photos, third, Some(true)).unwrap();
-    app.engine.undo().unwrap();
+    app.engine.undo(None).unwrap();
     assert_eq!(names(&app).len(), 2);
+}
+
+#[test]
+fn an_old_button_does_not_undo_a_newer_step() {
+    let (app, person) = app();
+    let stale = |change: &Change| app.engine.undo(change.id).unwrap_err().code == ErrorCode::Stale;
+    let old = decide(&app);
+    let new = app.engine.set_person(vec![PHOTO], person, Some(true)).unwrap();
+    assert!(old.id.is_some() && stale(&old));
+    assert_eq!(app.engine.undo(new.id).unwrap(), new);
+    assert!(stale(&new), "only once");
+
+    // Also when nothing is left, and when the next step comes after that.
+    let old = app.engine.set_person(vec![PHOTO], person, Some(true)).unwrap();
+    app.engine.remove_name(person).unwrap();
+    assert!(stale(&old));
+    app.engine.create_person("둘째".into()).unwrap();
+    assert!(stale(&old));
+    assert_eq!(names(&app), ["둘째"]);
 }
 
 #[test]
@@ -216,7 +242,7 @@ fn a_decision_for_good_leaves_nothing_to_undo() {
         decide(&app);
         step(&app, person);
         assert_eq!(app.engine.get_last_change().unwrap(), None, "{what}");
-        assert!(app.engine.undo().is_err(), "{what}");
+        assert!(app.engine.undo(None).is_err(), "{what}");
         assert!(date_is_decided(&app), "{what}");
     }
 
@@ -246,6 +272,6 @@ fn what_is_no_decision_about_the_library_leaves_the_last_one() {
     assert_eq!(asked.unwrap(), NameOutcome::Taken { by: person });
     app.engine.set_person(vec![PHOTO], person, None).unwrap();
     assert_eq!(app.engine.get_last_change().unwrap(), Some(decision));
-    app.engine.undo().unwrap();
+    app.engine.undo(None).unwrap();
     assert!(!date_is_decided(&app));
 }

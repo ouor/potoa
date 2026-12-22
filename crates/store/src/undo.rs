@@ -7,7 +7,7 @@
 use potoa_core::{
     criteria::TagDefinition,
     date::PartialDate,
-    ids::{ClusterId, FaceId, PersonId, PhotoId, RevisionId, TagId, ValueId},
+    ids::{ChangeId, ClusterId, FaceId, PersonId, PhotoId, RevisionId, TagId, ValueId},
     tag::Strictness,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -26,8 +26,10 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Change {
+    /// `None`: nothing changed, so there is nothing to undo.
+    pub id: Option<ChangeId>,
     pub kind: ChangeKind,
-    /// Photos, faces, groups or tags that changed. 0: nothing did, and there is nothing to undo.
+    /// Photos, faces, groups or tags that changed.
     pub count: u32,
     /// The tag or person it was about, by the present name. `None`: several, or groups,
     /// dates and answers, where a name would not tell what happened.
@@ -147,7 +149,8 @@ impl Words for PairVerdict {
 /// `count` is what the user sees. Without items nothing changed, and the step before
 /// stays the one to undo.
 pub fn record(db: &Transaction<'_>, kind: ChangeKind, count: usize, items: &[Before]) -> StoreResult<Change> {
-    let change = Change {
+    let mut change = Change {
+        id: None,
         kind,
         count: count as u32,
         about: about(db, kind, items)?,
@@ -161,6 +164,7 @@ pub fn record(db: &Transaction<'_>, kind: ChangeKind, count: usize, items: &[Bef
         params![Db(kind), change.count, now_ms()],
     )?;
     let batch = db.last_insert_rowid();
+    change.id = Some(ChangeId(batch as u32));
     // Only one step can be taken back, so older ones are useless.
     db.execute("DELETE FROM change_batch WHERE id < ?1", [batch])?;
     let mut insert = db.prepare("INSERT INTO change_item (batch_id, seq, before) VALUES (?1, ?2, ?3)")?;
@@ -238,7 +242,13 @@ pub fn last(db: &Transaction<'_>) -> StoreResult<Option<Change>> {
         return Ok(None);
     };
     let about = about(db, kind, &items_of(db, batch)?)?;
-    Ok(Some(Change { kind, count, about }))
+    let id = Some(ChangeId(batch as u32));
+    Ok(Some(Change {
+        id,
+        kind,
+        count,
+        about,
+    }))
 }
 
 /// Takes the last step back and returns it with the restored items. `None`: there is no
@@ -314,11 +324,14 @@ pub fn undo(db: &Transaction<'_>) -> StoreResult<Option<(Change, Vec<Before>)>> 
         faces::update_questions(db)?;
     }
     rebuild_people(db, &items)?;
-    db.execute(
-        "UPDATE change_batch SET undone_at = ?2 WHERE id = ?1",
-        params![batch, now_ms()],
-    )?;
-    Ok(Some((Change { kind, count, about }, items)))
+    end(db, "true")?;
+    let undone = Change {
+        id: Some(ChangeId(batch as u32)),
+        kind,
+        count,
+        about,
+    };
+    Ok(Some((undone, items)))
 }
 
 /// Brings the people of all photos up to date that these items are about.
@@ -345,16 +358,25 @@ pub(crate) fn rebuild_people(db: &Transaction<'_>, items: &[Before]) -> StoreRes
 /// For a decision that cannot be taken back: the step before it must not be undone in its
 /// place.
 pub fn forget(db: &Transaction<'_>) -> StoreResult<()> {
-    db.execute("DELETE FROM change_batch", [])?;
-    Ok(())
+    end(db, "true")
 }
 
 /// Takes the last step off when it changed groups of faces. For when its items would not
 /// fit any more: clusters were made again, or a person was forgotten.
 pub(crate) fn forget_groups(db: &Transaction<'_>) -> StoreResult<()> {
+    end(db, "kind IN ('merge', 'split', 'pair_answer')")
+}
+
+/// The row of the batch stays: the next one gets its number from it.
+fn end(db: &Transaction<'_>, condition: &str) -> StoreResult<()> {
+    let batches = format!("SELECT id FROM change_batch WHERE undone_at IS NULL AND {condition}");
     db.execute(
-        "DELETE FROM change_batch WHERE kind IN ('merge', 'split', 'pair_answer')",
+        &format!("DELETE FROM change_item WHERE batch_id IN ({batches})"),
         [],
+    )?;
+    db.execute(
+        &format!("UPDATE change_batch SET undone_at = ?1 WHERE id IN ({batches})"),
+        [now_ms()],
     )?;
     Ok(())
 }

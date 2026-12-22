@@ -337,7 +337,7 @@ fn a_tag_is_made_tried_improved_and_applied() {
         ..bicycle()
     };
     app.store.write(|db| tags::update(db, tag, &better)).unwrap();
-    assert_eq!(engine.undo().unwrap().kind, ChangeKind::Question);
+    assert_eq!(engine.undo(None).unwrap().kind, ChangeKind::Question);
     app.store.write(|db| tags::update(db, tag, &better)).unwrap();
     app.models.reply([yes(0.05)]);
     engine.start_trial(Some(tag)).unwrap();

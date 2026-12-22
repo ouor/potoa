@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use potoa_core::{
     AppError, AppResult, ErrorCode,
     date::{DatePrecision, PartialDate, PhotoDate, is_plausible},
-    ids::{ClusterId, FaceId, FileId, PersonId, PhotoId, TagId, ValueId},
+    ids::{ChangeId, ClusterId, FaceId, FileId, PersonId, PhotoId, TagId, ValueId},
     photo::PhotoFormat,
     save::{SaveInput, plan},
     search::PersonState,
@@ -232,11 +232,17 @@ impl Engine {
         self.read(undo::last)
     }
 
-    /// Takes back the last step of any kind, as a whole. One level.
-    pub fn undo(&self) -> AppResult<Change> {
-        self.change(|db| match undo::undo(db)? {
-            Some((change, _)) => Ok(change),
-            None => Err(AppError::new(ErrorCode::NotFound, "nothing to undo").into()),
+    /// Takes back the last step of any kind, as a whole. One level. `Stale` when `change`
+    /// is given and is not the last step any more.
+    pub fn undo(&self, change: Option<ChangeId>) -> AppResult<Change> {
+        self.change(|db| {
+            if change.is_some() && undo::last(db)?.and_then(|last| last.id) != change {
+                return Err(AppError::new(ErrorCode::Stale, "not the last change").into());
+            }
+            match undo::undo(db)? {
+                Some((undone, _)) => Ok(undone),
+                None => Err(AppError::new(ErrorCode::NotFound, "nothing to undo").into()),
+            }
         })
     }
 }

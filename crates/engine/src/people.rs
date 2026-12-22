@@ -128,7 +128,7 @@ pub enum NameOutcome {
 }
 
 /// Unnamed groups in fewer photos are not shown at first (PRD PPL-6).
-const PHOTOS_TO_SHOW: u32 = 3;
+pub(crate) const PHOTOS_TO_SHOW: u32 = 3;
 const FACES_IN_QUESTION: usize = 4;
 
 impl Engine {

@@ -127,6 +127,10 @@ function span(faces: FaceId[]): DateSpan | null {
   return source && from && to ? { from: { value: from, source }, to } : null;
 }
 
+const cards = () => [...clusters].map(card).sort((a, b) => b.photos - a.photos);
+const unnamed = () => (stage === "done" ? cards().filter((c) => c.photos >= 3) : []);
+export const countPeopleToDo = () => unnamed().length + (stage === "done" ? questions().length : 0);
+
 export const peopleAnswers: Answers = {
   getPeople: () => {
     const counts = new Map<PersonId, { photos: number; cover: FaceId | null }>();
@@ -143,12 +147,11 @@ export const peopleAnswers: Answers = {
       name,
       ...(counts.get(id) ?? { photos: 0, cover: null }),
     }));
-    const cards = [...clusters].map(card).sort((a, b) => b.photos - a.photos);
     return ok({
       stage,
       people: stage === "done" && !scene.faces ? people.sort((a, b) => b.photos - a.photos) : [],
-      unnamed: stage === "done" ? cards.filter((c) => c.photos >= 3) : [],
-      hidden: stage === "done" ? cards.filter((c) => c.photos < 3) : [],
+      unnamed: unnamed(),
+      hidden: stage === "done" ? cards().filter((c) => c.photos < 3) : [],
       questions: stage === "done" ? questions().length : 0,
     });
   },

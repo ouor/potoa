@@ -7,8 +7,8 @@ use potoa_core::{
     criteria::TagDefinition,
     date::PartialDate,
     ids::{
-        ClusterId, FaceId, FileId, FolderId, JobId, PersonId, PhotoId, SavePreviewId, SaveRunId, TagId,
-        ValueId,
+        ChangeId, ClusterId, FaceId, FileId, FolderId, JobId, PersonId, PhotoId, SavePreviewId, SaveRunId,
+        TagId, ValueId,
     },
     ports::AssetId,
     save::SaveOptions,
@@ -106,7 +106,7 @@ commands! {
     set_dates(photos: Vec<PhotoId>, date: PartialDate, include_captured: bool) -> Change;
     clear_dates(photos: Vec<PhotoId>) -> Change;
     get_last_change() -> Option<Change>;
-    undo() -> Change;
+    undo(change: Option<ChangeId>) -> Change;
 
     // tags
     list_tags() -> Vec<Tag>;

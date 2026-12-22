@@ -217,7 +217,7 @@ fn a_big_library_stays_usable() {
         .unwrap();
     time("merge with a name", start);
     let start = Instant::now();
-    engine.undo().unwrap();
+    engine.undo(None).unwrap();
     time("undo", start);
     let start = Instant::now();
     let faces = engine.get_group(Group::Person(person)).unwrap().faces;

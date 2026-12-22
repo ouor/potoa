@@ -88,6 +88,12 @@ const ROWS: &str = "FROM photo_tag s
     JOIN photo p ON p.id = s.photo_id AND p.visible = 1
     LEFT JOIN review_hold h ON h.photo_id = p.id AND h.tag_id = t.id";
 
+/// Photos in all groups of the first list together.
+pub fn count_unsure(db: &Transaction<'_>) -> StoreResult<u32> {
+    let count = format!("SELECT count(*) {ROWS} WHERE {}", ReviewList::Unsure.condition());
+    Ok(db.prepare_cached(&count)?.query_row([], |row| row.get(0))?)
+}
+
 /// All lists, each with the most photos first.
 pub fn groups(db: &Transaction<'_>) -> StoreResult<Vec<ReviewGroup>> {
     let mut groups: Vec<ReviewGroup> = Vec::new();

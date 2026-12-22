@@ -375,7 +375,7 @@ mod tests {
             test.engine.download_models(MODELS.to_vec()).unwrap();
             test.finish();
             assert_eq!(test.engine.get_last_change().unwrap(), decision);
-            test.engine.undo().unwrap();
+            test.engine.undo(None).unwrap();
             assert_eq!(test.engine.get_people().unwrap().people, []);
         }
     }

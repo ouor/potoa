@@ -33,7 +33,7 @@ export const commands = {
 	setDates: (photos: PhotoId[], date: string, includeCaptured: boolean, options?: InvokeOptions) => typedError<Change, AppError>(__TAURI_INVOKE("set_dates", { photos, date, includeCaptured }, options)),
 	clearDates: (photos: PhotoId[], options?: InvokeOptions) => typedError<Change, AppError>(__TAURI_INVOKE("clear_dates", { photos }, options)),
 	getLastChange: (options?: InvokeOptions) => typedError<Change | null, AppError>(__TAURI_INVOKE("get_last_change", undefined, options)),
-	undo: (options?: InvokeOptions) => typedError<Change, AppError>(__TAURI_INVOKE("undo", undefined, options)),
+	undo: (change: ChangeId | null, options?: InvokeOptions) => typedError<Change, AppError>(__TAURI_INVOKE("undo", { change }, options)),
 	listTags: (options?: InvokeOptions) => typedError<Tag[], AppError>(__TAURI_INVOKE("list_tags", undefined, options)),
 	setTagEnabled: (tag: TagId, enabled: boolean, options?: InvokeOptions) => typedError<Change, AppError>(__TAURI_INVOKE("set_tag_enabled", { tag, enabled }, options)),
 	previewStrictness: (tag: TagId, strictness: Strictness, options?: InvokeOptions) => typedError<StrictnessPreview, AppError>(__TAURI_INVOKE("preview_strictness", { tag, strictness }, options)),
@@ -214,8 +214,10 @@ export type BlockedFile = {
 
 /**  One undoable step a person took. Shown in a toast with "취소". */
 export type Change = {
+	/**  `None`: nothing changed, so there is nothing to undo. */
+	id?: ChangeId | null,
 	kind: ChangeKind,
-	/**  Photos, faces, groups or tags that changed. 0: nothing did, and there is nothing to undo. */
+	/**  Photos, faces, groups or tags that changed. */
 	count: number,
 	/**
 	 *  The tag or person it was about, by the present name. `None`: several, or groups,
@@ -223,6 +225,9 @@ export type Change = {
 	 */
 	about?: string | null,
 };
+
+/**  Never used again, so that an old "취소" cannot mean a newer step. */
+export type ChangeId = number;
 
 export type ChangeKind = "tags" | "people" | "dates" | "review" | "merge" | "split" | "pairAnswer" | 
 /**  A group got a name, or a person another one. */
@@ -436,6 +441,10 @@ export type LibrarySummary = {
 	/**  Found but not analyzed because the user has not asked yet. */
 	newPhotos: number,
 	editQuestions: number,
+	/**  Photos in the unsure groups of `list_review_groups`. */
+	toReview: number,
+	/**  Groups to name and questions to answer, as in `get_people`. */
+	peopleToDo: number,
 };
 
 export type License = {

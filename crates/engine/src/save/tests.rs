@@ -219,13 +219,13 @@ fn undo_after_a_save_takes_back_the_decision_and_not_the_files() {
     let decision = decide();
     let run = library.save(NOTHING);
     assert_eq!(engine.get_last_change().unwrap(), Some(decision.clone()));
-    assert_eq!(engine.undo().unwrap(), decision);
+    assert_eq!(engine.undo(None).unwrap(), decision);
     assert_eq!(
         library.words("plain.jpg"),
         ["바다"],
         "files change only by a save"
     );
-    assert!(engine.undo().is_err(), "a save is taken back in its own list");
+    assert!(engine.undo(None).is_err(), "a save is taken back in its own list");
 
     let decision = decide();
     library.work(JobKind::Restore, run);

@@ -47,23 +47,30 @@ function listOf(photo: Photo, tag: TagId): ReviewList | null {
 const inGroup = (list: ReviewList, tag: TagId, value: ValueId) =>
   photos.filter((p) => p.answers.get(tag)?.value === value && listOf(p, tag) === list);
 
-export const reviewAnswers: Answers = {
-  listReviewGroups: () => {
-    const groups = new Map<string, ReviewGroup>();
-    for (const tag of TAGS.filter((t) => t.enabled)) {
-      for (const photo of photos) {
-        const list = listOf(photo, tag.id);
-        const value = photo.answers.get(tag.id)?.value;
-        if (!list || typeof value !== "number") continue;
-        const name = `${list}:${value}`;
-        const group = groups.get(name) ?? { list, tag: tag.id, value, photos: 0, preview: [] };
-        group.photos++;
-        if (group.preview.length < 4) group.preview.push(photo.id);
-        groups.set(name, group);
-      }
+function allGroups(): ReviewGroup[] {
+  const groups = new Map<string, ReviewGroup>();
+  for (const tag of TAGS.filter((t) => t.enabled)) {
+    for (const photo of photos) {
+      const list = listOf(photo, tag.id);
+      const value = photo.answers.get(tag.id)?.value;
+      if (!list || typeof value !== "number") continue;
+      const name = `${list}:${value}`;
+      const group = groups.get(name) ?? { list, tag: tag.id, value, photos: 0, preview: [] };
+      group.photos++;
+      if (group.preview.length < 4) group.preview.push(photo.id);
+      groups.set(name, group);
     }
-    return ok([...groups.values()]);
-  },
+  }
+  return [...groups.values()];
+}
+
+export const countToReview = () =>
+  allGroups()
+    .filter((group) => group.list === "unsure")
+    .reduce((sum, group) => sum + group.photos, 0);
+
+export const reviewAnswers: Answers = {
+  listReviewGroups: () => ok(allGroups()),
   getReviewPage: (list, tag, value, size) => {
     const found = inGroup(list, tag, value);
     return ok({ photos: found.slice(0, size).map((p) => p.id), remaining: found.length });

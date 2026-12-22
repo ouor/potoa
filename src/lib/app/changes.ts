@@ -1,4 +1,4 @@
-import { commands, type Change, type Outcome } from "$lib/api";
+import { commands, type Change, type ChangeId, type Outcome } from "$lib/api";
 import { attempt, library } from "./library.svelte";
 import { photoCount } from "$lib/text";
 import { say } from "./toasts.svelte";
@@ -16,7 +16,7 @@ export async function change(
   // Everything was like that already: nothing to say or take back.
   if (done.count === 0) return true;
   library.changed(true);
-  say(text(done), { label: "취소", run: () => void undo() });
+  say(text(done), { label: "취소", run: () => void undo(done.id) });
   return true;
 }
 
@@ -50,11 +50,11 @@ export function undoneText({ kind, count }: Pick<Change, "kind" | "count">): str
   }
 }
 
-/** Takes back the last step of any kind. */
-export async function undo() {
+/** Takes back the last step of any kind, or this one and nothing done after it. */
+export async function undo(change: ChangeId | null = null) {
   const last = await commands.getLastChange();
   if (last.status === "ok" && !last.data) return say("취소할 것이 없어요");
-  const undone = await attempt(commands.undo());
+  const undone = await attempt(commands.undo(change));
   if (!undone) return;
   library.changed(true);
   say(undoneText(undone));

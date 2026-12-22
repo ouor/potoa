@@ -9,7 +9,7 @@ use potoa_core::{
     ids::{TagId, ValueId},
     search::{DateCondition, SearchQuery, TagValueRef, UnsureMode},
 };
-use potoa_store::{Store, StoreResult, search};
+use potoa_store::{Store, StoreResult, people, review, search};
 use potoa_testkit::{Rng, library};
 use rusqlite::{Transaction, params};
 
@@ -66,6 +66,20 @@ fn typical_searches_stay_within_a_second() {
     println!("photos of every value, for suggestions: {:?}", start.elapsed());
     assert!(start.elapsed() < LIMIT);
 
+    // The menu shows these after every change.
+    let start = Instant::now();
+    let to_review = store.read(review::count_unsure).unwrap();
+    println!("{to_review} unsure photos in {:?}", start.elapsed());
+    assert!(to_review > 0 && start.elapsed() < LIMIT);
+    let start = Instant::now();
+    let unnamed = store.read(|db| people::count_unnamed(db, 3)).unwrap();
+    let questions = store.read(people::open_questions).unwrap().len();
+    println!(
+        "{unnamed} groups and {questions} questions in {:?}",
+        start.elapsed()
+    );
+    assert!(unnamed > 0 && questions > 0 && start.elapsed() < LIMIT);
+
     // A new strictness rewrites the state of one tag on every photo.
     let start = Instant::now();
     store
@@ -103,6 +117,19 @@ fn fill(db: &Transaction<'_>) -> StoreResult<()> {
         }
     }
 
+    // A face in every photo, five for each of 3,000 people.
+    db.execute_batch(
+        "PRAGMA defer_foreign_keys = ON;
+         INSERT INTO analysis_setup (id, purpose, model, runtime, image_side, prompt_version, question_set)
+             VALUES (1, 'faces', '', '', 1, 0, '');
+         WITH RECURSIVE n (i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 2999)
+             INSERT INTO face_cluster (id) SELECT i FROM n;
+         WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 15000)
+             INSERT INTO face (photo_id, setup_id, cluster_id, box_left, box_top, box_width, box_height, score,
+                 embedding)
+             SELECT i, 1, i % 3000, 0, 0, 0.1, 0.1, 1, zeroblob(512) FROM n;
+         INSERT INTO face_question SELECT id, id + 1, 0.5 FROM face_cluster WHERE id < 200;",
+    )?;
     let mut rng = Rng::new(7);
     let mut photos = db.prepare(
         "INSERT INTO photo (id, fingerprint, format, width, height, auto_date_start, auto_date_end,
