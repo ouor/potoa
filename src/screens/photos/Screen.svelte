@@ -285,8 +285,7 @@
       .join(", "),
   );
   function errorText() {
-    const { title, help } = errorWords(search.error);
-    return { title, text: help };
+    return { title: "사진을 불러오지 못했어요", text: errorWords(search.error).help };
   }
   const tools = $derived(!!result && result.photos.length > 0);
 </script>
@@ -343,7 +342,7 @@
             날짜 모름 {photoCount(undated)}으로
           </Button>
         {/if}
-        {#if summary?.newPhotos && !selecting}
+        {#if summary?.newPhotos && tools && !selecting}
           <span class="sub new">
             새 사진 {photoCount(summary.newPhotos)}을 찾았어요
             <LinkButton
