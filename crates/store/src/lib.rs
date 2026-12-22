@@ -77,7 +77,7 @@ impl Store {
     /// Opens or creates the database and brings it to the newest schema. A copy is made
     /// next to it before an existing database is migrated.
     pub fn open(path: &Path) -> StoreResult<Self> {
-        backup::finish_restore(path)?;
+        backup::finish_replacement(path)?;
         let mut writer = Connection::open(path)?;
         configure(&writer)?;
         // Damage in the middle of the file would show only later, in some search.

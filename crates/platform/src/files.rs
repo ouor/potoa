@@ -88,14 +88,26 @@ impl FileSystem for WindowsFiles {
 
     fn show_in_explorer(&self, path: &Path) -> AppResult<()> {
         self.stat(path)?;
-        let windows = std::env::var_os("SystemRoot").map_or(PathBuf::from(r"C:\Windows"), PathBuf::from);
-        // Explorer reads its command line in its own way. A path has no quotes.
-        Command::new(windows.join("explorer.exe"))
-            .raw_arg(format!("/select,\"{}\"", path.display()))
-            .spawn()
-            .map_err(|e| AppError::io(&e))?;
-        Ok(())
+        explore(&format!("/select,\"{}\"", path.display()))
     }
+}
+
+/// Shows what is in a folder.
+pub fn open_folder(folder: &Path) -> AppResult<()> {
+    if !folder.is_dir() {
+        return Err(AppError::new(ErrorCode::NotFound, "folder"));
+    }
+    explore(&format!("\"{}\"", folder.display()))
+}
+
+/// Explorer reads its command line in its own way. A path has no quotes.
+fn explore(arguments: &str) -> AppResult<()> {
+    let windows = std::env::var_os("SystemRoot").map_or(PathBuf::from(r"C:\Windows"), PathBuf::from);
+    Command::new(windows.join("explorer.exe"))
+        .raw_arg(arguments)
+        .spawn()
+        .map_err(|e| AppError::io(&e))?;
+    Ok(())
 }
 
 pub fn sha256(path: &Path) -> AppResult<String> {

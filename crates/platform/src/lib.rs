@@ -5,5 +5,5 @@ mod files;
 mod power;
 
 pub use child::BoundChild;
-pub use files::{WindowsFiles, sha256};
+pub use files::{WindowsFiles, open_folder, sha256};
 pub use power::WindowsPower;

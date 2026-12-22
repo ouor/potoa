@@ -1,5 +1,6 @@
-//! Daily copies of the database (PRD SET-6). Restoring works without an open [`Store`],
-//! because it is needed when the database is damaged.
+//! Daily copies of the database (PRD SET-6), and what to do when it is damaged: restore
+//! one, or start with an empty library. Both work without an open [`Store`], keep the
+//! damaged file and never touch photos.
 //!
 //! [`Store`]: crate::Store
 
@@ -106,30 +107,59 @@ pub fn restore_at_next_start(database: &Path) -> AppResult<()> {
     if list(database)?.is_empty() {
         return Err(AppError::new(ErrorCode::NotFound, "no backup"));
     }
-    fs::write(marker(database), "").map_err(|e| file_error(&e))
+    fs::write(marker(database), RESTORE).map_err(|e| file_error(&e))
 }
+
+/// Begins an empty library at the next start and keeps the damaged file. Everything that
+/// was only in the app is gone from it, so a working database is refused.
+pub fn start_new_at_next_start(database: &Path) -> AppResult<()> {
+    if !is_damaged(database) {
+        return Err(AppError::invalid("database", "not damaged"));
+    }
+    fs::write(marker(database), START_NEW).map_err(|e| file_error(&e))
+}
+
+fn is_damaged(database: &Path) -> bool {
+    match open_reader(database).and_then(|reader| Ok(is_healthy(&reader)?)) {
+        Ok(healthy) => !healthy,
+        Err(error) => AppError::from(error).code == ErrorCode::DatabaseDamaged,
+    }
+}
+
+/// What is in the marker.
+const RESTORE: &str = "";
+const START_NEW: &str = "new";
 
 /// Called before the database is opened. Can be interrupted anywhere: the marker goes
 /// last, and until then the next start does it again.
-pub(crate) fn finish_restore(database: &Path) -> AppResult<()> {
-    if !marker(database).exists() {
-        return Ok(());
-    }
-    if let Some(newest) = list(database)?.first() {
+pub(crate) fn finish_replacement(database: &Path) -> AppResult<()> {
+    let wish = match fs::read_to_string(marker(database)) {
+        Ok(wish) => wish,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(file_error(&error)),
+    };
+    if wish == START_NEW {
+        set_aside(database)?;
+    } else if let Some(newest) = list(database)?.first() {
         let ready = with_suffix(database, ".restoring");
         fs::copy(file(database, *newest), &ready).map_err(|e| file_error(&e))?;
-        let damaged = with_suffix(database, &format!(".damaged-{}", now_ms()));
-        // The log belongs to the damaged file and would spoil the restored one.
-        for suffix in ["", "-wal", "-shm"] {
-            let (from, to) = (with_suffix(database, suffix), with_suffix(&damaged, suffix));
-            match fs::rename(from, to) {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(file_error(&error)),
-                _ => {}
-            }
-        }
+        set_aside(database)?;
         fs::rename(ready, database).map_err(|e| file_error(&e))?;
     }
     remove(&marker(database))
+}
+
+/// The log goes too: it belongs to the damaged file and would spoil the next one.
+fn set_aside(database: &Path) -> AppResult<()> {
+    let damaged = with_suffix(database, &format!(".damaged-{}", now_ms()));
+    for suffix in ["", "-wal", "-shm"] {
+        let (from, to) = (with_suffix(database, suffix), with_suffix(&damaged, suffix));
+        match fs::rename(from, to) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(file_error(&error)),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 fn folder(database: &Path) -> PathBuf {
