@@ -9,7 +9,7 @@ use std::{
 };
 
 use potoa_core::{AppError, AppResult, DiskShortage, ErrorCode, ids::JobId};
-use potoa_store::{StoreResult, Transaction, jobs as rows};
+use potoa_store::{StoreResult, Transaction, jobs as rows, save};
 
 use super::{Job, JobKind, JobStatus, NewJob, Progress, ResumeMode, SkippedPhotos, Step, Work, open};
 use crate::{Context, Event, import::ImportScope};
@@ -203,11 +203,14 @@ impl Scheduler {
     /// The job is gone at once; a step in flight still stores its result.
     pub fn cancel(&self, job: JobId) -> AppResult<()> {
         let mut state = self.shared.lock();
-        state.entry(job).ok_or_else(over)?;
-        self.shared
-            .context
-            .store
-            .write(|db| rows::set_status(db, job, "cancelled", None))?;
+        let kind = state.entry(job).ok_or_else(over)?.kind;
+        self.shared.context.store.write(|db| {
+            rows::set_status(db, job, "cancelled", None)?;
+            if matches!(kind, JobKind::Save | JobKind::Restore) {
+                save::end_cancelled(db)?;
+            }
+            Ok(())
+        })?;
         state.jobs.retain(|entry| entry.id != job);
         drop(state);
         self.hurry(job);

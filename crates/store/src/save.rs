@@ -377,7 +377,7 @@ pub fn interrupt_all(db: &Transaction<'_>) -> StoreResult<()> {
     Ok(())
 }
 
-/// Jobs are cancelled without asking the run.
+/// Ends the runs whose job was cancelled.
 pub fn end_cancelled(db: &Transaction<'_>) -> StoreResult<()> {
     db.execute(
         "UPDATE save_run SET status = 'done', ended_at = ?1

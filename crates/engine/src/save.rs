@@ -179,9 +179,6 @@ impl Engine {
         if shown.plan.files.is_empty() {
             return Err(AppError::invalid("preview", "nothing to save"));
         }
-        if self.runs()?.iter().any(|run| is_open(run.status)) {
-            return Err(changed());
-        }
         // A running analysis may add files meanwhile. They wait for the next save.
         let now = plan::make(&self.context, &shown.target, shown.options)?.files;
         let now: HashMap<_, _> = now.iter().map(|file| (file.file, file)).collect();
@@ -197,7 +194,12 @@ impl Engine {
         let files: Vec<_> = files.map(|file| (file.file, file.path, file.after)).collect();
         let target = serde_json::to_string(&shown.target)
             .map_err(|_| AppError::new(ErrorCode::Internal, "target as JSON"))?;
-        let run = store.write(|db| rows::start(db, shown.options, &target, &files))?;
+        let run = store.write(|db| {
+            if rows::runs(db)?.iter().any(|run| is_open(run.status)) {
+                return Err(changed().into());
+            }
+            rows::start(db, shown.options, &target, &files)
+        })?;
         *self.context.save_preview.lock() = None;
         self.start_job(JobKind::Save, &Scope { run }, None)
             .inspect_err(|_| {
@@ -208,11 +210,11 @@ impl Engine {
     /// Tries the `retryable` files again. Only for the newest run: an older one would undo
     /// what came after it.
     pub fn retry_save(&self, run: SaveRunId) -> AppResult<JobId> {
-        let newest = self.runs()?.into_iter().next().ok_or_else(changed)?;
-        if newest.id != run || newest.status != RunStatus::Done || newest.retryable() == 0 {
-            return Err(changed());
-        }
         self.context.store.write(|db| {
+            let newest = rows::runs(db)?.into_iter().next().ok_or_else(changed)?;
+            if newest.id != run || newest.status != RunStatus::Done || newest.retryable() == 0 {
+                return Err(changed().into());
+            }
             rows::plan_again(db, run)?;
             rows::set_status(db, run, RunStatus::Running)
         })?;
@@ -236,15 +238,16 @@ impl Engine {
 
     /// For the run with `can_restore`, and for restored ones with files still waiting.
     pub fn restore_save(&self, run: SaveRunId) -> AppResult<JobId> {
-        let runs = self.runs()?;
         let is_waiting =
             |row: &RunRow| row.id == run && row.status == RunStatus::Restored && row.in_effect > 0;
-        let is_busy = runs.iter().any(|row| is_open(row.status));
-        if is_busy || restorable(&runs) != Some(run) && !runs.iter().any(is_waiting) {
-            return Err(changed());
-        }
-        let store = &self.context.store;
-        store.write(|db| rows::set_status(db, run, RunStatus::Restoring))?;
+        self.context.store.write(|db| {
+            let runs = rows::runs(db)?;
+            let is_busy = runs.iter().any(|row| is_open(row.status));
+            if is_busy || restorable(&runs) != Some(run) && !runs.iter().any(is_waiting) {
+                return Err(changed().into());
+            }
+            rows::set_status(db, run, RunStatus::Restoring)
+        })?;
         self.start_or_end(JobKind::Restore, run)
     }
 
@@ -296,10 +299,7 @@ impl Engine {
     }
 
     fn runs(&self) -> AppResult<Vec<RunRow>> {
-        Ok(self.context.store.write(|db| {
-            rows::end_cancelled(db)?;
-            rows::runs(db)
-        })?)
+        Ok(self.context.store.read(rows::runs)?)
     }
 
     fn start_or_end(&self, kind: JobKind, run: SaveRunId) -> AppResult<JobId> {
