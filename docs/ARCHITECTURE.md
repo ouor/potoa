@@ -68,7 +68,7 @@ Svelte 화면 ── 명령 / AppEvent / http://photo.localhost ── src-tauri
 3. **미리 되돌려 보기:** 그 사본을 저장 전으로 되돌린 사본을 하나 더 만들어 똑같이 확인하고 지웁니다. 되돌릴 수 없는 파일에는 쓰지 않습니다. RAW의 새 `.xmp`는 지우면 되므로 하지 않습니다. 확인이 끝난 사본의 해시를 `saved_hash`(되돌릴 때는 `restored_hash`)에 적습니다.
 4. **바꾸기:** 원본이 그사이 바뀌지 않았으면 바꾸고, 원본은 백업 이름으로 남깁니다. `settle`이 결과를 해시로 확인한 뒤 백업을 지우고 `saved`로 적습니다.
 
-언제 꺼져도 파일은 옛것이거나 새것이고, 다음 시작 때 같은 `settle`이 해시로 가려냅니다. 마지막 순간에 다른 프로그램이 원본을 바꿨으면 그 내용을 돌려놓고, 둘 다 아니면 건드리지 않습니다. 한 번에 파일 세 개를 다루며, 파일끼리는 나누는 것이 없습니다. RAW는 원본 대신 옆의 `.xmp`에 씁니다. 앱이 쓴 낱말과 해시태그만 앱이 뺄 수 있습니다(`written_keyword`, `written_hashtag`).
+언제 꺼져도 파일은 옛것이거나 새것이고, 다음 시작 때 같은 `settle`이 해시로 가려냅니다. 마지막 순간에 다른 프로그램이 원본을 바꿨으면 그 내용을 돌려놓고, 둘 다 아니면 건드리지 않습니다. DB를 옛 백업으로 되돌려 저장 기록이 사라졌어도, 백업 이름에 원래 이름이 들어 있어 다음 불러오기가 제자리에 돌려놓습니다. 그 자리에 파일이 있으면 덮지 않고 문제로 알립니다. 한 번에 파일 세 개를 다루며, 파일끼리는 나누는 것이 없습니다. RAW는 원본 대신 옆의 `.xmp`에 씁니다. 앱이 쓴 낱말과 해시태그만 앱이 뺄 수 있습니다(`written_keyword`, `written_hashtag`).
 
 **여기를 고치면** 단계마다 프로세스를 죽여 보는 시험을 먼저 돌리세요: `cargo test -p potoa-engine --lib -- --ignored`. ExifTool이 도는 시험을 중간에 끊지 마세요.
 
@@ -109,8 +109,8 @@ Svelte 화면 ── 명령 / AppEvent / http://photo.localhost ── src-tauri
 - 얼굴 모델은 다릅니다. 다른 모델의 얼굴은 비교할 수 없어, 옛 얼굴이 있으면 얼굴 작업이 오류로 멈춥니다. 먼저 얼굴을 지우고 다시 찾게 하는 안내가 필요합니다.
 
 **파일 형식 추가.**
-- `core/src/photo.rs`, `engine/src/import.rs`, `exiftool/src/tags.rs`, `media/src/lib.rs`, `engine/src/save/work.rs`, `store/src/convert.rs`, `store/src/library.rs`, 그리고 `photo.format`의 CHECK를 바꾸는 마이그레이션(위의 주의).
-- 컴파일러는 이 가운데 일부만 알려 줍니다. RAW 확장자만 더할 때도 `import.rs`, `exiftool/src/tags.rs`, `engine/src/save/plan.rs`의 `RAW_EXTENSIONS` 세 곳입니다.
+- `core/src/photo.rs`(확장자와 저장되는 이름), `exiftool/src/tags.rs`, `media/src/lib.rs`, `engine/src/save/work.rs`, `store/src/convert.rs`, 그리고 `photo.format`의 CHECK를 바꾸는 마이그레이션(위의 주의).
+- 컴파일러는 이 가운데 일부만 알려 줍니다. RAW 확장자만 더할 때는 `core/src/photo.rs`의 `RAW_EXTENSIONS` 한 곳입니다. 이미 있는 형식의 이름은 사진을 알아보는 데 쓰이니 바꾸지 마세요.
 
 **파일 이름 규칙 추가.** `core/src/file_name.rs`의 `RULES`에 넣고 `RULES_VERSION`을 올립니다. 저장된 이름만 다시 읽습니다.
 
