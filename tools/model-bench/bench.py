@@ -114,12 +114,15 @@ def main() -> None:
     for name in ("server", "model", "mmproj", "photos", "labels", "out"):
         ap.add_argument("--" + name, required=True)
     ap.add_argument("--lang", choices=QUESTIONS, default="ko")
+    ap.add_argument("--questions", help="JSON file with questions to use instead of a built-in set")
+    ap.add_argument("--set-size", type=int, default=16, help="1 reads every question on its own")
     ap.add_argument("--side", type=int, default=1024)
     ap.add_argument("--ubatch", type=int, default=2048)
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--port", type=int, default=9941)
     a = ap.parse_args()
 
+    questions = json.loads(Path(a.questions).read_text("utf-8")) if a.questions else QUESTIONS[a.lang]
     labels = json.loads(Path(a.labels).read_text("utf-8"))
     names = list(labels)[: a.limit or None]
     log = open(Path(a.out).with_suffix(".server.log"), "w", encoding="utf-8")
@@ -141,7 +144,8 @@ def main() -> None:
             image = encode(Path(a.photos) / name, a.side)
             t0 = time.perf_counter()
             try:
-                r = post(a.port, {"state": None, "images": [image], "questions": QUESTIONS[a.lang]})
+                r = post(a.port, {"state": None, "images": [image], "questions": questions,
+                                   "set_size": a.set_size})
             except urllib.error.HTTPError as e:
                 errors.append(e.read().decode()[:200])
                 continue

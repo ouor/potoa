@@ -1,0 +1,72 @@
+{
+ "kind": {
+  "type": "choice",
+  "instructions": "이 이미지는 어떤 종류인가?",
+  "criteria": {
+   "photo": "카메라로 찍은 일반 사진",
+   "screenshot": "휴대폰이나 컴퓨터 화면 캡처",
+   "document": "문서나 영수증을 찍거나 스캔한 것"
+  }
+ },
+ "people": {
+  "type": "choice",
+  "instructions": "사진에 보이는 사람은 몇 명인가?",
+  "criteria": {
+   "0": "사람이 없음",
+   "1": "한 명",
+   "2": "두 명",
+   "many": "세 명 이상"
+  }
+ },
+ "place": {
+  "type": "choice",
+  "instructions": "사진을 찍은 곳은 실내인가 실외인가?",
+  "criteria": {
+   "indoor": "실내",
+   "outdoor": "실외",
+   "unknown": "모르겠음"
+  }
+ },
+ "food": {
+  "type": "noul",
+  "instructions": "음식이 보이는가?"
+ },
+ "pet": {
+  "type": "noul",
+  "instructions": "개나 고양이가 보이는가?"
+ },
+ "venue": {
+  "type": "choice",
+  "instructions": "사진을 찍은 장소의 종류는 무엇인가?",
+  "criteria": {
+   "home": "집 안",
+   "restaurant": "식당이나 카페",
+   "sea": "바다나 해변",
+   "mountain": "산이나 숲",
+   "city": "도심의 거리나 건물",
+   "none": "해당 없음"
+  }
+ },
+ "selfie": {
+  "type": "noul",
+  "instructions": "셀카인가?",
+  "criteria": {
+   "true": "찍힌 사람이 휴대폰을 직접 들고 자신을 찍음. 거울 셀카 포함",
+   "false": "다른 사람이 찍어 준 사진이거나 사람이 없음"
+  }
+ },
+ "event": {
+  "type": "choice",
+  "instructions": "어떤 행사의 사진인가?",
+  "criteria": {
+   "birthday": "생일",
+   "wedding": "결혼식",
+   "graduation": "졸업식",
+   "none": "해당 없음"
+  }
+ },
+ "poor": {
+  "type": "noul",
+  "instructions": "사진이 흔들렸거나 너무 어두운가?"
+ }
+}
