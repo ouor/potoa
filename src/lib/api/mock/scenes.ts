@@ -121,6 +121,7 @@ export const SAVE_SCENES = {
   usual: { label: "저장 기록 있음" },
   first: { label: "저장한 적 없음" },
   nothing: { label: "저장할 것 없음" },
+  unsafe: { label: "다시 해도 안 되는 파일" },
 };
 
 const address = new URLSearchParams(globalThis.location?.search ?? "");

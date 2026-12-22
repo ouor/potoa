@@ -1,9 +1,9 @@
 <script lang="ts" generics="File extends BlockedFile">
   import { commands, type BlockedFile } from "$lib/api";
-  import { attempt } from "$lib/app/library.svelte";
+  import { attempt, library } from "$lib/app/library.svelte";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import { hintsFor, reasonText } from "$lib/app/save-words";
-  import { count, shortPath } from "$lib/text";
+  import { count, pathInFolder } from "$lib/text";
   import { createVirtualizer } from "@tanstack/svelte-virtual";
   import { untrack, type Snippet } from "svelte";
   import Button from "./Button.svelte";
@@ -43,6 +43,8 @@
     const shown = viewport ? files.length : 0;
     untrack(() => $virtualizer.setOptions({ count: shown }));
   });
+
+  const nameOf = (file: File) => pathInFolder(file.path, library.folders ?? []);
 </script>
 
 {#if first > 0 && files.length > 0}
@@ -55,7 +57,7 @@
     <tbody>
       {#each files.slice(0, first) as file (file.path)}
         <tr>
-          <td title={file.path}>{shortPath(file.path)}</td>
+          <td title={file.path}>{nameOf(file)}</td>
           <td>{reason(file)}</td>
           <td>{@render buttons(file)}</td>
         </tr>
@@ -64,9 +66,15 @@
   </table>
 {/if}
 {#if files.length > first}
-  <LinkButton onclick={() => (open = true)}>
-    {first > 0 ? `${count(files.length - first)}개 더 보기` : "목록 보기"}
-  </LinkButton>
+  {#if first > 0}
+    <p class="more">
+      <LinkButton onclick={() => (open = true)}>
+        {count(files.length - first)}개 더 보기
+      </LinkButton>
+    </p>
+  {:else}
+    <LinkButton onclick={() => (open = true)}>목록 보기</LinkButton>
+  {/if}
 {/if}
 
 {#snippet buttons(file: File)}
@@ -110,7 +118,7 @@
         {const file = $derived(files[index])}
         {#if file}
           <div class="row" style:transform="translateY({start}px)">
-            <span class="ellipsis" title={file.path}>{file.path}</span>
+            <span class="ellipsis" title={file.path}>{nameOf(file)}</span>
             <span class="sub">{reason(file)}</span>
             {@render buttons(file)}
           </div>
@@ -134,8 +142,13 @@
     text-align: start;
   }
 
+  .more {
+    padding-top: var(--sp-3);
+  }
+
   td {
     padding: 11px var(--sp-4) 11px 0;
+    overflow-wrap: anywhere;
   }
 
   tr {

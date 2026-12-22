@@ -8,6 +8,7 @@
     notReached,
     restoreResult,
     saveResult,
+    worthRetrying,
   } from "$lib/app/save-words";
   import { count } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
@@ -28,6 +29,7 @@
   const words = $derived(saved ? saveResult(run) : restoreResult(run));
   const failed = $derived(saved ? failedFiles(run) : []);
   const left = $derived(saved ? notReached(run) : 0);
+  const again = $derived(saved ? worthRetrying(run) : 0);
 
   let heading = $state<HTMLElement | null>(null);
   onMount(() => heading?.focus());
@@ -74,12 +76,17 @@
   {/if}
 
   <div class="buttons">
-    {#if failed.length + left > 0}
+    {#if again > 0}
       <Button variant="write" icon={FilePen} onclick={() => saves.retry(run)}>
-        {left > 0 ? `남은 ${count(left + failed.length)}개 저장` : "실패한 파일만 다시 저장"}
+        {left > 0 ? `남은 ${count(again)}개 저장` : "실패한 파일만 다시 저장"}
       </Button>
     {/if}
-    <Button onclick={onhistory}>저장 기록 보기</Button>
+    <Button
+      variant={saved && failed.length > 0 && again === 0 ? "primary" : "secondary"}
+      onclick={onhistory}
+    >
+      저장 기록 보기
+    </Button>
     <Button variant="ghost" onclick={onclose}>새로 저장하기</Button>
   </div>
   {#if saved && run.canRestore}

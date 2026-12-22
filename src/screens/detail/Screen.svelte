@@ -30,7 +30,7 @@
   import { navigation } from "$lib/app/navigation.svelte";
   import { emptyQuery } from "$lib/app/query";
   import { search } from "$lib/app/search.svelte";
-  import { count, dateText, findValue, josa, shortPath, SOURCE_NAMES } from "$lib/text";
+  import { count, dateText, findValue, josa, pathInFolder, SOURCE_NAMES } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import DateSetter from "$lib/ui/DateSetter.svelte";
   import FaceImage from "$lib/ui/FaceImage.svelte";
@@ -496,7 +496,9 @@
         {#each detail.files as file (file.id)}
           <div class="file">
             <span class="path">
-              <span class="ellipsis" title={file.path}>{shortPath(file.path)}</span>
+              <span class="ellipsis" title={file.path}>
+                {pathInFolder(file.path, library.folders ?? [])}
+              </span>
               {#if !file.available || states.size > 1}
                 <span class="meta">{file.available ? SAVED[file.saved] : "찾을 수 없음"}</span>
               {/if}

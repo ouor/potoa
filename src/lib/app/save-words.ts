@@ -4,7 +4,8 @@ import { ERROR_WORDS } from "./errors";
 
 const REASONS: Partial<Record<ErrorCode, string>> = {
   internal: "알 수 없는 이유로 저장하지 못했어요",
-  formatUnsupported: "태그를 적을 수 없는 형식이에요",
+  // Also when taking back, so it does not say "저장".
+  formatUnsupported: "사진 안의 다른 정보를 잃을 수 있어 바꾸지 않았어요",
   folderDisconnected: "드라이브가 연결되지 않았어요",
 };
 export const reasonText = (code: ErrorCode) => REASONS[code] ?? ERROR_WORDS[code].title;
@@ -33,7 +34,7 @@ const SHORT: Partial<Record<ErrorCode, string>> = {
   fileCloudOnly: "OneDrive에만 있음",
   fileCorrupt: "깨진 파일",
   folderDisconnected: "드라이브 연결 안 됨",
-  formatUnsupported: "적을 수 없는 형식",
+  formatUnsupported: "다른 정보를 잃을 수 있음",
 };
 
 /** "읽기 전용 19개, 다른 프로그램이 사용 중 4개" */
@@ -43,6 +44,10 @@ export const reasonCounts = (files: BlockedFile[]): string =>
     .join(", ");
 
 export const failedFiles = (run: SaveRun): BlockedFile[] => [...run.failed, ...run.skipped];
+const LASTING: ErrorCode[] = ["formatUnsupported", "fileCorrupt"];
+/** Without those that would fail again until another program changes the file. */
+export const worthRetrying = (run: SaveRun) =>
+  notReached(run) + failedFiles(run).filter(({ code }) => !LASTING.includes(code)).length;
 /** Stopped before their turn: they are as they were. */
 export const notReached = (run: SaveRun) =>
   Math.max(0, run.planned - run.saved - run.failed.length - run.skipped.length);

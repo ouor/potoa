@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { BlockedFile, SaveRun } from "$lib/api";
-import { hintsFor, notReached, reasonCounts, saveResult } from "./save-words";
+import { hintsFor, notReached, reasonCounts, saveResult, worthRetrying } from "./save-words";
 
 const blocked = (code: BlockedFile["code"], files: number): BlockedFile[] =>
   Array.from({ length: files }, (_, i) => ({ file: null, path: `D:\\${i}.jpg`, code }));
@@ -43,4 +43,11 @@ test("reasons are counted, the most frequent first, each with its way out", () =
   const files = [...blocked("fileInUse", 4), ...blocked("fileReadOnly", 19)];
   expect(reasonCounts(files)).toBe("읽기 전용\u00a019개, 다른 프로그램이 사용 중\u00a04개");
   expect(hintsFor(files)).toHaveLength(2);
+});
+
+test("files that would lose other data are not offered again", () => {
+  const skipped = blocked("formatUnsupported", 9);
+  expect(worthRetrying(run({ planned: 100, saved: 91, skipped }))).toBe(0);
+  const failed = blocked("fileInUse", 2);
+  expect(worthRetrying(run({ planned: 100, saved: 80, skipped, failed }))).toBe(11);
 });

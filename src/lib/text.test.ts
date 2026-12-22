@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { dateText, durationText, josa, momentText, readDate, shortPath } from "./text";
+import { dateText, durationText, josa, momentText, pathInFolder, readDate } from "./text";
 
 test("dates show only what is known", () => {
   expect(dateText("2023")).toBe("2023년");
@@ -23,8 +23,11 @@ test("particles follow the word", () => {
 });
 
 test("long paths keep both ends", () => {
-  expect(shortPath("D:\\가족사진\\2023\\제주\\IMG_1.HEIC")).toBe("D:\\가족사진\\…\\IMG_1.HEIC");
-  expect(shortPath("D:\\백업\\여름\\IMG_1.HEIC")).toBe("D:\\백업\\여름\\IMG_1.HEIC");
+  const folders = [{ path: "C:\\사진\\집" }, { path: "C:\\사진\\집\\제주" }, { path: "E:\\" }];
+  expect(pathInFolder("c:\\사진\\집\\2023\\1.jpg", folders)).toBe("집\\2023\\1.jpg");
+  expect(pathInFolder("C:\\사진\\집\\제주\\1.jpg", folders)).toBe("제주\\1.jpg");
+  expect(pathInFolder("C:\\사진\\집들이\\1.jpg", folders)).toBe("C:\\사진\\집들이\\1.jpg");
+  expect(pathInFolder("E:\\여름\\1.jpg", folders)).toBe("E:\\여름\\1.jpg");
 });
 
 test("typed dates are read in the usual spellings", () => {

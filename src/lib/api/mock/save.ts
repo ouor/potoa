@@ -56,7 +56,7 @@ const tagOf = (word: string) =>
 const written = new Map<Photo, Set<string>>();
 /** Not at once: other files still make up answers. */
 let fillsAll = saveScene === "nothing";
-if (saveScene === "usual") {
+if (saveScene === "usual" || saveScene === "unsafe") {
   // Some were saved before and changed since.
   photos.filter((photo) => photo.id % 700 === 5).forEach((p) => written.set(p, new Set(["산"])));
 }
@@ -215,14 +215,22 @@ function follow(run: SaveRun, restores: boolean, already: number) {
       });
     } else {
       run.status = "done";
-      run.saved = already + done - run.failed.length;
+      run.saved = already + done - run.failed.length - run.skipped.length;
     }
     emit({ type: "libraryChanged" });
   };
   whenJobEnds({
     done: () => {
       const isRetry = already > 0;
-      if (!restores && !isRetry && run.planned > 100) {
+      if (!restores && saveScene === "unsafe") {
+        run.skipped = files(
+          Array.from(
+            { length: Math.min(9, run.planned - 1) },
+            (_, i) => `D:\\가족사진\\2016\\여행\\IMG_00${31 + i}.JPG`,
+          ),
+          "formatUnsupported",
+        );
+      } else if (!restores && !isRetry && run.planned > 100) {
         run.failed = files(
           Array.from({ length: 17 }, (_, i) => `D:\\가족사진\\2014\\DSC_0${192 + i}.JPG`),
           "fileReadOnly",

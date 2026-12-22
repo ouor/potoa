@@ -3,7 +3,7 @@
   import Undo2 from "@lucide/svelte/icons/undo-2";
   import type { SaveRun } from "$lib/api";
   import { errorWords } from "$lib/app/errors";
-  import { failedFiles, notReached } from "$lib/app/save-words";
+  import { failedFiles, notReached, worthRetrying } from "$lib/app/save-words";
   import { saves } from "$lib/app/saves.svelte";
   import { count, momentText } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
@@ -49,9 +49,9 @@
         </p>
       {/if}
       {#if left > 0}<p class="unsure">{count(left)}개는 저장하기 전에 멈췄어요</p>{/if}
-      {#if newest && run.status === "done" && failed.length + left > 0}
+      {#if newest && run.status === "done" && worthRetrying(run) > 0}
         <LinkButton onclick={() => saves.retry(run)}>
-          {left > 0 ? `남은 ${count(left + failed.length)}개 저장` : "실패한 파일만 다시 저장"}
+          {left > 0 ? `남은 ${count(worthRetrying(run))}개 저장` : "실패한 파일만 다시 저장"}
         </LinkButton>
       {/if}
       {#if run.restoreSkipped.length > 0}

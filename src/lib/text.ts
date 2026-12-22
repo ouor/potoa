@@ -72,11 +72,17 @@ export function valueName(tag: Tag, value: TagValue): string {
   return value.role === "normal" ? value.label : `${tag.name}: ${value.label}`;
 }
 
-/** Keeps the drive and the file name: `D:\가족사진\…\IMG_4127.HEIC`. */
-export function shortPath(path: string): string {
-  const parts = path.split("\\");
-  if (parts.length <= 4) return path;
-  return [parts[0], parts[1], "…", parts.at(-1)].join("\\");
+/**
+ * From the added folder on: `제주\IMG_1.HEIC` of `D:\사진\제주`. All of it when the file is in
+ * none of them, or when the folder is a whole drive.
+ */
+export function pathInFolder(path: string, folders: { path: string }[]): string {
+  const roots = folders
+    .map((folder) => folder.path.replace(/\\+$/, ""))
+    .filter((root) => path.toLowerCase().startsWith(`${root.toLowerCase()}\\`))
+    .sort((a, b) => b.length - a.length);
+  const parent = roots[0]?.lastIndexOf("\\") ?? -1;
+  return path.slice(parent + 1);
 }
 
 /** "2023", "2023-7", "2023.07.01", "2023년 7월" as `2023-07-01`, or `null`. */
