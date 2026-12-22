@@ -19,7 +19,7 @@ use potoa_store::{
 use super::{
     JobKind, Progress, Step, Work,
     models::{IMAGE_SIDE, Reply},
-    photo::{Unreadable, decode, position},
+    photo::{Look, Skipped, look, position},
     plan::{Plan, QuestionSet, Scope, range},
     speed::Speed,
 };
@@ -42,6 +42,7 @@ pub(crate) struct Tagging {
     /// Failed photos since the last answer. Stored once an answer shows that the model is
     /// well, so a broken model does not mark good photos as failed.
     suspects: Vec<Failure>,
+    skipped: Skipped,
 }
 
 struct Picture {
@@ -57,7 +58,13 @@ struct Failure {
 }
 
 impl Tagging {
-    pub fn open(context: Arc<Context>, job: JobId, kind: JobKind, scope: &str) -> AppResult<Self> {
+    pub fn open(
+        context: Arc<Context>,
+        job: JobId,
+        kind: JobKind,
+        scope: &str,
+        insisted: bool,
+    ) -> AppResult<Self> {
         let scope: Scope = serde_json::from_str(scope)
             .map_err(|_| AppError::new(ErrorCode::Internal, "unreadable job scope"))?;
         let (plan, speeds) = Self::plan(&context, job, kind, &scope)?;
@@ -70,6 +77,7 @@ impl Tagging {
             speeds,
             picture: None,
             suspects: Vec::new(),
+            skipped: Skipped::new(insisted),
         })
     }
 
@@ -121,22 +129,24 @@ impl Tagging {
         if self.picture.as_ref().is_none_or(|picture| picture.photo != photo) {
             self.picture = None;
             let start = Instant::now();
-            match decode(&self.context, photo, IMAGE_SIDE) {
-                Ok(image) => {
+            match look(&self.context, photo, IMAGE_SIDE)? {
+                Look::Photo(image) => {
+                    self.skipped.in_reach();
                     self.picture = Some(Picture {
                         photo,
                         jpeg: self.context.ports.decoder.encode_jpeg(&image, JPEG_QUALITY)?,
                         took: start.elapsed(),
                     });
                 }
-                Err(Unreadable::NotNow) => {
+                Look::NotNow(code) => {
                     self.leave_photo();
+                    self.skipped.add(photo, code)?;
                 }
-                Err(Unreadable::Broken(code)) => {
+                Look::Broken(code) => {
+                    self.skipped.in_reach();
                     let sets = self.leave_photo();
                     self.store_failure(&Failure { photo, sets, code }, Stage::Decode)?;
                 }
-                Err(Unreadable::Other(error)) => return Err(error),
             }
         }
         Ok(self.picture.as_ref())

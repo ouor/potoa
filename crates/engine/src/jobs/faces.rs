@@ -1,7 +1,7 @@
 //! Finds faces in photos nobody has looked at, then groups them (PRD PPL-1).
 
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::VecDeque,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -19,7 +19,7 @@ use potoa_store::{
 
 use super::{
     Progress, Step, Work,
-    photo::{Unreadable, decode, position},
+    photo::{Look, Skipped, look, position},
     speed::Speed,
 };
 use crate::Context;
@@ -35,14 +35,13 @@ pub(crate) struct FindFaces {
     context: Arc<Context>,
     job: JobId,
     queue: VecDeque<QueuedPhoto>,
-    /// Photos that cannot be read now. The next run tries them again.
-    skipped: HashSet<PhotoId>,
+    skipped: Skipped,
     speed: Speed,
     failures: usize,
 }
 
 impl FindFaces {
-    pub fn open(context: Arc<Context>, job: JobId) -> AppResult<Self> {
+    pub fn open(context: Arc<Context>, job: JobId, insisted: bool) -> AppResult<Self> {
         let (queue, speed) = context.store.read(|db| {
             let setup = context.ports.faces.as_deref().map(setup);
             let known = setup.map(|setup| rows::find_setup(db, &setup)).transpose()?;
@@ -53,7 +52,7 @@ impl FindFaces {
             context,
             job,
             queue: queue.into(),
-            skipped: HashSet::new(),
+            skipped: Skipped::new(insisted),
             speed: Speed::new(speed),
             failures: 0,
         })
@@ -88,16 +87,16 @@ impl FindFaces {
     }
 
     fn store(&mut self, photo: PhotoId, found: Found, took: Duration) -> AppResult<()> {
+        if !matches!(found, Found::NotNow(_)) {
+            self.skipped.in_reach();
+        }
         let (faces, problem) = match found {
             Found::Faces(faces) => {
                 self.failures = 0;
                 self.speed.add(took);
                 (faces, None)
             }
-            Found::NotNow => {
-                self.skipped.insert(photo);
-                return Ok(());
-            }
+            Found::NotNow(code) => return self.skipped.add(photo, code),
             Found::Failed(stage, code) => {
                 if stage == Stage::Faces {
                     self.failures += 1;
@@ -153,7 +152,7 @@ impl Work for FindFaces {
         if self.queue.is_empty() {
             // An import may have found more photos meanwhile.
             let mut photos = self.context.store.read(faces::not_scanned)?;
-            photos.retain(|photo| !self.skipped.contains(&photo.photo));
+            photos.retain(|photo| !self.skipped.contains(photo.photo));
             self.queue = photos.into();
         }
         let photos: Vec<_> = self.queue.iter().take(PHOTOS_AT_ONCE).copied().collect();
@@ -178,16 +177,15 @@ impl Work for FindFaces {
 enum Found {
     Faces(Vec<DetectedFace>),
     /// The file may be back at the next run, so the photo stays unanalyzed.
-    NotNow,
+    NotNow(ErrorCode),
     Failed(Stage, ErrorCode),
 }
 
 fn find(context: &Context, models: &dyn FaceAnalyzer, photo: PhotoId) -> AppResult<Found> {
-    let image = match decode(context, photo, IMAGE_SIDE) {
-        Ok(image) => image,
-        Err(Unreadable::NotNow) => return Ok(Found::NotNow),
-        Err(Unreadable::Broken(code)) => return Ok(Found::Failed(Stage::Decode, code)),
-        Err(Unreadable::Other(error)) => return Err(error),
+    let image = match look(context, photo, IMAGE_SIDE)? {
+        Look::Photo(image) => image,
+        Look::NotNow(code) => return Ok(Found::NotNow(code)),
+        Look::Broken(code) => return Ok(Found::Failed(Stage::Decode, code)),
     };
     // Once more, in case it was a moment without memory.
     let faces = models.analyze(&image).or_else(|_| models.analyze(&image));

@@ -444,6 +444,61 @@ fn a_tag_for_a_search_covers_only_the_photos_found_now() {
     );
 }
 
+/// Photo 60 is the newest, so its job would start with it.
+#[test]
+fn one_unreadable_photo_never_stops_the_others() {
+    let app = App::new(60, FakeModels::default());
+    app.decoder.fail("60.jpg", ErrorCode::Internal);
+    app.decoder.fail("59.jpg", ErrorCode::FileCorrupt);
+    app.finish_trial();
+    assert_eq!((app.analyzed(), app.failed()), (58, 1));
+    app.engine().start_faces().unwrap();
+    app.wait_until_idle();
+    assert_eq!(app.count("SELECT count(*) FROM face_scan"), 59);
+}
+
+#[test]
+fn a_lost_drive_stops_the_job_until_the_user_goes_on_without_it() {
+    for faces in [false, true] {
+        let app = App::new(60, FakeModels::default());
+        for photo in 41..=60 {
+            app.decoder
+                .fail(&format!("{photo}.jpg"), ErrorCode::FolderDisconnected);
+        }
+        let engine = app.engine();
+        let job = if faces {
+            engine.start_faces()
+        } else {
+            engine.start_trial(None)
+        };
+        let job = job.unwrap();
+        assert_eq!(
+            app.wait_until_paused().problem,
+            Some(ErrorCode::FolderDisconnected)
+        );
+        engine.resume_job(job, ResumeMode::Normal).unwrap();
+        app.wait_until_idle();
+        let done =
+            "SELECT (SELECT count(DISTINCT photo_id) FROM ai_answer) + (SELECT count(*) FROM face_scan)";
+        assert_eq!(app.count(done), 40);
+    }
+}
+
+/// Deleted in the Explorer since the last import.
+#[test]
+fn missing_files_in_a_folder_that_is_there_stop_nothing() {
+    let app = App::new(60, FakeModels::default());
+    let folder = app.folder.path().to_str().unwrap();
+    app.store
+        .write(|db| Ok(db.execute("UPDATE folder SET path = ?1", [folder])?))
+        .unwrap();
+    for photo in 41..=60 {
+        app.decoder.fail(&format!("{photo}.jpg"), ErrorCode::FileMissing);
+    }
+    app.finish_trial();
+    assert_eq!((app.analyzed(), app.failed()), (40, 0));
+}
+
 #[test]
 fn several_tags_are_applied_together_or_not_at_all() {
     let app = App::new(230, FakeModels::default());

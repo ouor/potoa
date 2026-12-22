@@ -60,17 +60,25 @@ pub(crate) struct Progress {
 }
 
 /// Only reads the database: also used to show the progress of a job that is not running.
-/// `scope` is what the job was started with, as JSON.
+/// `scope` is what the job was started with, as JSON. `insisted`: the user went on after
+/// the job had paused by itself.
 pub(crate) fn open(
     context: &Arc<Context>,
     job: JobId,
     kind: JobKind,
     scope: &str,
+    insisted: bool,
 ) -> AppResult<Box<dyn Work>> {
     match kind {
         JobKind::Import => Ok(Box::new(Import::new(context.clone(), read_scope(scope)?))),
-        JobKind::Trial | JobKind::Tags => Ok(Box::new(Tagging::open(context.clone(), job, kind, scope)?)),
-        JobKind::Faces => Ok(Box::new(FindFaces::open(context.clone(), job)?)),
+        JobKind::Trial | JobKind::Tags => Ok(Box::new(Tagging::open(
+            context.clone(),
+            job,
+            kind,
+            scope,
+            insisted,
+        )?)),
+        JobKind::Faces => Ok(Box::new(FindFaces::open(context.clone(), job, insisted)?)),
         JobKind::Save | JobKind::Restore => Ok(Box::new(FileWork::open(context, kind, read_scope(scope)?)?)),
     }
 }

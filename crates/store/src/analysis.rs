@@ -182,6 +182,8 @@ const READABLE: &str = "f.status = 'present' AND d.active = 1 AND d.connected = 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhotoSource {
     pub path: String,
+    /// The folder of the library it belongs to.
+    pub folder: String,
     pub format: PhotoFormat,
     pub orientation: Orientation,
 }
@@ -189,7 +191,7 @@ pub struct PhotoSource {
 /// Any readable file of the photo: they all hold the same image.
 pub fn source(db: &Transaction<'_>, photo: PhotoId) -> StoreResult<Option<PhotoSource>> {
     let mut row = db.prepare_cached(&format!(
-        "SELECT f.path, p.format, f.orientation
+        "SELECT f.path, p.format, f.orientation, d.path
          FROM photo p JOIN photo_file f ON f.photo_id = p.id JOIN folder d ON d.id = f.folder_id
          WHERE p.id = ?1 AND {READABLE} ORDER BY f.path_key LIMIT 1"
     ))?;
@@ -197,6 +199,7 @@ pub fn source(db: &Transaction<'_>, photo: PhotoId) -> StoreResult<Option<PhotoS
         .query_row([photo.0], |row| {
             Ok(PhotoSource {
                 path: row.get(0)?,
+                folder: row.get(3)?,
                 format: row.get::<_, Db<PhotoFormat>>(1)?.0,
                 orientation: Orientation::from_exif(row.get(2)?),
             })

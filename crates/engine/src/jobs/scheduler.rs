@@ -73,6 +73,8 @@ struct Entry {
     progress: Progress,
     problem: Option<ErrorCode>,
     shortage: Option<DiskShortage>,
+    /// The user let it go on after such a problem.
+    insisted: bool,
 }
 
 impl Entry {
@@ -80,6 +82,7 @@ impl Entry {
         self.wish = Wish::Run;
         self.mode = mode;
         self.started = false;
+        self.insisted = self.problem.is_some();
         self.problem = None;
         self.shortage = None;
     }
@@ -149,7 +152,6 @@ impl Scheduler {
         Ok(Self { shared, threads })
     }
 
-    /// While the same job is open, it goes on instead of a second one.
     /// Starts the jobs and makes `change` together, or neither. A job that is open for the
     /// same scope goes on instead of a second one.
     pub fn start_with(
@@ -248,7 +250,7 @@ fn recover(context: &Arc<Context>) -> AppResult<Vec<Entry>> {
                 .store
                 .write(|db| rows::set_status(db, row.id, "interrupted", None))?;
         }
-        let progress = open(context, row.id, kind, &row.scope)
+        let progress = open(context, row.id, kind, &row.scope, false)
             .map(|work| work.progress())
             .unwrap_or_default();
         jobs.push(Entry {
@@ -262,6 +264,7 @@ fn recover(context: &Arc<Context>) -> AppResult<Vec<Entry>> {
             progress,
             problem: row.pause_code.as_deref().and_then(ErrorCode::from_name),
             shortage: None,
+            insisted: false,
         });
     }
     Ok(jobs)
@@ -337,6 +340,7 @@ struct Chosen {
     kind: JobKind,
     scope: String,
     mode: ResumeMode,
+    insisted: bool,
 }
 
 enum Turn {
@@ -386,6 +390,7 @@ impl Shared {
                     kind: entry.kind,
                     scope: entry.scope.clone(),
                     mode: entry.mode,
+                    insisted: entry.insisted,
                 });
             }
             // A job that only gives way will need the model again soon.
@@ -495,6 +500,7 @@ impl Shared {
                     progress: Progress::default(),
                     problem: None,
                     shortage: None,
+                    insisted: false,
                 }),
             }
         }
@@ -640,7 +646,7 @@ fn advance(shared: &Shared, lane: Lane, opened: &mut Option<Opened>, chosen: &Ch
             if lane == Lane::Ai {
                 shared.context.models.use_gpu(chosen.mode == ResumeMode::Normal);
             }
-            let mut work = open(&shared.context, job, chosen.kind, &chosen.scope)?;
+            let mut work = open(&shared.context, job, chosen.kind, &chosen.scope, chosen.insisted)?;
             shared.set_progress(job, work.progress())?;
             let awake = shared.context.ports.power.stay_awake();
             let awake = awake
@@ -672,6 +678,7 @@ mod tests {
             progress: Progress::default(),
             problem: None,
             shortage: None,
+            insisted: false,
         });
         State {
             jobs: jobs.collect(),
