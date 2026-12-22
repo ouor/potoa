@@ -46,6 +46,16 @@ pub fn list(database: &Path) -> AppResult<Vec<Backup>> {
     Ok(backups)
 }
 
+/// The backups that would work, newest first. Reads them completely.
+pub fn list_healthy(database: &Path) -> AppResult<Vec<Backup>> {
+    let mut backups = list(database)?;
+    backups.retain(|backup| {
+        let opened = Connection::open(file(database, *backup));
+        opened.is_ok_and(|copy| is_healthy(&copy).unwrap_or(false))
+    });
+    Ok(backups)
+}
+
 /// Makes the copy of the day when the last one is older, and deletes the oldest. A
 /// damaged database never replaces a good copy, and neither does a library without photos.
 pub fn make_if_due(store: &Store) -> AppResult<()> {
@@ -195,21 +205,28 @@ pub(crate) fn is_healthy(connection: &Connection) -> rusqlite::Result<bool> {
     })
 }
 
-/// Puts the newest backup in place at the next start and keeps the damaged file.
+/// Puts the newest healthy backup in place at the next start and keeps the damaged file.
+/// What was decided since then is lost, so a working database is refused.
 pub fn restore_at_next_start(database: &Path) -> AppResult<()> {
-    if list(database)?.is_empty() {
-        return Err(AppError::new(ErrorCode::NotFound, "no backup"));
+    if list_healthy(database)?.is_empty() {
+        return Err(AppError::new(ErrorCode::NotFound, "no healthy backup"));
     }
+    refuse_working(database)?;
     fs::write(marker(database), RESTORE).map_err(|e| file_error(&e))
 }
 
 /// Begins an empty library at the next start and keeps the damaged file. Everything that
 /// was only in the app is gone from it, so a working database is refused.
 pub fn start_new_at_next_start(database: &Path) -> AppResult<()> {
-    if !is_damaged(database) {
-        return Err(AppError::invalid("database", "not damaged"));
-    }
+    refuse_working(database)?;
     fs::write(marker(database), START_NEW).map_err(|e| file_error(&e))
+}
+
+fn refuse_working(database: &Path) -> AppResult<()> {
+    if is_damaged(database) {
+        return Ok(());
+    }
+    Err(AppError::invalid("database", "not damaged"))
 }
 
 fn is_damaged(database: &Path) -> bool {
@@ -233,7 +250,7 @@ pub(crate) fn finish_replacement(database: &Path) -> AppResult<()> {
     };
     if wish == START_NEW {
         set_aside(database)?;
-    } else if let Some(newest) = list(database)?.first() {
+    } else if let Some(newest) = list_healthy(database)?.first() {
         let ready = with_suffix(database, RESTORING);
         fs::copy(file(database, *newest), &ready).map_err(|e| file_error(&e))?;
         set_aside(database)?;

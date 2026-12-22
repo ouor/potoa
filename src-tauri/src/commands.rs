@@ -212,14 +212,19 @@ async fn choose_model_file(app: AppHandle, backend: State<'_, Backend>) -> AppRe
     .await
 }
 
-/// Newest first. Works while the database is damaged.
+/// Newest first. When the database cannot be used, only those that would replace it well.
 #[tauri::command]
 async fn list_backups(backend: State<'_, Backend>) -> AppResult<Vec<Backup>> {
     let database = backend.database.clone();
-    blocking(move || backup::list(&database)).await
+    let list = match backend.engine() {
+        Ok(_) => backup::list,
+        Err(_) => backup::list_healthy,
+    };
+    blocking(move || list(&database)).await
 }
 
-/// Goes back to the newest backup and restarts the app.
+/// Goes back to the newest healthy backup and restarts the app. `NotFound` without one,
+/// `InvalidInput` when the database is not damaged.
 #[tauri::command]
 async fn restore_backup(app: AppHandle, backend: State<'_, Backend>) -> AppResult<()> {
     let database = backend.database.clone();

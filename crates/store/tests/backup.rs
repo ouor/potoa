@@ -240,3 +240,44 @@ fn copies_after_saves_do_not_push_out_older_days() {
     let ages: Vec<_> = ages.iter().map(|copy| (now - copy.made_at) / HOUR).collect();
     assert_eq!(ages, [0, older[2], older[0]]);
 }
+
+#[test]
+fn the_newest_healthy_backup_is_used_and_without_one_nothing_moves() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("potoa.db");
+    let store = Store::open(&path).unwrap();
+    add_photo(&store);
+    store.write(|db| settings::set(db, "answer", &42)).unwrap();
+    backup::make_now(&store).unwrap();
+    let good = backup::list(&path).unwrap()[0];
+    let refused = backup::restore_at_next_start(&path).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::InvalidInput, "it works");
+    drop(store);
+
+    let file = |made_at: i64| folder.path().join(format!("backups/potoa-{made_at}.db"));
+    let newer = good.made_at + 1000;
+    let mut bytes = fs::read(file(good.made_at)).unwrap();
+    bytes[8192..40_960].fill(0xAB);
+    fs::write(file(newer), &bytes).unwrap();
+    damage(&path);
+    assert_eq!(backup::list(&path).unwrap().len(), 2);
+    assert_eq!(backup::list_healthy(&path).unwrap(), [good]);
+    backup::restore_at_next_start(&path).unwrap();
+    let store = Store::open(&path).unwrap();
+    assert_eq!(
+        store.read(|db| settings::get::<i32>(db, "answer")).unwrap(),
+        Some(42)
+    );
+    assert_eq!(kept(folder.path()), 1);
+    drop(store);
+
+    // The last good one went bad after it was chosen.
+    damage(&path);
+    backup::restore_at_next_start(&path).unwrap();
+    fs::write(file(good.made_at), &bytes).unwrap();
+    let error: potoa_core::AppError = Store::open(&path).err().unwrap().into();
+    assert_eq!(error.code, ErrorCode::DatabaseDamaged);
+    assert_eq!(kept(folder.path()), 1, "the database is still in its place");
+    let refused = backup::restore_at_next_start(&path).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::NotFound);
+}
