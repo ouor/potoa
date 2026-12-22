@@ -82,3 +82,7 @@ opt-level = 2
 # Compares every face with every other one.
 [profile.dev.package.potoa-core]
 opt-level = 2
+
+# Works on every pixel.
+[profile.dev.package.potoa-media]
+opt-level = 2
