@@ -2844,6 +2844,7 @@ dependencies = [
  "potoa-assets",
  "potoa-core",
  "potoa-exiftool",
+ "potoa-llama",
  "potoa-media",
  "potoa-platform",
  "potoa-store",

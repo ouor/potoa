@@ -23,6 +23,7 @@ tracing.workspace = true
 image.workspace = true
 potoa-assets.workspace = true
 potoa-exiftool.workspace = true
+potoa-llama.workspace = true
 potoa-media.workspace = true
 potoa-platform.workspace = true
 potoa-testkit.workspace = true
