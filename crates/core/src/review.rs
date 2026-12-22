@@ -4,10 +4,7 @@ use std::collections::HashMap;
 
 use crate::{date::PartialDate, ids::PhotoId, tag::ValueRole};
 
-pub const PAGE_SIZE: usize = 30;
 pub const SAMPLE_SIZE: usize = 30;
-/// This many wrong answers in a sample suggest stricter scores or a better question.
-pub const SAMPLE_WARNING: usize = 3;
 /// Above this unsure share the trial suggests rewriting the question.
 pub const UNSURE_WARNING_PERCENT: u32 = 20;
 

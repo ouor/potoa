@@ -5,7 +5,6 @@ pub(crate) mod work;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, PoisonError},
 };
 
 use potoa_core::{
@@ -106,22 +105,12 @@ const LAST_PLACE: &str = "copy_place";
 /// Stays free: Windows and the app itself need some room.
 const SPARE: u64 = 64 << 20;
 
-/// The last preview. Only one is on the screen at a time.
-#[derive(Default)]
-pub(crate) struct LastPreview(Mutex<Option<Shown>>);
-
-struct Shown {
-    id: CopyPreviewId,
+/// What a preview showed.
+pub(crate) struct Shown {
     photos: Vec<PhotoId>,
     place: PathBuf,
     /// Without a number.
     name: String,
-}
-
-impl LastPreview {
-    fn lock(&self) -> MutexGuard<'_, Option<Shown>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
 }
 
 impl Engine {
@@ -151,45 +140,32 @@ impl Engine {
             .err()
             .map(|error| error.code);
         let service = self.context.ports.copies.sync_service(&place);
-        let mut last = self.context.copy_preview.lock();
-        let id = CopyPreviewId(last.as_ref().map_or(1, |shown| shown.id.0 + 1));
         let is_free = |name: &String| place.join(name).symlink_metadata().is_err();
-        let preview = CopyPreview {
-            id,
-            photos: photos.len() as u32,
+        let free_name = names(&name).find(is_free).unwrap_or_default();
+        let count = photos.len() as u32;
+        let shown_place = shown_place.to_owned();
+        let id = self.context.copy_preview.put(Shown { photos, place, name });
+        Ok(CopyPreview {
+            id: CopyPreviewId(id),
+            photos: count,
             unsure,
             bytes: room.bytes,
-            place: shown_place.to_owned(),
-            name: names(&name).find(is_free).unwrap_or_default(),
+            place: shown_place,
+            name: free_name,
             free_bytes: room.free,
             uploads: service.map(|service| CopyUploads {
                 service: service.name,
             }),
             problem: problem.or(room.missing.map(|_| ErrorCode::DiskFull)),
-        };
-        *last = Some(Shown {
-            id,
-            photos,
-            place,
-            name,
-        });
-        Ok(preview)
+        })
     }
 
     /// Makes the folder and starts to copy. Fails with the `problem` of the preview, also
     /// when that came up only now. `stale`: not the last preview.
     pub fn start_copy(&self, preview: CopyPreviewId) -> AppResult<JobId> {
-        // Taken out, so that a second click does not start a second copy.
-        let shown = self
-            .context
-            .copy_preview
-            .lock()
-            .take_if(|shown| shown.id == preview);
-        let shown = shown.ok_or_else(|| AppError::new(ErrorCode::Stale, "not the last preview"))?;
-        self.start_shown(&shown).inspect_err(|_| {
-            // It can be tried again, unless there is a new one.
-            self.context.copy_preview.lock().get_or_insert(shown);
-        })
+        let shown = self.context.copy_preview.take(preview.0)?;
+        self.start_shown(&shown)
+            .inspect_err(|_| self.context.copy_preview.put_back(preview.0, shown))
     }
 
     fn start_shown(&self, shown: &Shown) -> AppResult<JobId> {

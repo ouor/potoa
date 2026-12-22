@@ -25,8 +25,8 @@ use serde::{Deserialize, Serialize};
 use super::{as_place, refuse_library, require_room};
 use crate::{
     Context,
+    held::{HELD, patiently},
     jobs::{self, Progress, Work, time_left},
-    save::work::{HELD, patiently},
 };
 
 /// The scope of the job, as stored.

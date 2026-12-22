@@ -46,6 +46,17 @@ impl JobKind {
         matches!(self, Self::Save | Self::Restore)
     }
 
+    /// The trial is what the user waits for, so the others leave the PC to it. Copying needs
+    /// little, and somebody waits for that too.
+    fn waits_for_trial(self) -> bool {
+        matches!(self, Self::Import | Self::Faces)
+    }
+
+    /// Its results show in the library.
+    fn changes_library(self) -> bool {
+        self != Self::Copy
+    }
+
     /// Lower runs first and is shown first.
     fn rank(self) -> u8 {
         match self {
@@ -299,8 +310,11 @@ fn recover(context: &Arc<Context>) -> AppResult<Vec<Entry>> {
     let open_rows = context.store.read(rows::list_open)?;
     let mut jobs = Vec::new();
     for row in open_rows {
-        let kind = JobKind::from_name(&row.kind)
-            .ok_or_else(|| AppError::new(ErrorCode::Internal, "unknown job kind"))?;
+        // A new kind needs no migration, so an older version of the app can meet one.
+        let Some(kind) = JobKind::from_name(&row.kind) else {
+            tracing::warn!(job = row.id.0, "a job of an unknown kind is left alone");
+            continue;
+        };
         let wish = match row.status.as_str() {
             "paused" => Wish::Pause,
             _ if kind == JobKind::Import => Wish::Run,
@@ -347,9 +361,7 @@ impl State {
         let blocked = match lane {
             Lane::Ai => waiting().any(|other| other.kind.is_exclusive()) || self.exclusive_is_running(),
             Lane::Cpu if job.kind.is_exclusive() => self.running[Lane::Ai as usize].is_some(),
-            // Somebody waits for it, and it needs little of the PC.
-            Lane::Cpu if job.kind == JobKind::Copy => false,
-            Lane::Cpu => waiting().any(|other| other.kind == JobKind::Trial),
+            Lane::Cpu => job.kind.waits_for_trial() && waiting().any(|other| other.kind == JobKind::Trial),
         };
         (!blocked).then_some(job.id)
     }
@@ -577,7 +589,7 @@ impl Shared {
                         }
                         open.id
                     }
-                    None => rows::insert(db, kind.name(), &job.scope, job.photos.as_deref())?,
+                    None => rows::insert(db, &kind.name(), &job.scope, job.photos.as_deref())?,
                 });
             }
             Ok(ids)
@@ -700,8 +712,7 @@ impl Shared {
     }
 
     fn announce_results(&self, kind: JobKind, now: bool) {
-        // Changes nothing in the library.
-        if kind == JobKind::Copy {
+        if !kind.changes_library() {
             return;
         }
         let mut state = self.lock();

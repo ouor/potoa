@@ -30,7 +30,7 @@ pub(super) fn look(context: &Context, photo: PhotoId, long_side: u32) -> AppResu
     };
     let error = match read(context, &source, long_side) {
         Ok(image) => {
-            keep_tile(context, photo, source.orientation, &image)?;
+            keep_tile(context, photo, source.orientation, &image);
             return Ok(Look::Photo(image));
         }
         Err(error) => error,

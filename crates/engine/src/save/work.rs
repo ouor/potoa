@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
     thread,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use potoa_core::{
@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use super::plan::{from_ns, writable};
 use crate::{
     Context, Event,
+    held::{HELD, patiently},
     jobs::{self, JobKind, Progress, Work, time_left},
 };
 
@@ -426,21 +427,6 @@ fn check_space(context: &Context, path: &Path) -> AppResult<()> {
         return Err(AppError::disk_full(shortage, "for the copy of a photo"));
     }
     Ok(())
-}
-
-/// What Windows says about a file that another program has open.
-pub(crate) const HELD: &[ErrorCode] = &[ErrorCode::FileInUse, ErrorCode::FileReadOnly];
-
-/// Virus scanners and search indexes look at every new file and hold it for a moment.
-/// That is no reason to give up on a photo.
-pub(crate) fn patiently<T>(codes: &[ErrorCode], mut attempt: impl FnMut() -> AppResult<T>) -> AppResult<T> {
-    for pause in [5, 10, 20, 50, 100, 200, 400, 800] {
-        match attempt() {
-            Err(error) if codes.contains(&error.code) => thread::sleep(Duration::from_millis(pause)),
-            result => return result,
-        }
-    }
-    attempt()
 }
 
 /// Puts the finished file in place, or nothing, and keeps what was there as the backup.

@@ -8,6 +8,7 @@ mod apply;
 pub mod copy;
 mod draft;
 pub mod events;
+mod held;
 mod import;
 pub mod jobs;
 pub mod library;
@@ -18,6 +19,7 @@ pub mod pictures;
 pub mod review;
 pub mod save;
 pub mod search;
+mod shown;
 pub mod system;
 pub mod tags;
 #[cfg(test)]
@@ -36,7 +38,10 @@ use potoa_core::{
 };
 use potoa_store::{Store, StoreResult, Transaction, undo};
 
-use crate::jobs::{Models, Scheduler};
+use crate::{
+    jobs::{Models, Scheduler},
+    shown::LastShown,
+};
 
 pub use events::{Event, EventSink};
 pub use potoa_store::undo::{Change, ChangeKind};
@@ -67,8 +72,8 @@ pub(crate) struct Context {
     pub ports: Ports,
     pub events: Arc<dyn EventSink>,
     pub downloads: models::Downloads,
-    pub save_preview: save::LastPreview,
-    pub copy_preview: copy::LastPreview,
+    pub save_preview: LastShown<save::Shown>,
+    pub copy_preview: LastShown<copy::Shown>,
     /// Small pictures. May be deleted at any time.
     pub cache: PathBuf,
     pub pictures: pictures::Line,
@@ -93,8 +98,8 @@ impl Engine {
             ports,
             events,
             downloads: models::Downloads::default(),
-            save_preview: save::LastPreview::default(),
-            copy_preview: copy::LastPreview::default(),
+            save_preview: LastShown::default(),
+            copy_preview: LastShown::default(),
             cache,
             pictures: pictures::Line::default(),
             models,

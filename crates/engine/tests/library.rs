@@ -318,6 +318,24 @@ fn the_start_looks_everywhere_although_one_folder_was_not_finished() {
     }
 }
 
+/// A kind that is added later needs no migration, so this version may meet one.
+#[test]
+fn a_job_of_an_unknown_kind_does_not_keep_the_app_closed() {
+    let app = App::new();
+    app.engine.stop_all().unwrap();
+    let insert =
+        "INSERT INTO job (kind, status, scope, created_at) VALUES ('fromTheFuture', 'running', '{}', 0)";
+    app.store.write(|db| Ok(db.execute(insert, [])?)).unwrap();
+    let next = app.next_start();
+    assert!(next.get_jobs().unwrap().jobs.is_empty());
+    let left = "SELECT status FROM job WHERE ended_at IS NULL";
+    let status: String = app
+        .store
+        .read(|db| Ok(db.query_row(left, [], |row| row.get(0))?))
+        .unwrap();
+    assert_eq!(status, "running");
+}
+
 #[test]
 fn folders_inside_each_other_show_photos_once() {
     let app = App::new();

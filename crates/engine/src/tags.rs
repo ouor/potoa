@@ -286,7 +286,7 @@ fn describe(db: &Transaction<'_>, row: TagRow) -> StoreResult<Tag> {
 /// The searches a question was applied to, newest first.
 fn searches(db: &Transaction<'_>, wanted: RevisionId) -> StoreResult<Vec<SearchQuery>> {
     let mut searches = Vec::new();
-    for scope in jobs::scopes(db, JobKind::Tags.name())? {
+    for scope in jobs::scopes(db, &JobKind::Tags.name())? {
         let Ok(scope) = serde_json::from_str::<Scope>(&scope) else {
             tracing::warn!("the scope of an old job is unreadable");
             continue;

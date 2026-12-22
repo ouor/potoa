@@ -32,7 +32,7 @@ pub(crate) struct Scope {
 
 /// Whether a run for all photos of that time ever came to its end.
 pub(super) fn was_library_analyzed(db: &Transaction<'_>) -> StoreResult<bool> {
-    let scopes = jobs::finished_scopes(db, JobKind::Tags.name())?;
+    let scopes = jobs::finished_scopes(db, &JobKind::Tags.name())?;
     let mut scopes = scopes.iter().filter_map(|scope| serde_json::from_str(scope).ok());
     Ok(scopes.any(|scope: Scope| scope.questions == Questions::Library))
 }

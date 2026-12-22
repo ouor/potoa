@@ -3,10 +3,7 @@
 mod plan;
 pub(crate) mod work;
 
-use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
-    sync::{Mutex, MutexGuard, PoisonError},
-};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use potoa_core::{
     AppError, AppResult, ErrorCode,
@@ -131,33 +128,20 @@ pub enum InterruptedChoice {
     Leave,
 }
 
-/// The last preview. Only one is on the screen at a time.
-#[derive(Default)]
-pub(crate) struct LastPreview(Mutex<Option<Shown>>);
-
-#[derive(Clone)]
-struct Shown {
-    id: SavePreviewId,
+/// What a preview showed.
+pub(crate) struct Shown {
     target: SaveTarget,
     options: SaveOptions,
     plan: Plan,
-}
-
-impl LastPreview {
-    fn lock(&self) -> MutexGuard<'_, Option<Shown>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
 }
 
 impl Engine {
     /// Reads the files and writes nothing.
     pub fn preview_save(&self, target: SaveTarget, options: SaveOptions) -> AppResult<SavePreview> {
         let plan = plan::make(&self.context, &target, options)?;
-        let mut last = self.context.save_preview.lock();
-        let id = SavePreviewId(last.as_ref().map_or(1, |shown| shown.id.0 + 1));
         let photos: BTreeSet<_> = plan.files.iter().map(|file| file.photo).collect();
-        let preview = SavePreview {
-            id,
+        let mut preview = SavePreview {
+            id: SavePreviewId(0),
             photos: photos.len() as u32,
             files: plan.files.len() as u32,
             sidecars: plan.files.iter().filter(|file| file.is_sidecar).count() as u32,
@@ -169,21 +153,25 @@ impl Engine {
             not_analyzed: plan.left_out.not_analyzed,
             human_dates: plan.left_out.human_dates,
         };
-        *last = Some(Shown {
-            id,
+        let shown = Shown {
             target,
             options,
             plan,
-        });
+        };
+        preview.id = SavePreviewId(self.context.save_preview.put(shown));
         Ok(preview)
     }
 
     /// Writes what the preview showed. `Stale` when something changed for one of its files,
     /// or while another save is not finished.
     pub fn start_save(&self, preview: SavePreviewId) -> AppResult<JobId> {
+        let shown = self.context.save_preview.take(preview.0)?;
+        self.start_previewed(&shown)
+            .inspect_err(|_| self.context.save_preview.put_back(preview.0, shown))
+    }
+
+    fn start_previewed(&self, shown: &Shown) -> AppResult<JobId> {
         let store = &self.context.store;
-        let shown = self.context.save_preview.lock().clone();
-        let shown = shown.filter(|shown| shown.id == preview).ok_or_else(changed)?;
         if shown.plan.files.is_empty() {
             return Err(AppError::invalid("preview", "nothing to save"));
         }
@@ -198,7 +186,7 @@ impl Engine {
         {
             return Err(changed());
         }
-        let files = shown.plan.files.into_iter();
+        let files = shown.plan.files.iter().cloned();
         let files: Vec<_> = files.map(|file| (file.file, file.path, file.after)).collect();
         let target = serde_json::to_string(&shown.target)
             .map_err(|_| AppError::new(ErrorCode::Internal, "target as JSON"))?;
@@ -208,7 +196,6 @@ impl Engine {
             }
             rows::start(db, shown.options, &target, &files)
         })?;
-        *self.context.save_preview.lock() = None;
         self.start_job(JobKind::Save, &Scope { run }, None)
             .inspect_err(|_| {
                 let _ = store.write(|db| rows::discard(db, run));

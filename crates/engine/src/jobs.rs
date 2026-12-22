@@ -222,31 +222,17 @@ pub enum IdleState {
 }
 
 impl JobKind {
-    const ALL: [Self; 7] = [
-        Self::Import,
-        Self::Trial,
-        Self::Tags,
-        Self::Faces,
-        Self::Save,
-        Self::Restore,
-        Self::Copy,
-    ];
-
-    /// As in the database.
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Import => "import",
-            Self::Trial => "trial",
-            Self::Tags => "tags",
-            Self::Faces => "faces",
-            Self::Save => "save",
-            Self::Restore => "restore",
-            Self::Copy => "copy",
+    /// As in the database and in the contract. Never change one: `potoa-store` looks for
+    /// some of them.
+    pub(crate) fn name(self) -> String {
+        match serde_json::to_value(self) {
+            Ok(serde_json::Value::String(name)) => name,
+            _ => unreachable!("a kind is written as its name"),
         }
     }
 
     fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.name() == name)
+        serde_json::from_value(name.into()).ok()
     }
 }
 

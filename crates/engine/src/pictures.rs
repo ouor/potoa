@@ -107,12 +107,14 @@ fn cache(path: &Path, tile: &[u8]) {
 
 /// Makes the tile of a photo that a job has decoded anyway, so that it can be seen at once,
 /// and also when its file is gone or edited. `orientation` is that of the decoded file.
-pub(crate) fn keep_tile(
-    context: &Context,
-    photo: PhotoId,
-    orientation: Orientation,
-    image: &RgbImage,
-) -> AppResult<()> {
+/// The job goes on without one: nobody asked it for pictures.
+pub(crate) fn keep_tile(context: &Context, photo: PhotoId, orientation: Orientation, image: &RgbImage) {
+    if let Err(error) = make_tile(context, photo, orientation, image) {
+        tracing::warn!(photo = photo.0, %error, "no tile from a job");
+    }
+}
+
+fn make_tile(context: &Context, photo: PhotoId, orientation: Orientation, image: &RgbImage) -> AppResult<()> {
     let source = source(context, photo)?;
     // A copy of the photo that is turned another way does not decide.
     let is_main = source
@@ -396,7 +398,7 @@ mod tests {
             height: 800,
             pixels: vec![90; 800 * 400 * 3],
         };
-        let keep = |exif| keep_tile(context, PhotoId(1), Orientation::from_exif(exif), &turned).unwrap();
+        let keep = |exif| keep_tile(context, PhotoId(1), Orientation::from_exif(exif), &turned);
         let has_tile = || cached_tile(context, &source(context, PhotoId(1)).unwrap()).is_some();
         keep(1);
         assert!(!has_tile());
