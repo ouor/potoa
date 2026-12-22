@@ -54,6 +54,20 @@ fn words_follow_swapped_photos() {
 }
 
 #[test]
+fn hashtags_follow_swapped_photos() {
+    let app = App::new();
+    app.file("a.jpg", "hash=a\ndescription=좋은 날 #바다 #여름");
+    // The user wrote #바다 here.
+    app.file("b.jpg", "hash=b\ndescription=#바다");
+    app.add(&app.photos());
+    app.put_written("a.jpg", &["#바다", "#gone"]);
+    rotate(&app, &["a.jpg", "b.jpg"]);
+    assert_eq!(app.rescan(), 2);
+    assert_eq!(app.written("a.jpg"), [""; 0]);
+    assert_eq!(app.written("b.jpg"), ["#바다"]);
+}
+
+#[test]
 fn words_follow_photos_that_are_numbered_again() {
     // More than are read at once.
     const PHOTOS: usize = 50;

@@ -39,6 +39,8 @@ pub enum ErrorCode {
     FileCorrupt,
     FileChanged,
     FormatUnsupported,
+    /// What the app stored about a file or a save is damaged or from another version.
+    RecordUnreadable,
     FolderDisconnected,
     DatabaseDamaged,
     Cancelled,

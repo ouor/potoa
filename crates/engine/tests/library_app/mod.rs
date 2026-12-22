@@ -16,7 +16,11 @@ use potoa_core::{
     search::{SearchQuery, TagValueRef},
 };
 use potoa_engine::{Engine, Event, EventSink, Ports, jobs::JobStatus, search::SearchResult};
-use potoa_store::{Store, Transaction, library::path_key, save};
+use potoa_store::{
+    Store, Transaction,
+    library::path_key,
+    save::{self, Written},
+};
 use potoa_testkit::{FakeDecoder, FakeDisk, FakeFaces, FakeModels, FakePower, FakeWorld};
 use tempfile::TempDir;
 
@@ -126,20 +130,22 @@ impl App {
         self.store.read(find).unwrap()
     }
 
-    /// As if a save had put the words into the file.
+    /// As if a save had put the words, and those with "#" as hashtags, into the file.
     pub fn put_written(&self, name: &str, words: &[&str]) {
-        let words = words.iter().map(|&word| word.to_owned()).collect();
+        let words = words.iter().map(|&word| word.to_owned());
+        let (hashtags, words) = words.partition(|word| word.starts_with('#'));
+        let written = Written { words, hashtags };
         let (file, _) = self.at(name);
         self.store
-            .write(|db| save::put_written(db, file, &words))
+            .write(|db| save::put_written(db, file, &written))
             .unwrap();
     }
 
-    /// The words in the file that only the app may remove.
+    /// The words and hashtags in the file that only the app may remove.
     pub fn written(&self, name: &str) -> Vec<String> {
         let (file, _) = self.at(name);
-        let words = self.store.read(|db| save::written(db, file)).unwrap();
-        words.into_iter().collect()
+        let written = self.store.read(|db| save::written(db, file)).unwrap();
+        written.words.into_iter().chain(written.hashtags).collect()
     }
 
     /// Waits for the import and returns how many files were read.

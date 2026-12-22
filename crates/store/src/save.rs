@@ -3,16 +3,17 @@
 use std::collections::{BTreeSet, HashMap};
 
 use potoa_core::{
-    ErrorCode,
+    AppError, ErrorCode,
     ids::{FileId, JobId, PhotoId, SaveRunId},
     photo::PhotoFormat,
     save::{JpegBlocks, SaveOptions, WritableFields},
 };
 use rusqlite::{OptionalExtension, Row, Transaction, params};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::Error as _};
+use serde_json::Value;
 
 use crate::{
-    StoreResult,
+    StoreError, StoreResult,
     convert::{Db, Words, id_list},
     library::{FileStatus, Stamp},
     now_ms,
@@ -63,6 +64,14 @@ pub fn values_instead(db: &Transaction<'_>, photo: PhotoId, word: &str) -> Store
     Ok(words.collect::<Result<_, _>>()?)
 }
 
+/// What the app wrote into a file. Only this may be removed again.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Written {
+    pub words: BTreeSet<String>,
+    /// At the end of the description.
+    pub hashtags: BTreeSet<String>,
+}
+
 /// A file of a photo, as the last scan or save left it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavableFile {
@@ -74,8 +83,7 @@ pub struct SavableFile {
     /// Why it cannot be written, as far as is known without looking.
     pub problem: Option<ErrorCode>,
     pub fields: WritableFields,
-    /// Words in it that came from the app.
-    pub written: BTreeSet<String>,
+    pub written: Written,
 }
 
 /// Files in folders on the list, by path.
@@ -84,7 +92,8 @@ pub fn files(db: &Transaction<'_>, photos: &[PhotoId]) -> StoreResult<Vec<Savabl
         "SELECT f.id, f.photo_id, p.format, f.path, f.size, f.modified_ns, d.connected, f.status, f.fields,
              (SELECT json_group_array(w.keyword) FROM written_keyword w WHERE w.file_id = f.id),
              EXISTS (SELECT 1 FROM save_item i WHERE i.file_id = f.id AND i.step = 'skipped'
-                 AND i.code = 'formatUnsupported' AND json_extract(i.before, '$.modified_ns') = f.modified_ns)
+                 AND i.code = 'formatUnsupported' AND json_extract(i.before, '$.modified_ns') = f.modified_ns),
+             (SELECT json_group_array(h.hashtag) FROM written_hashtag h WHERE h.file_id = f.id)
          FROM photo_file f JOIN photo p ON p.id = f.photo_id
              JOIN folder d ON d.id = f.folder_id AND d.active = 1
          WHERE f.photo_id IN (SELECT value FROM json_each(?1)) ORDER BY f.path_key",
@@ -108,7 +117,10 @@ pub fn files(db: &Transaction<'_>, photos: &[PhotoId]) -> StoreResult<Vec<Savabl
             },
             problem,
             fields: serde_json::from_str(&row.get::<_, String>(8)?)?,
-            written: serde_json::from_str(&row.get::<_, String>(9)?)?,
+            written: Written {
+                words: serde_json::from_str(&row.get::<_, String>(9)?)?,
+                hashtags: serde_json::from_str(&row.get::<_, String>(11)?)?,
+            },
         })
     })?;
     rows.collect()
@@ -204,23 +216,62 @@ impl Words for Step {
     ];
 }
 
-/// A file as it was before the save.
+/// A file as it was before the save. Stored as JSON and read with [`Before::parse`]:
+/// restoring removes what is `None` here, so "not recorded" must never become `None`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Before {
     pub fields: WritableFields,
+    /// `None`: not a JPEG, or saved before the app recorded them.
+    #[serde(default)]
     pub blocks: Option<JpegBlocks>,
     pub written: BTreeSet<String>,
+    /// None were recorded before the app kept them apart: then they stay in the file.
+    #[serde(default)]
+    pub hashtags: BTreeSet<String>,
     /// `None`: a sidecar that did not exist.
     pub hash: Option<String>,
     pub modified_ns: i64,
 }
 
+impl Before {
+    /// Fails when a field is missing that this version knows and that has no safe meaning
+    /// without a value. A migration has to fill it.
+    fn parse(json: &str) -> StoreResult<Self> {
+        let value: Value = serde_json::from_str(json)?;
+        let known = Self {
+            blocks: Some(JpegBlocks::default()),
+            ..Self::default()
+        };
+        if is_missing_something(&value, &serde_json::to_value(known)?) {
+            return Err(StoreError::Json(serde_json::Error::custom(
+                "a field was not recorded",
+            )));
+        }
+        Ok(serde_json::from_value(value)?)
+    }
+}
+
+fn is_missing_something(value: &Value, known: &Value) -> bool {
+    let (Value::Object(value), Value::Object(known)) = (value, known) else {
+        return false;
+    };
+    known.iter().any(|(name, known)| match value.get(name) {
+        Some(value) => is_missing_something(value, known),
+        None => !["blocks", "hashtags"].contains(&name.as_str()),
+    })
+}
+
+/// Stored as JSON. Without `wanted` or `written` a record says nothing, so only the last
+/// field has a default.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct After {
     /// What the user saw and agreed to. The rest follows from it and the file.
     pub wanted: BTreeSet<String>,
     pub fields: WritableFields,
     pub written: BTreeSet<String>,
+    #[serde(default)]
+    pub hashtags: BTreeSet<String>,
+    #[serde(default)]
     pub caption_too_long: bool,
 }
 
@@ -241,6 +292,17 @@ pub struct Item {
     /// Of the file the restore wrote. `None` when it removes a sidecar.
     pub restored_hash: Option<String>,
 }
+
+/// An [`Item`] whose record is damaged or from another version of the app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unreadable {
+    pub run: SaveRunId,
+    pub file: FileId,
+    pub path: String,
+    pub step: Step,
+}
+
+pub type Found = Result<Item, Unreadable>;
 
 impl Item {
     /// The app made this `.xmp`, so taking the save back removes it.
@@ -300,7 +362,8 @@ pub fn options(db: &Transaction<'_>, run: SaveRunId) -> StoreResult<SaveOptions>
             row.get::<_, String>(0)
         })
         .optional()?;
-    Ok(serde_json::from_str(&options.ok_or_else(|| not_found("run"))?)?)
+    serde_json::from_str(&options.ok_or_else(|| not_found("run"))?)
+        .map_err(|_| AppError::new(ErrorCode::RecordUnreadable, "options of a save").into())
 }
 
 /// At the start of the app nothing works on a run. One whose job was cancelled is over.
@@ -336,15 +399,19 @@ pub fn open_job(db: &Transaction<'_>, run: SaveRunId) -> StoreResult<Option<JobI
 }
 
 /// About the file itself, so that every other try ends the same way.
-const FINAL: [ErrorCode; 2] = [ErrorCode::FormatUnsupported, ErrorCode::FileCorrupt];
+const FINAL: [ErrorCode; 3] = [
+    ErrorCode::FormatUnsupported,
+    ErrorCode::FileCorrupt,
+    ErrorCode::RecordUnreadable,
+];
 
 /// Files that failed or could not be written get another chance if it can help.
 pub fn plan_again(db: &Transaction<'_>, run: SaveRunId) -> StoreResult<usize> {
-    let [one, other] = FINAL.map(ErrorCode::name);
+    let [a, b, c] = FINAL.map(ErrorCode::name);
     Ok(db.execute(
         "UPDATE save_item SET step = 'planned', code = NULL
-         WHERE run_id = ?1 AND step IN ('failed', 'skipped') AND code NOT IN (?2, ?3)",
-        params![run.0, one, other],
+         WHERE run_id = ?1 AND step IN ('failed', 'skipped') AND code NOT IN (?2, ?3, ?4)",
+        params![run.0, a, b, c],
     )?)
 }
 
@@ -354,26 +421,38 @@ const ITEM: &str = "SELECT i.run_id, i.file_id, p.format, i.target_path, f.path,
          i.after, i.saved_hash, i.restored_hash
      FROM save_item i JOIN photo_file f ON f.id = i.file_id JOIN photo p ON p.id = f.photo_id";
 
-fn read_item(row: &Row<'_>) -> StoreResult<Item> {
+fn read_item(row: &Row<'_>) -> StoreResult<Found> {
     let format = row.get::<_, Db<PhotoFormat>>(2)?.0;
     let step = row.get::<_, Db<Step>>(5)?.0;
     // Between steps a photo may be renamed. In the middle of one the old place counts, and
     // a sidecar stays where it is.
     let fixed = matches!(step, Step::Replacing | Step::Restoring) || format == PhotoFormat::Raw;
-    Ok(Item {
-        run: SaveRunId(row.get(0)?),
-        file: FileId(row.get(1)?),
+    let (run, file) = (SaveRunId(row.get(0)?), FileId(row.get(1)?));
+    let path: String = row.get(if fixed { 3 } else { 4 })?;
+    let before = Before::parse(&row.get::<_, String>(7)?);
+    let after = serde_json::from_str(&row.get::<_, String>(8)?);
+    let (Ok(before), Ok(after)) = (before, after) else {
+        return Ok(Err(Unreadable {
+            run,
+            file,
+            path,
+            step,
+        }));
+    };
+    Ok(Ok(Item {
+        run,
+        file,
         format,
-        path: row.get(if fixed { 3 } else { 4 })?,
+        path,
         step,
         code: row
             .get::<_, Option<String>>(6)?
             .and_then(|code| ErrorCode::from_name(&code)),
-        before: serde_json::from_str(&row.get::<_, String>(7)?)?,
-        after: serde_json::from_str(&row.get::<_, String>(8)?)?,
+        before,
+        after,
         saved_hash: row.get(9)?,
         restored_hash: row.get(10)?,
-    })
+    }))
 }
 
 /// The next files of the run in this step, after the file `after`.
@@ -383,7 +462,7 @@ pub fn next(
     step: Step,
     after: FileId,
     most: usize,
-) -> StoreResult<Vec<Item>> {
+) -> StoreResult<Vec<Found>> {
     let sql =
         format!("{ITEM} WHERE i.run_id = ?1 AND i.file_id > ?2 AND i.step = ?3 ORDER BY i.file_id LIMIT ?4");
     let mut statement = db.prepare_cached(&sql)?;
@@ -397,7 +476,7 @@ pub fn count(db: &Transaction<'_>, run: SaveRunId, step: Step) -> StoreResult<u3
 }
 
 /// Files that were being replaced when the app ended.
-pub fn unfinished(db: &Transaction<'_>) -> StoreResult<Vec<Item>> {
+pub fn unfinished(db: &Transaction<'_>) -> StoreResult<Vec<Found>> {
     let mut statement = db.prepare(&format!("{ITEM} WHERE i.step IN ('replacing', 'restoring')"))?;
     let rows = statement.query_and_then([], read_item)?;
     rows.collect()
@@ -423,12 +502,30 @@ pub fn put(db: &Transaction<'_>, item: &Item) -> StoreResult<()> {
     Ok(())
 }
 
+/// Leaves the file of an unreadable record out of its run.
+pub fn give_up(db: &Transaction<'_>, item: &Unreadable) -> StoreResult<()> {
+    let step = match item.step {
+        Step::Planned | Step::Replacing => Step::Failed,
+        _ => Step::RestoreSkipped,
+    };
+    db.execute(
+        "UPDATE save_item SET step = ?3, code = ?4 WHERE run_id = ?1 AND file_id = ?2",
+        params![
+            item.run.0,
+            item.file.0,
+            Db(step),
+            ErrorCode::RecordUnreadable.name()
+        ],
+    )?;
+    Ok(())
+}
+
 /// Remembers what a file now holds. `stamp` spares the next scan from reading it again.
 pub fn put_content(
     db: &Transaction<'_>,
     item: &Item,
     fields: &WritableFields,
-    written: &BTreeSet<String>,
+    written: &Written,
     stamp: Option<Stamp>,
 ) -> StoreResult<()> {
     put_written(db, item.file, written)?;
@@ -447,20 +544,32 @@ pub fn put_content(
     Ok(())
 }
 
-pub fn put_written(db: &Transaction<'_>, file: FileId, words: &BTreeSet<String>) -> StoreResult<()> {
-    db.execute("DELETE FROM written_keyword WHERE file_id = ?1", [file.0])?;
-    let mut statement =
-        db.prepare_cached("INSERT INTO written_keyword (file_id, keyword) VALUES (?1, ?2)")?;
-    for word in words {
-        statement.execute(params![file.0, word])?;
+pub fn put_written(db: &Transaction<'_>, file: FileId, written: &Written) -> StoreResult<()> {
+    for (table, column, list) in [
+        ("written_keyword", "keyword", &written.words),
+        ("written_hashtag", "hashtag", &written.hashtags),
+    ] {
+        db.prepare_cached(&format!("DELETE FROM {table} WHERE file_id = ?1"))?
+            .execute([file.0])?;
+        let sql = format!("INSERT INTO {table} (file_id, {column}) VALUES (?1, ?2)");
+        let mut statement = db.prepare_cached(&sql)?;
+        for text in list {
+            statement.execute(params![file.0, text])?;
+        }
     }
     Ok(())
 }
 
-pub fn written(db: &Transaction<'_>, file: FileId) -> StoreResult<BTreeSet<String>> {
-    let mut statement = db.prepare_cached("SELECT keyword FROM written_keyword WHERE file_id = ?1")?;
-    let words = statement.query_map([file.0], |row| row.get(0))?;
-    Ok(words.collect::<Result<_, _>>()?)
+pub fn written(db: &Transaction<'_>, file: FileId) -> StoreResult<Written> {
+    let list = |sql: &str| -> StoreResult<BTreeSet<String>> {
+        let mut statement = db.prepare_cached(sql)?;
+        let list = statement.query_map([file.0], |row| row.get(0))?;
+        Ok(list.collect::<Result<_, _>>()?)
+    };
+    Ok(Written {
+        words: list("SELECT keyword FROM written_keyword WHERE file_id = ?1")?,
+        hashtags: list("SELECT hashtag FROM written_hashtag WHERE file_id = ?1")?,
+    })
 }
 
 /// Taking back a save writes the older content again, with other bytes. The save before
@@ -492,12 +601,20 @@ pub fn last_saves(
          ORDER BY i.run_id",
     )?;
     let rows = statement.query_and_then([photo.0], |row| -> StoreResult<_> {
-        let options = serde_json::from_str(&row.get::<_, String>(1)?)?;
-        let after = serde_json::from_str(&row.get::<_, String>(2)?)?;
-        Ok((FileId(row.get(0)?), (options, after)))
+        let options = serde_json::from_str(&row.get::<_, String>(1)?);
+        let after = serde_json::from_str(&row.get::<_, String>(2)?);
+        Ok((FileId(row.get(0)?), options.ok().zip(after.ok())))
     })?;
-    // Later ones win.
-    rows.collect()
+    let mut last = HashMap::new();
+    for row in rows {
+        let (file, save) = row?;
+        // Nothing is said about a file whose last record is unreadable.
+        match save {
+            Some(save) => last.insert(file, save),
+            None => last.remove(&file),
+        };
+    }
+    Ok(last)
 }
 
 // History -------------------------------------------------------------------
@@ -508,7 +625,8 @@ pub struct RunRow {
     pub started_at: i64,
     /// When the status became `Done` or `Restored`.
     pub ended_at: Option<i64>,
-    pub options: SaveOptions,
+    /// `None`: unreadable.
+    pub options: Option<SaveOptions>,
     pub target: String,
     pub status: RunStatus,
     pub planned: u32,
@@ -573,7 +691,7 @@ pub fn runs(db: &Transaction<'_>) -> StoreResult<Vec<RunRow>> {
             id,
             started_at: row.get(1)?,
             ended_at: row.get(10)?,
-            options: serde_json::from_str(&row.get::<_, String>(2)?)?,
+            options: serde_json::from_str(&row.get::<_, String>(2)?).ok(),
             target: row.get(3)?,
             status: row.get::<_, Db<_>>(4)?.0,
             planned: row.get(5)?,
@@ -586,4 +704,75 @@ pub fn runs(db: &Transaction<'_>) -> StoreResult<Vec<RunRow>> {
         })
     })?;
     rows.collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FIELDS: &str = r#"{"xmp_subject":["바다"],"iptc_keywords":null,"xp_keywords":"바다","xmp_description":"제주","iptc_caption":null}"#;
+
+    /// Records of older versions have to stay readable: restoring depends on them.
+    #[test]
+    fn stored_records_stay_readable() {
+        let words = BTreeSet::from(["바다".to_owned()]);
+        let hashtags = BTreeSet::from(["#바다".to_owned()]);
+        let fields = WritableFields {
+            xmp_subject: Some(vec!["바다".to_owned()]),
+            xp_keywords: Some("바다".to_owned()),
+            xmp_description: Some("제주".to_owned()),
+            ..WritableFields::default()
+        };
+        let before = Before {
+            fields: fields.clone(),
+            blocks: Some(JpegBlocks {
+                iptc: Some("base64:HAI=".to_owned()),
+                iptc_digest: None,
+                has_broken_xmp: true,
+            }),
+            written: words.clone(),
+            hashtags: hashtags.clone(),
+            hash: Some("ab".to_owned()),
+            modified_ns: -5,
+        };
+        let stored = format!(
+            r##"{{"fields":{FIELDS},"blocks":{{"iptc":"base64:HAI=","iptc_digest":null,"has_broken_xmp":true}},"written":["바다"],"hashtags":["#바다"],"hash":"ab","modified_ns":-5}}"##
+        );
+        assert_eq!(serde_json::to_string(&before).unwrap(), stored);
+        assert_eq!(Before::parse(&stored).unwrap(), before);
+        // Before the app recorded blocks and hashtags.
+        let old = format!(r#"{{"fields":{FIELDS},"written":["바다"],"hash":"ab","modified_ns":-5}}"#);
+        let expected = Before {
+            blocks: None,
+            hashtags: BTreeSet::new(),
+            ..before
+        };
+        assert_eq!(Before::parse(&old).unwrap(), expected);
+
+        let after = After {
+            wanted: words.clone(),
+            fields,
+            written: words,
+            hashtags,
+            caption_too_long: true,
+        };
+        let stored = format!(
+            r##"{{"wanted":["바다"],"fields":{FIELDS},"written":["바다"],"hashtags":["#바다"],"caption_too_long":true}}"##
+        );
+        assert_eq!(serde_json::to_string(&after).unwrap(), stored);
+        assert_eq!(serde_json::from_str::<After>(&stored).unwrap(), after);
+    }
+
+    /// `None` means "was not in the file", and restoring would remove the field.
+    #[test]
+    fn a_field_that_was_not_recorded_is_not_taken_for_missing() {
+        for name in ["iptc_caption", "xmp_subject"] {
+            let stored = serde_json::to_value(Before::default()).unwrap();
+            assert!(Before::parse(&stored.to_string()).is_ok());
+            let mut old = stored.clone();
+            old["fields"].as_object_mut().unwrap().remove(name);
+            assert!(Before::parse(&old.to_string()).is_err(), "{name}");
+        }
+        assert!(Before::parse("damaged").is_err());
+    }
 }

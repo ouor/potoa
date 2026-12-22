@@ -1,7 +1,5 @@
 //! One photo in detail, and changing many at once (PRD SRCH-7, IMP-10, PPL-7).
 
-use std::collections::BTreeSet;
-
 use potoa_core::{
     AppError, AppResult, ErrorCode,
     date::{DatePrecision, PartialDate, PhotoDate, is_plausible},
@@ -14,7 +12,7 @@ use potoa_core::{
 use potoa_store::{
     StoreResult, Transaction,
     photos::{self, FileRow},
-    save::{last_saves, wanted_words},
+    save::{Written, last_saves, wanted_words},
     tags, undo,
 };
 use serde::{Deserialize, Serialize};
@@ -250,9 +248,9 @@ impl Engine {
 fn describe_files(db: &Transaction<'_>, photo: PhotoId, format: PhotoFormat) -> StoreResult<Vec<PhotoFile>> {
     let mut saves = last_saves(db, photo)?;
     let describe = |row: FileRow| {
-        let written: BTreeSet<String> = row.written.into_iter().collect();
+        let written = row.written;
         let mut saved = FileSaveState::NotSaved;
-        if !written.is_empty() {
+        if written != Written::default() {
             saved = FileSaveState::Saved;
             if let Some((options, after)) = saves.remove(&row.id) {
                 // The row of a RAW describes the RAW, not the sidecar with the words.
@@ -262,7 +260,8 @@ fn describe_files(db: &Transaction<'_>, photo: PhotoId, format: PhotoFormat) -> 
                 let next = plan(&SaveInput {
                     format,
                     current,
-                    written_by_app: &written,
+                    written_by_app: &written.words,
+                    hashtags_by_app: &written.hashtags,
                     wanted: &wanted.unwrap_or_default(),
                     google_description: options.google_description,
                 });
@@ -276,7 +275,12 @@ fn describe_files(db: &Transaction<'_>, photo: PhotoId, format: PhotoFormat) -> 
             path: row.path,
             available: row.present && row.connected,
             saved,
-            original_keywords: row.fields.keywords().difference(&written).cloned().collect(),
+            original_keywords: row
+                .fields
+                .keywords()
+                .difference(&written.words)
+                .cloned()
+                .collect(),
         })
     };
     photos::files(db, photo)?.into_iter().map(describe).collect()

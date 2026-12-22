@@ -66,7 +66,8 @@ impl Tags {
 
     /// `None` for what is not a photo, a sidecar for example.
     pub fn format(&self) -> Option<PhotoFormat> {
-        match self.text("File:FileType")? {
+        // It can say more, like "WEBP (lossless)".
+        match self.text("File:FileType")?.split(" (").next()? {
             "JPEG" | "MPO" => Some(PhotoFormat::Jpeg),
             "HEIC" | "HEIF" | "HEICS" | "HEIFS" => Some(PhotoFormat::Heic),
             "PNG" => Some(PhotoFormat::Png),

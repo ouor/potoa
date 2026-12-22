@@ -161,6 +161,9 @@ pub fn first_loss(source: &Tags, copy: &Tags, is_restored: bool) -> Option<Strin
         .filter(|(name, values)| !may_change(name) && (has_exif || !is_filler(name, values)))
         .find(|(name, values)| {
             let found = left.entry(name.clone()).or_default();
+            if REPEATED.contains(&name.as_str()) {
+                return !values.iter().all(|value| found.contains(value));
+            }
             // Every value has to be found once more, in any order.
             !values.iter().all(|value| {
                 let at = found.iter().position(|other| other == value);
@@ -169,6 +172,9 @@ pub fn first_loss(source: &Tags, copy: &Tags, is_restored: bool) -> Option<Strin
         })
         .map(|(name, _)| name)
 }
+
+/// A WebP with metadata says its size twice, and one without only once.
+const REPEATED: [&str; 2] = ["RIFF:ImageWidth", "RIFF:ImageHeight"];
 
 /// Also when there is no IPTC block yet that it could contradict.
 fn has_current_digest(tags: &Tags) -> bool {

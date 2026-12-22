@@ -10,7 +10,7 @@
 //!
 //! [`put_file`]: crate::library::put_file
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use potoa_core::{
     date::PartialDate,
@@ -20,7 +20,8 @@ use potoa_core::{
 use rusqlite::{Transaction, params};
 
 use crate::{
-    StoreResult, save,
+    StoreResult,
+    save::{self, Written},
     tags::{self, Photos, not_found},
 };
 
@@ -28,7 +29,7 @@ use crate::{
 #[derive(Debug, Default)]
 pub struct Arrivals {
     /// Photos that are not at a path any more, with the words of the app in each such file.
-    left: BTreeMap<PhotoId, Vec<BTreeSet<String>>>,
+    left: BTreeMap<PhotoId, Vec<Written>>,
     /// Known photos at a path where they were not before.
     came: BTreeMap<PhotoId, Vec<FileId>>,
     edits: Vec<Edit>,
@@ -43,7 +44,7 @@ struct Edit {
     old: PhotoId,
     new: PhotoId,
     /// Of the app in the file, before the edit.
-    words: BTreeSet<String>,
+    words: Written,
 }
 
 /// What a path held until now.
@@ -82,7 +83,7 @@ pub(crate) fn note_other_content(
     is_new_photo: bool,
 ) -> StoreResult<()> {
     let words = save::written(db, file)?;
-    save::put_written(db, file, &BTreeSet::new())?;
+    save::put_written(db, file, &Written::default())?;
     arrivals.left.entry(before.photo).or_default().push(words.clone());
     // A photo the library knows was moved here and is no edit.
     if !is_new_photo {
@@ -145,19 +146,26 @@ pub fn settle(db: &Transaction<'_>, arrivals: &Arrivals) -> StoreResult<()> {
     Ok(())
 }
 
-/// Marks words in the file as written by the app, if they were in every file that the
+/// Marks words and hashtags in the file as written by the app, if they were in every file that the
 /// photo may have come from. A word too few stays in the file for good; a word too many
 /// would let the app remove one of the user's.
-fn give_words(db: &Transaction<'_>, file: FileId, sources: &[BTreeSet<String>]) -> StoreResult<()> {
-    let Some((first, others)) = sources.split_first() else {
+fn give_words(db: &Transaction<'_>, file: FileId, sources: &[Written]) -> StoreResult<()> {
+    if sources.is_empty() {
         return Ok(());
-    };
+    }
     let fields: String = db
         .prepare_cached("SELECT fields FROM photo_file WHERE id = ?1")?
         .query_row([file.0], |row| row.get(0))?;
-    let mut words = serde_json::from_str::<WritableFields>(&fields)?.keywords();
-    words.retain(|word| first.contains(word) && others.iter().all(|other| other.contains(word)));
-    save::put_written(db, file, &words)
+    let fields: WritableFields = serde_json::from_str(&fields)?;
+    let mut written = Written {
+        words: fields.keywords(),
+        hashtags: fields.hashtags(),
+    };
+    for source in sources {
+        written.words.retain(|word| source.words.contains(word));
+        written.hashtags.retain(|tag| source.hashtags.contains(tag));
+    }
+    save::put_written(db, file, &written)
 }
 
 fn missing_files(db: &Transaction<'_>, photo: PhotoId) -> StoreResult<Vec<FileId>> {

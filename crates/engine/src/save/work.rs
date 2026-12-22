@@ -18,9 +18,12 @@ use potoa_core::{
     AppError, AppResult, DiskShortage, ErrorCode,
     ids::{FileId, SaveRunId},
     photo::PhotoFormat,
-    save::{SaveInput, SaveOptions, WritableFields, plan, work_name},
+    save::{JpegBlocks, SaveInput, SaveOptions, WritableFields, plan, work_name},
 };
-use potoa_store::save::{self as rows, After, Before, Item, RunStatus, Step};
+use potoa_store::{
+    backup,
+    save::{self as rows, After, Before, Found, Item, RunStatus, Step, Unreadable, Written},
+};
 use serde::{Deserialize, Serialize};
 
 use super::plan::{from_ns, stamp, writable};
@@ -59,7 +62,12 @@ impl FileWork {
         let run = scope.run;
         let restoring = kind == JobKind::Restore;
         let (options, left) = context.store.read(|db| {
-            let options = rows::options(db, run)?;
+            // Taking back does not need them.
+            let options = if restoring {
+                SaveOptions::default()
+            } else {
+                rows::options(db, run)?
+            };
             Ok((options, rows::count(db, run, from(restoring))?))
         })?;
         Ok(Self {
@@ -105,29 +113,33 @@ impl Work for FileWork {
             .context
             .store
             .read(|db| rows::next(db, run, step, last, self.per_step))?;
-        let Some(new_last) = items.last().map(|item| item.file) else {
+        let Some(new_last) = items.last().map(|item| match item {
+            Ok(item) => item.file,
+            Err(unreadable) => unreadable.file,
+        }) else {
             self.set_status(if self.restoring {
                 RunStatus::Restored
             } else {
                 RunStatus::Done
             })?;
             self.context.events.emit(Event::LibraryChanged);
+            if let Err(error) = backup::make_now(&self.context.store) {
+                tracing::warn!(%error, "no backup after a save");
+            }
             return Ok(jobs::Step::Finished);
         };
         let (context, options, restoring) = (&*self.context, self.options, self.restoring);
-        let change = |item: &mut Item| {
-            if restoring {
-                restore(context, item)
-            } else {
-                save(context, item, options)
-            }
+        let change = |item: Found| match item {
+            Ok(mut item) if restoring => restore(context, &mut item),
+            Ok(mut item) => save(context, &mut item, options),
+            Err(unreadable) => give_up(context, &unreadable),
         };
         let count = items.len() as u32;
         let waiting = Mutex::new(items);
         let next = || waiting.lock().unwrap_or_else(PoisonError::into_inner).pop();
         let work = || {
-            while let Some(mut item) = next() {
-                change(&mut item).inspect_err(|_| while next().is_some() {})?;
+            while let Some(item) = next() {
+                change(item).inspect_err(|_| while next().is_some() {})?;
             }
             Ok(())
         };
@@ -197,24 +209,33 @@ fn write_words(context: &Context, item: &mut Item, options: SaveOptions) -> AppR
     let plan = plan(&SaveInput {
         format: item.format,
         current: &before.fields,
-        written_by_app: &written,
+        written_by_app: &written.words,
+        hashtags_by_app: &written.hashtags,
         wanted: &item.after.wanted,
         google_description: options.google_description,
     });
     let Some(plan) = plan else {
         item.step = Step::Skipped;
-        let still = written.intersection(&item.after.wanted).cloned().collect();
+        let still = Written {
+            words: written.words.intersection(&item.after.wanted).cloned().collect(),
+            ..written
+        };
         return Ok(context.store.write(|db| {
             rows::put_written(db, item.file, &still)?;
             rows::put(db, item)
         })?);
     };
     refuse_backup(item)?;
-    item.before = Before { written, ..before };
+    item.before = Before {
+        written: written.words,
+        hashtags: written.hashtags,
+        ..before
+    };
     item.after = After {
         wanted: std::mem::take(&mut item.after.wanted),
         fields: plan.target,
         written: plan.owned_after,
+        hashtags: plan.hashtags_after,
         caption_too_long: plan.caption_too_long,
     };
     item.saved_hash = None;
@@ -313,6 +334,9 @@ fn finish_new_file(context: &Context, item: &Item, path: &Path, temp: &Path) -> 
         } else {
             make_copy(context, item, path, temp)?;
         }
+        if item.step == Step::Replacing && !item.is_new_file() {
+            try_to_take_back(context, item, temp)?;
+        }
         patiently(HELD, || context.ports.files.flush(temp))?;
         context.ports.files.sha256(temp)
     };
@@ -348,13 +372,7 @@ fn make_copy(context: &Context, item: &Item, path: &Path, temp: &Path) -> AppRes
     } else {
         (&item.after.fields, None)
     };
-    let metadata = &context.ports.metadata;
-    // `Internal`: ExifTool itself died.
-    patiently(&[ErrorCode::FileInUse, ErrorCode::Internal], || {
-        remove_leftovers(temp)?;
-        metadata.write_copy(path, temp, fields, blocks)
-    })?;
-    metadata.verify_copy(path, temp, fields, blocks)?;
+    make_verified(context, path, temp, fields, blocks)?;
     let set_time = || {
         let file = fs::OpenOptions::new().write(true).open(temp)?;
         file.set_modified(from_ns(item.before.modified_ns))
@@ -362,9 +380,38 @@ fn make_copy(context: &Context, item: &Item, path: &Path, temp: &Path) -> AppRes
     patiently(HELD, || set_time().map_err(|e| AppError::io(&e)))
 }
 
+fn make_verified(
+    context: &Context,
+    source: &Path,
+    copy: &Path,
+    fields: &WritableFields,
+    blocks: Option<&JpegBlocks>,
+) -> AppResult<()> {
+    let metadata = &context.ports.metadata;
+    // `Internal`: ExifTool itself died.
+    patiently(&[ErrorCode::FileInUse, ErrorCode::Internal], || {
+        remove_leftovers(copy)?;
+        metadata.write_copy(source, copy, fields, blocks)
+    })?;
+    metadata.verify_copy(source, copy, fields, blocks)
+}
+
+/// Does what taking back this save will do, because a file that cannot be taken back must
+/// not be written.
+fn try_to_take_back(context: &Context, item: &Item, saved: &Path) -> AppResult<()> {
+    let trial = trial_path(item);
+    let (fields, blocks) = (&item.before.fields, item.before.blocks.as_ref());
+    make_verified(context, saved, &trial, fields, blocks)
+        .and_then(|()| remove_leftovers(&trial))
+        .map_err(|error| AppError {
+            detail: format!("taking back: {}", error.detail),
+            ..error
+        })
+}
+
 /// Whether another version of `path` fits next to it.
 fn check_space(context: &Context, path: &Path) -> AppResult<()> {
-    /// For the other files that are written at the same time.
+    /// For the trial, and the other files that are written at the same time.
     const SPARE: u64 = 64 << 20;
     let files = &context.ports.files;
     let folder = path.parent().unwrap_or(path);
@@ -434,13 +481,21 @@ fn complete(context: &Context, item: &mut Item) -> AppResult<()> {
     let is_restored = item.step == Step::Restoring;
     item.step = if is_restored { Step::Restored } else { Step::Saved };
     let item = &*item;
+    let (before, after) = (&item.before, &item.after);
+    let (fields, words, hashtags) = if is_restored {
+        (&before.fields, &before.written, &before.hashtags)
+    } else {
+        (&after.fields, &after.written, &after.hashtags)
+    };
+    let written = Written {
+        words: words.clone(),
+        hashtags: hashtags.clone(),
+    };
     Ok(context.store.write(|db| {
         if is_restored {
             rows::hand_down_hash(db, item)?;
-            rows::put_content(db, item, &item.before.fields, &item.before.written, stamp)?;
-        } else {
-            rows::put_content(db, item, &item.after.fields, &item.after.written, stamp)?;
         }
+        rows::put_content(db, item, fields, &written, stamp)?;
         rows::put(db, item)
     })?)
 }
@@ -454,13 +509,27 @@ pub(crate) fn recover(context: &Context) -> AppResult<()> {
 }
 
 fn settle_all(context: &Context) -> AppResult<()> {
-    for mut item in context.store.read(rows::unfinished)? {
+    for item in context.store.read(rows::unfinished)? {
+        let mut item = match item {
+            Ok(item) => item,
+            Err(unreadable) => {
+                give_up(context, &unreadable)?;
+                continue;
+            }
+        };
         // Unreachable files stay marked and are looked at again the next time.
         if let Err(error) = settle(context, &mut item) {
             warn(&item, &error);
         }
     }
     Ok(())
+}
+
+/// Nobody knows what the file should be, so it stays as it is and the user hears of it.
+fn give_up(context: &Context, item: &Unreadable) -> AppResult<()> {
+    let (run, file) = (item.run.0, item.file.0);
+    tracing::warn!(run, file, step = ?item.step, "the record of a file is unreadable");
+    Ok(context.store.write(|db| rows::give_up(db, item))?)
 }
 
 /// Ends a swap, and makes a half replaced file whole, either old or new. Removes what is
@@ -494,6 +563,7 @@ fn settle(context: &Context, item: &mut Item) -> AppResult<()> {
     let is_new = now.as_ref() == new && (new.is_some() || ends_without);
     let is_old = now.as_ref() == old;
     remove_leftovers(&temp)?;
+    remove_leftovers(&trial_path(item))?;
     if is_new {
         remove(&backup)?;
         return complete(context, item);
@@ -531,15 +601,24 @@ fn has_folder(path: &Path) -> bool {
 
 /// In the same folder, because only then can Windows swap the files.
 fn temp_path(item: &Item) -> PathBuf {
+    work_path(item, "tmp")
+}
+
+fn trial_path(item: &Item) -> PathBuf {
+    work_path(item, "back")
+}
+
+fn work_path(item: &Item, what: &str) -> PathBuf {
     // By content, because ExifTool refuses a wrong extension.
-    let ending = match item.format {
-        PhotoFormat::Jpeg => "tmp.jpg",
-        PhotoFormat::Heic => "tmp.heic",
-        PhotoFormat::Png => "tmp.png",
-        PhotoFormat::Webp => "tmp.webp",
-        PhotoFormat::Raw => "tmp.xmp",
+    let extension = match item.format {
+        PhotoFormat::Jpeg => "jpg",
+        PhotoFormat::Heic => "heic",
+        PhotoFormat::Png => "png",
+        PhotoFormat::Webp => "webp",
+        PhotoFormat::Raw => "xmp",
     };
-    Path::new(&item.path).with_file_name(work_name(item.run, item.file, ending))
+    let name = work_name(item.run, item.file, &format!("{what}.{extension}"));
+    Path::new(&item.path).with_file_name(name)
 }
 
 fn backup_path(item: &Item) -> PathBuf {

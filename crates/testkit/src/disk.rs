@@ -13,7 +13,7 @@ use potoa_core::{
 
 /// Real files with a description instead of a photo, one `name=value` on each line:
 /// `hash` (the image content), `captured`, `orientation`, `at=<latitude>,<longitude>`,
-/// `keyword`, `error=<code>` for a file that cannot be read, and `cloud` for one that is
+/// `keyword`, `description`, `error=<code>` for a file that cannot be read, and `cloud` for one that is
 /// not on this PC.
 #[derive(Clone, Default)]
 pub struct FakeDisk(Arc<Mutex<Vec<PathBuf>>>);
@@ -51,6 +51,7 @@ impl FakeDisk {
                 .map(|(latitude, longitude)| Coordinates { latitude, longitude }),
             fields: WritableFields {
                 xmp_subject: (!keywords.is_empty()).then_some(keywords),
+                xmp_description: get("description").map(str::to_owned),
                 ..WritableFields::default()
             },
         })

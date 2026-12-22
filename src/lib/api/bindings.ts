@@ -316,7 +316,9 @@ export type ErrorCode =
 /**  The data changed since the caller last read it. Reload and retry. */
 "stale" | 
 /**  A trial has to finish before the full run. */
-"trialRequired" | "modelMissing" | "modelFailed" | "gpuUnavailable" | "gpuOutOfMemory" | "modelTimeout" | "downloadFailed" | "checksumMismatch" | "diskFull" | "fileMissing" | "fileInUse" | "fileReadOnly" | "fileCloudOnly" | "fileCorrupt" | "fileChanged" | "formatUnsupported" | "folderDisconnected" | "databaseDamaged" | "cancelled";
+"trialRequired" | "modelMissing" | "modelFailed" | "gpuUnavailable" | "gpuOutOfMemory" | "modelTimeout" | "downloadFailed" | "checksumMismatch" | "diskFull" | "fileMissing" | "fileInUse" | "fileReadOnly" | "fileCloudOnly" | "fileCorrupt" | "fileChanged" | "formatUnsupported" | 
+/**  What the app stored about a file or a save is damaged or from another version. */
+"recordUnreadable" | "folderDisconnected" | "databaseDamaged" | "cancelled";
 
 export type Event = 
 /**
@@ -659,6 +661,10 @@ export type SampleResult = {
 	warn: boolean,
 };
 
+/**
+ *  Also stored with every save (`save_run.options`), so a new field needs a value for the
+ *  old ones: what the app did before.
+ */
 export type SaveOptions = {
 	humanOnly: boolean,
 	googleDescription: boolean,
@@ -717,6 +723,7 @@ export type SaveStatus = "running" |
 /**  The app ended while saving or restoring. Ask what to do before anything else. */
 "interrupted" | "done" | "restoring" | "restored";
 
+/**  Also stored with every save (`save_run.target`). A test keeps old ones readable. */
 export type SaveTarget = { type: "allChanges" } | { type: "search"; query: SearchQuery } | { type: "photos"; photos: PhotoId[] };
 
 /**

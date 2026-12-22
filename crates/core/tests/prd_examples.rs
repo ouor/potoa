@@ -145,6 +145,7 @@ fn saving_removes_only_what_the_app_wrote() {
         format: PhotoFormat::Png,
         current: &current,
         written_by_app: &set(&["산"]),
+        hashtags_by_app: &set(&[]),
         wanted: &set(&["바다"]),
         google_description: false,
     };

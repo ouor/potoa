@@ -15,6 +15,7 @@ use crate::{
     StoreResult,
     convert::{DateColumns, Db, id_list, read_date, read_photo_date},
     people,
+    save::Written,
     tags::{Photos, not_found},
     undo::{self, Before, Change, ChangeKind},
 };
@@ -157,15 +158,15 @@ pub struct FileRow {
     /// The folder was there at the last check.
     pub connected: bool,
     pub fields: WritableFields,
-    /// Keywords in the file that came from this app.
-    pub written: Vec<String>,
+    pub written: Written,
 }
 
 /// Files of folders on the list, by path.
 pub fn files(db: &Transaction<'_>, photo: PhotoId) -> StoreResult<Vec<FileRow>> {
     let mut statement = db.prepare(
         "SELECT f.id, f.path, f.status = 'present', d.connected, f.fields,
-             (SELECT json_group_array(w.keyword) FROM written_keyword w WHERE w.file_id = f.id)
+             (SELECT json_group_array(w.keyword) FROM written_keyword w WHERE w.file_id = f.id),
+             (SELECT json_group_array(h.hashtag) FROM written_hashtag h WHERE h.file_id = f.id)
          FROM photo_file f JOIN folder d ON d.id = f.folder_id AND d.active = 1
          WHERE f.photo_id = ?1 ORDER BY f.path_key",
     )?;
@@ -176,7 +177,10 @@ pub fn files(db: &Transaction<'_>, photo: PhotoId) -> StoreResult<Vec<FileRow>> 
             present: row.get(2)?,
             connected: row.get(3)?,
             fields: serde_json::from_str(&row.get::<_, String>(4)?)?,
-            written: serde_json::from_str(&row.get::<_, String>(5)?)?,
+            written: Written {
+                words: serde_json::from_str(&row.get::<_, String>(5)?)?,
+                hashtags: serde_json::from_str(&row.get::<_, String>(6)?)?,
+            },
         })
     })?;
     rows.collect()

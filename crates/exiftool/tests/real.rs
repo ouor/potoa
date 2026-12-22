@@ -5,7 +5,6 @@
 #![allow(clippy::unwrap_used)] // Helpers outside #[test] functions.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -20,6 +19,7 @@ use potoa_core::{
     save::WritableFields,
 };
 use potoa_exiftool::ExifTool;
+use potoa_testkit::all_tags;
 use tempfile::TempDir;
 
 fn assets() -> Arc<Assets> {
@@ -163,39 +163,10 @@ fn all_formats_have_a_fingerprint() {
     }
 }
 
-/// All tags and warnings, read without the app. Left out: where they lie in the file, and
-/// who wrote the XMP last.
-fn everything(path: &Path) -> BTreeMap<String, serde_json::Value> {
+fn all_differences(before: &Path, after: &Path) -> Vec<String> {
     let program = assets().path(AssetId::ExifTool).unwrap();
-    let done = Command::new(program)
-        .args([
-            "-j",
-            "-G1:4",
-            "-a",
-            "-b",
-            "-n",
-            "-All:All",
-            "-IPTC",
-            "--System:All",
-        ])
-        .args(["-api", "RequestTags=IPTCDigest", "-charset", "filename=UTF8"])
-        .arg(path)
-        .output()
-        .unwrap();
-    let files: Vec<BTreeMap<_, _>> = serde_json::from_slice(&done.stdout).unwrap();
-    let mut tags = files.into_iter().next().unwrap();
-    tags.retain(|name: &String, _| {
-        let places = [
-            "SourceFile",
-            "Offset",
-            "Offsets",
-            "Start",
-            "XMPToolkit",
-            "HasExtendedXMP",
-        ];
-        !places.iter().any(|end| name.ends_with(end))
-    });
-    tags
+    let tags = |path| all_tags(&program, path).remove(0);
+    tags(before).differences(&tags(after))
 }
 
 /// The extension comes from the content, as the engine does it.
@@ -247,15 +218,9 @@ fn writing_changes_only_our_fields_and_can_be_taken_back() {
             .and_then(|()| tool.verify_copy(&file, &restored, &photo.fields, blocks.as_ref()));
         assert_eq!(fs::read(&file).unwrap(), original, "the source was touched");
         if result.is_ok() {
-            let (before, after) = (everything(&file), everything(&restored));
-            let names: BTreeSet<_> = before.keys().chain(after.keys()).collect();
-            for tag in names {
-                // Some disappear because ExifTool writes the file in a better order.
-                let is_solved = tag.ends_with(":Warning") && !after.contains_key(tag);
-                if before.get(tag) != after.get(tag) && !is_solved {
-                    println!("{name}: {tag}: {:?} -> {:?}", before.get(tag), after.get(tag));
-                    differences += 1;
-                }
+            for difference in all_differences(&file, &restored) {
+                println!("{name}: {difference}");
+                differences += 1;
             }
         }
         if let Err(error) = result {
@@ -275,6 +240,65 @@ fn writing_changes_only_our_fields_and_can_be_taken_back() {
     // They have two IPTC blocks and ExifTool changes both. Refusing them is right.
     problems.sort();
     assert_eq!(problems, ["AFCP.jpg", "ExifTool.jpg", "FotoStation.jpg"]);
+}
+
+/// The first metadata of a file can change its structure, and taking it back has to undo
+/// that.
+#[test]
+#[ignore = "needs .local"]
+fn photos_without_any_metadata_come_back_too() {
+    const LOSSY: &[u8] = b"RIFF\x22\0\0\0WEBPVP8 \x16\0\0\0\x30\x01\0\x9D\x01\x2A\x01\0\x01\0\x0E\xC0\xFE\x25\xA4\0\x03p\0\0\0\0";
+    const LOSSLESS: &[u8] =
+        b"RIFF\x1A\0\0\0WEBPVP8L\x0D\0\0\0\x2F\0\0\0\x10\x07\x10\x11\x11\x88\x88\xFE\x07\0";
+    let copies = Copies::new();
+    let tool = tool();
+    let program = assets().path(AssetId::ExifTool).unwrap();
+    let mut files = Vec::new();
+    for (name, bytes) in [("lossy.webp", LOSSY), ("lossless.webp", LOSSLESS)] {
+        fs::write(copies.path(name), bytes).unwrap();
+        files.push(copies.path(name));
+    }
+    for name in [
+        "exiftool_rs/data/valid/exiftool_images/GPS.jpg",
+        "exiftool_rs/data/valid/exiftool_images/PNG.png",
+        "heif-oxide/testdata/libheif_1024.heic",
+        "heif-oxide/testdata/libheif_grid.heic",
+    ] {
+        let file = copies.of(name);
+        let done = Command::new(&program)
+            .args(["-overwrite_original", "-All="])
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{name}");
+        files.push(file);
+    }
+    for file in files {
+        let end = file.extension().unwrap().to_str().unwrap();
+        let photo = read(&tool, &file);
+        assert_eq!(photo.fields, WritableFields::default());
+        let (_, blocks) = tool.read_original(&file).unwrap();
+        let only_words = WritableFields {
+            xmp_subject: words(&["바다"]),
+            ..Default::default()
+        };
+        for fields in [only_words, korean(photo.fingerprint.format)] {
+            let what = format!("{}, {fields:?}", file.display());
+            let (saved, restored) = (
+                copies.path(&format!("saved.{end}")),
+                copies.path(&format!("restored.{end}")),
+            );
+            tool.write_copy(&file, &saved, &fields, None).unwrap();
+            tool.verify_copy(&file, &saved, &fields, None).expect(&what);
+            tool.write_copy(&saved, &restored, &photo.fields, blocks.as_ref())
+                .unwrap();
+            tool.verify_copy(&saved, &restored, &photo.fields, blocks.as_ref())
+                .expect(&what);
+            assert_eq!(all_differences(&file, &restored), [""; 0], "{what}");
+            fs::remove_file(saved).unwrap();
+            fs::remove_file(restored).unwrap();
+        }
+    }
 }
 
 /// Motion photos have a video behind the picture. Phones find it from the end of the file.

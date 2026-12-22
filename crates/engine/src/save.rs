@@ -23,6 +23,7 @@ use crate::{Engine, jobs::JobKind};
 
 use self::{plan::Plan, work::Scope};
 
+/// Also stored with every save (`save_run.target`). A test keeps old ones readable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum SaveTarget {
@@ -223,13 +224,14 @@ impl Engine {
         let runs = self.runs()?;
         let restorable = restorable(&runs);
         let newest = runs.first().map(|run| run.id);
-        runs.into_iter()
-            .map(|run| {
+        Ok(runs
+            .into_iter()
+            .filter_map(|run| {
                 let can_restore = Some(run.id) == restorable;
                 let can_retry = Some(run.id) == newest && run.status == RunStatus::Done;
                 describe(run, can_restore, can_retry)
             })
-            .collect()
+            .collect())
     }
 
     /// For the run with `can_restore`, and for restored ones with files still waiting.
@@ -326,7 +328,17 @@ fn restorable(runs: &[RunRow]) -> Option<SaveRunId> {
     (newest.status == RunStatus::Done).then_some(newest.id)
 }
 
-fn describe(run: RunRow, can_restore: bool, can_retry: bool) -> AppResult<SaveRun> {
+/// `None`: over, and what was chosen is unreadable. A run that still needs a decision or has
+/// files with unreadable records is shown even so, as a save of everything.
+fn describe(run: RunRow, can_restore: bool, can_retry: bool) -> Option<SaveRun> {
+    let is_lost = |problem: &rows::Problem| problem.code == ErrorCode::RecordUnreadable;
+    let must_show = is_open(run.status) || can_restore || run.problems.iter().any(is_lost);
+    let chosen = run.options.zip(serde_json::from_str(&run.target).ok());
+    if chosen.is_none() {
+        tracing::warn!(run = run.id.0, must_show, "the record of a save is unreadable");
+    }
+    let everything = (SaveOptions::default(), SaveTarget::AllChanges);
+    let (options, target) = chosen.or(must_show.then_some(everything))?;
     let problems = |wanted: fn(Step) -> bool| -> Vec<BlockedFile> {
         let fitting = run.problems.iter().filter(|problem| wanted(problem.step));
         fitting
@@ -337,12 +349,11 @@ fn describe(run: RunRow, can_restore: bool, can_retry: bool) -> AppResult<SaveRu
             })
             .collect()
     };
-    Ok(SaveRun {
+    Some(SaveRun {
         id: run.id,
         started_at: run.started_at,
-        options: run.options,
-        target: serde_json::from_str(&run.target)
-            .map_err(|_| AppError::new(ErrorCode::Internal, "stored target"))?,
+        options,
+        target,
         status: match run.status {
             RunStatus::Running => SaveStatus::Running,
             RunStatus::Interrupted | RunStatus::RestoreInterrupted => SaveStatus::Interrupted,

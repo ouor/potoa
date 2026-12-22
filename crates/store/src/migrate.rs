@@ -25,6 +25,7 @@ use crate::backup::BEFORE_UPDATE;
 const STEPS: &[&str] = &[
     include_str!("../migrations/0001_initial.sql"),
     include_str!("../migrations/0002_undo_tag_settings.sql"),
+    include_str!("../migrations/0003_written_hashtag.sql"),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -80,6 +81,7 @@ mod tests {
     const DATA: &[&str] = &[
         include_str!("../migrations/data/0001_initial.sql"),
         include_str!("../migrations/data/0002_undo_tag_settings.sql"),
+        include_str!("../migrations/data/0003_written_hashtag.sql"),
     ];
 
     /// Tables that a step may empty, by its version. Say why.

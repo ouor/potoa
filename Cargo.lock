@@ -2870,6 +2870,7 @@ dependencies = [
  "potoa-assets",
  "potoa-core",
  "potoa-platform",
+ "potoa-testkit",
  "serde_json",
  "tempfile",
 ]

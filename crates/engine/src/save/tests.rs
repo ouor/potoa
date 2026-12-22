@@ -196,7 +196,7 @@ impl Library {
         let entries = fs::read_dir(&self.folder).unwrap();
         let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
         names
-            .filter(|name| !name.starts_with("test.db") && name != "cache")
+            .filter(|name| !name.starts_with("test.db") && !["cache", "backups"].contains(&name.as_str()))
             .collect()
     }
 }
@@ -604,6 +604,68 @@ fn real_photos_from_import_to_restore() {
     assert_eq!(differences, [""; 0]);
 }
 
+// Records ---------------------------------------------------------------------
+
+#[test]
+fn stored_targets_stay_readable() {
+    for (target, stored) in [
+        (SaveTarget::AllChanges, r#"{"type":"allChanges"}"#),
+        (
+            SaveTarget::Photos {
+                photos: vec![PhotoId(3)],
+            },
+            r#"{"type":"photos","photos":[3]}"#,
+        ),
+    ] {
+        assert_eq!(serde_json::from_str::<SaveTarget>(stored).unwrap(), target);
+    }
+}
+
+#[test]
+#[ignore = "needs .local"]
+fn unreadable_records_do_not_stop_the_app() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::new(folder.path());
+    library.save(NOTHING);
+    library.answer(902);
+    let second = library.save(NOTHING);
+    let saved = fs::read(library.path("plain.jpg")).unwrap();
+    // The app ended while it took a file back, and the record is from another version.
+    library.sql(
+        "UPDATE save_run SET target = 'damaged' WHERE id = 1;
+         UPDATE save_item SET step = 'restoring', before = '{}' WHERE run_id = 2 AND file_id = 1;
+         UPDATE save_run SET target = '{\"type\":\"new\"}', status = 'restoring' WHERE id = 2;
+         INSERT INTO job (kind, status, scope, created_at) VALUES ('restore', 'running', '{\"run\":2}', 0);",
+    );
+    drop(library);
+
+    let library = Library::open(folder.path(), testing::ports());
+    let runs = library.engine.list_save_runs().unwrap();
+    assert_eq!(
+        runs.iter().map(|run| run.id).collect::<Vec<_>>(),
+        [second],
+        "the first is over"
+    );
+    assert_eq!(runs[0].status, SaveStatus::Interrupted);
+    let lost: Vec<_> = runs[0]
+        .restore_skipped
+        .iter()
+        .map(|file| (file.file, file.code))
+        .collect();
+    assert_eq!(lost, [(Some(FileId(1)), ErrorCode::RecordUnreadable)]);
+    assert!(
+        fs::read(library.path("plain.jpg")).unwrap() == saved,
+        "left alone"
+    );
+    let details = library.engine.get_photo(PhotoId(1)).unwrap();
+    assert_eq!(details.files.len(), 2);
+
+    // The others can still be taken back.
+    library.work(JobKind::Restore, second);
+    assert_eq!(library.run(second).restored, 2);
+    assert_eq!(library.words("tagged 사진.jpg"), ["가족여행", "바다"]);
+}
+
 // Trouble on the way ----------------------------------------------------------
 
 /// The real file tools, watched and disturbed by a test.
@@ -614,6 +676,8 @@ struct Disturbed {
     deaths: AtomicU32,
     dies_for: &'static str,
     is_full: AtomicBool,
+    /// Saves can be written but not taken back.
+    keeps_words: AtomicBool,
     /// When another program changes every file it finds.
     edit: Mutex<Option<Edit>>,
     looks: Mutex<Vec<&'static str>>,
@@ -662,6 +726,7 @@ impl Disturbed {
             deaths: AtomicU32::new(deaths),
             dies_for,
             is_full: AtomicBool::new(false),
+            keeps_words: AtomicBool::new(false),
             edit: Mutex::default(),
             looks: Mutex::default(),
         });
@@ -747,6 +812,9 @@ impl MetadataTool for Disturbed {
         fields: &WritableFields,
         blocks: Option<&JpegBlocks>,
     ) -> AppResult<()> {
+        if self.keeps_words.load(SeqCst) && copy.to_str().unwrap().contains(".back.") {
+            return Err(AppError::new(ErrorCode::FormatUnsupported, "test"));
+        }
         self.metadata.verify_copy(source, copy, fields, blocks)
     }
     fn create_sidecar(&self, target: &Path, fields: &WritableFields) -> AppResult<()> {
@@ -850,6 +918,25 @@ fn what_another_program_writes_meanwhile_stays() {
             "{what}"
         );
     }
+}
+
+#[test]
+#[ignore = "needs .local"]
+fn a_file_that_could_not_be_taken_back_is_not_written() {
+    let folder = tempfile::tempdir().unwrap();
+    drop(Library::new(folder.path()));
+    let (disturbed, ports) = Disturbed::new("", 0);
+    let library = Library::open(folder.path(), ports);
+    let read = |name: &str| fs::read(library.path(name)).unwrap();
+    let original = JPEGS.map(read);
+    disturbed.keeps_words.store(true, SeqCst);
+    let run = library.save(NOTHING);
+    let result = library.run(run);
+    let codes: Vec<_> = result.skipped.iter().map(|file| file.code).collect();
+    assert_eq!((result.saved, codes), (1, vec![ErrorCode::FormatUnsupported; 2]));
+    assert_eq!(result.retryable, 0);
+    assert!(JPEGS.map(read) == original);
+    assert_eq!(library.photos(), set(&[&FILES[..], &["raw.xmp"]].concat()));
 }
 
 #[test]
@@ -1025,6 +1112,9 @@ impl MetadataTool for Stopping {
     ) -> AppResult<()> {
         self.metadata.verify_copy(source, copy, fields, blocks)?;
         self.point("after the check");
+        if copy.to_str().unwrap().contains(".back.") {
+            self.point("after the trial");
+        }
         Ok(())
     }
     fn create_sidecar(&self, target: &Path, fields: &WritableFields) -> AppResult<()> {
@@ -1103,12 +1193,17 @@ fn a_crash_at_any_step_leaves_whole_files() {
         "before the backup is removed",
         "after the swap",
     ];
+    let only_saves = ["after the trial"];
     let sidecar = [
         "after the sidecar is written",
         "before the sidecar is there",
         "after the sidecar is there",
     ];
-    let saves = both.iter().chain(&sidecar).map(|stop| ("save", *stop));
+    let saves = both
+        .iter()
+        .chain(&only_saves)
+        .chain(&sidecar)
+        .map(|stop| ("save", *stop));
     // Taking back a new sidecar moves it away first.
     let restores = both.iter().chain(&sidecar[1..]).map(|stop| ("restore", *stop));
     for (kind, stop) in saves.chain(restores) {

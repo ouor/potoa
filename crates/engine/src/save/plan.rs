@@ -15,7 +15,7 @@ use potoa_core::{
 };
 use potoa_store::{
     library::Stamp,
-    save::{self as rows, After, LeftOut, SavableFile},
+    save::{self as rows, After, LeftOut, SavableFile, Written},
     search,
 };
 
@@ -64,7 +64,7 @@ pub(super) fn make(context: &Context, target: &SaveTarget, options: SaveOptions)
     let nothing = BTreeSet::new();
     for file in files {
         let wanted = words.get(&file.photo).unwrap_or(&nothing);
-        if wanted.is_empty() && file.written.is_empty() {
+        if wanted.is_empty() && file.written == Written::default() {
             continue;
         }
         let path = target_path(&*context.ports.files, &file);
@@ -95,7 +95,8 @@ fn plan_file(
     let Some(plan) = plan(&SaveInput {
         format: file.format,
         current: known,
-        written_by_app: &file.written,
+        written_by_app: &file.written.words,
+        hashtags_by_app: &file.written.hashtags,
         wanted,
         google_description: options.google_description,
     }) else {
@@ -113,6 +114,7 @@ fn plan_file(
             wanted: wanted.clone(),
             fields: plan.target,
             written: plan.owned_after,
+            hashtags: plan.hashtags_after,
             caption_too_long: plan.caption_too_long,
         },
         added: plan.added,

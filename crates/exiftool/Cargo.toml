@@ -19,4 +19,5 @@ serde_json.workspace = true
 
 [dev-dependencies]
 potoa-assets.workspace = true
+potoa-testkit.workspace = true
 tempfile.workspace = true

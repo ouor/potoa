@@ -30,6 +30,8 @@ pub fn file_of_work_name(name: &str) -> Option<FileId> {
     file.parse().ok().map(FileId)
 }
 
+/// Also stored with every save (`save_run.options`), so a new field needs a value for the
+/// old ones: what the app did before.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveOptions {
@@ -38,7 +40,9 @@ pub struct SaveOptions {
     pub include_people: bool,
 }
 
-/// The fields the app may change, exactly as read. `None`: the field does not exist.
+/// The fields the app may change, exactly as read. `None`: the field does not exist. Also
+/// stored to take a save back, where a field that was not recorded is not `None`: see
+/// `Before` in the store.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WritableFields {
     pub xmp_subject: Option<Vec<String>>,
@@ -68,6 +72,19 @@ impl WritableFields {
         let fields = [&self.xmp_subject, &self.iptc_keywords, &xp];
         fields.into_iter().flatten().flatten().cloned().collect()
     }
+
+    /// All words of the descriptions that start with "#".
+    pub fn hashtags(&self) -> BTreeSet<String> {
+        let texts = [&self.xmp_description, &self.iptc_caption];
+        let words = texts
+            .into_iter()
+            .flatten()
+            .flat_map(|text| text.split_whitespace());
+        words
+            .filter(|word| word.starts_with('#'))
+            .map(str::to_owned)
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -76,6 +93,8 @@ pub struct SaveInput<'a> {
     pub current: &'a WritableFields,
     /// Keywords the app added to this file earlier. Only these may be removed.
     pub written_by_app: &'a BTreeSet<String>,
+    /// Hashtags the app added to the description, like "#사람_2명". The same rule.
+    pub hashtags_by_app: &'a BTreeSet<String>,
     /// Labels to have in the file now, already filtered by state and options.
     pub wanted: &'a BTreeSet<String>,
     pub google_description: bool,
@@ -89,6 +108,8 @@ pub struct SavePlan {
     /// Becomes `written_by_app` after a successful write. Words that were there before
     /// the app came are never part of it.
     pub owned_after: BTreeSet<String>,
+    /// Becomes `hashtags_by_app`.
+    pub hashtags_after: BTreeSet<String>,
     /// The IPTC caption would pass 2,000 bytes, so only XMP gets the description.
     pub caption_too_long: bool,
 }
@@ -123,8 +144,17 @@ pub fn plan(input: &SaveInput<'_>) -> Option<SavePlan> {
     let mut target = current.clone();
     target.xmp_subject = words(&current.xmp_subject);
     let mut caption_too_long = false;
-    let described = |text: Option<&str>| describe(text, input, &stale);
-    target.xmp_description = described(current.xmp_description.as_deref());
+    let (xmp, iptc) = (
+        current.xmp_description.as_deref(),
+        current.iptc_caption.as_deref(),
+    );
+    // A new description starts with the other one, so that no program that reads only this
+    // one shows less than before.
+    let described = |text: Option<&str>, other: Option<&str>| {
+        let old = text.or(other.filter(|_| input.google_description));
+        describe(old, input).filter(|new| text.is_some() || Some(new.as_str()) != old)
+    };
+    target.xmp_description = described(xmp, iptc);
     if jpeg {
         target.iptc_keywords = words(&current.iptc_keywords).map(|mut words| {
             let old = current.iptc_keywords.iter().flatten().collect::<Vec<_>>();
@@ -136,11 +166,7 @@ pub fn plan(input: &SaveInput<'_>) -> Option<SavePlan> {
         if new_xp != xp {
             target.xp_keywords = new_xp.map(|words| words.join(";"));
         }
-        let old_caption = match &current.iptc_caption {
-            None if input.google_description => current.xmp_description.as_deref(),
-            caption => caption.as_deref(),
-        };
-        let caption = described(old_caption);
+        let caption = described(iptc, xmp);
         caption_too_long = caption != current.iptc_caption
             && caption
                 .as_ref()
@@ -157,9 +183,21 @@ pub fn plan(input: &SaveInput<'_>) -> Option<SavePlan> {
         .cloned()
         .collect();
     let kept = input.written_by_app.intersection(input.wanted).cloned();
+    let has = |text: Option<&str>, tag: &str| text.is_some_and(|text| has_word(text, tag));
+    let new_texts = [target.xmp_description.clone(), target.iptc_caption.clone()];
+    let hashtags_after = input
+        .wanted
+        .iter()
+        .map(|word| hashtag(word))
+        // One that was in either text before the app came is the user's in both.
+        .filter(|tag| !has(xmp, tag) && !has(iptc, tag))
+        .chain(input.hashtags_by_app.iter().cloned())
+        .filter(|tag| new_texts.iter().any(|text| has(text.as_deref(), tag)))
+        .collect();
     (target != *current).then(|| SavePlan {
         target,
         owned_after: kept.chain(added.iter().cloned()).collect(),
+        hashtags_after,
         added,
         removed: stale
             .into_iter()
@@ -179,15 +217,22 @@ fn split_xp(text: &str) -> Vec<String> {
     words.map(str::to_owned).collect()
 }
 
+fn hashtag(word: &str) -> String {
+    format!("#{}", word.split_whitespace().collect::<Vec<_>>().join("_"))
+}
+
+fn has_word(text: &str, word: &str) -> bool {
+    text.split_whitespace().any(|other| other == word)
+}
+
 /// The description with one hashtag for each wanted word at its end (PRD SAVE-6). Without
 /// `google_description` only hashtags of words that leave the file are taken out.
-fn describe(text: Option<&str>, input: &SaveInput<'_>, stale: &BTreeSet<&String>) -> Option<String> {
-    let hashtag = |word: &str| format!("#{}", word.split_whitespace().collect::<Vec<_>>().join("_"));
-    let ours: BTreeSet<String> = if input.google_description {
-        input.written_by_app.iter().map(|word| hashtag(word)).collect()
-    } else {
-        stale.iter().map(|word| hashtag(word)).collect()
-    };
+fn describe(text: Option<&str>, input: &SaveInput<'_>) -> Option<String> {
+    let wanted: BTreeSet<String> = input.wanted.iter().map(|word| hashtag(word)).collect();
+    let mut ours = input.hashtags_by_app.clone();
+    if !input.google_description {
+        ours.retain(|tag| !wanted.contains(tag));
+    }
     let old = text.unwrap_or_default();
     // Only at the end, where the app puts them. The user's own words are never searched.
     let mut kept = old;
@@ -205,8 +250,8 @@ fn describe(text: Option<&str>, input: &SaveInput<'_>, stale: &BTreeSet<&String>
     };
     let mut result = kept.to_owned();
     if input.google_description {
-        for tag in input.wanted.iter().map(|word| hashtag(word)) {
-            if !kept.split_whitespace().any(|word| word == tag) {
+        for tag in wanted {
+            if !has_word(kept, &tag) {
                 if !result.is_empty() {
                     result.push(' ');
                 }
@@ -236,13 +281,36 @@ mod tests {
         wanted: &[&str],
         google_description: bool,
     ) -> Option<SavePlan> {
+        save_again(format, current, (owned, &set(&[])), wanted, google_description)
+    }
+
+    fn save_again(
+        format: PhotoFormat,
+        current: &WritableFields,
+        (owned, hashtags): (&BTreeSet<String>, &BTreeSet<String>),
+        wanted: &[&str],
+        google_description: bool,
+    ) -> Option<SavePlan> {
         plan(&SaveInput {
             format,
             current,
             written_by_app: owned,
+            hashtags_by_app: hashtags,
             wanted: &set(wanted),
             google_description,
         })
+    }
+
+    #[test]
+    fn stored_options_stay_readable() {
+        let stored = r#"{"humanOnly":true,"googleDescription":false,"includePeople":true}"#;
+        let options = SaveOptions {
+            human_only: true,
+            google_description: false,
+            include_people: true,
+        };
+        assert_eq!(serde_json::to_string(&options).unwrap(), stored);
+        assert_eq!(serde_json::from_str::<SaveOptions>(stored).unwrap(), options);
     }
 
     #[test]
@@ -321,16 +389,57 @@ mod tests {
         .unwrap();
         let text = |plan: &SavePlan| plan.target.xmp_description.clone().unwrap_or_default();
         assert_eq!(text(&first), "제주 여행 #바다 #사람_2명");
-        let (saved, owned) = (&first.target, &first.owned_after);
+        assert_eq!(first.hashtags_after, set(&["#바다", "#사람_2명"]));
+        let (saved, owned) = (&first.target, (&first.owned_after, &first.hashtags_after));
         assert_eq!(
-            save(PhotoFormat::Heic, saved, owned, &["바다", "사람 2명"], true),
+            save_again(PhotoFormat::Heic, saved, owned, &["바다", "사람 2명"], true),
             None
         );
-        let changed = save(PhotoFormat::Heic, saved, owned, &["산", "사람 2명"], true).unwrap();
+        let changed = save_again(PhotoFormat::Heic, saved, owned, &["산", "사람 2명"], true).unwrap();
         assert_eq!(text(&changed), "제주 여행 #사람_2명 #산");
+        assert_eq!(changed.hashtags_after, set(&["#사람_2명", "#산"]));
         // Switched off, a word that leaves the file does not stay behind as a hashtag.
-        let off = save(PhotoFormat::Heic, saved, owned, &["바다"], false).unwrap();
+        let off = save_again(PhotoFormat::Heic, saved, owned, &["바다"], false).unwrap();
         assert_eq!(text(&off), "제주 여행 #바다");
+        assert_eq!(off.hashtags_after, set(&["#바다"]));
+    }
+
+    #[test]
+    fn hashtags_of_the_user_stay() {
+        let current = WritableFields {
+            xmp_description: Some("좋은 날 #바다".into()),
+            ..Default::default()
+        };
+        for google in [false, true] {
+            let first = save(PhotoFormat::Png, &current, &set(&[]), &["바다"], google).unwrap();
+            assert_eq!(first.target.xmp_description, current.xmp_description);
+            assert_eq!(first.hashtags_after, set(&[]));
+            let owned = (&first.owned_after, &first.hashtags_after);
+            let next = save_again(PhotoFormat::Png, &first.target, owned, &[], google).unwrap();
+            assert_eq!(next.target.xmp_subject, None);
+            assert_eq!(next.target.xmp_description, current.xmp_description);
+        }
+    }
+
+    #[test]
+    fn a_new_description_starts_with_the_other_one() {
+        let both = |plan: SavePlan| (plan.target.xmp_description, plan.target.iptc_caption);
+        let caption = WritableFields {
+            iptc_caption: Some("할머니 생신".into()),
+            ..Default::default()
+        };
+        let text = Some("할머니 생신 #바다".to_owned());
+        let plan = save(PhotoFormat::Jpeg, &caption, &set(&[]), &["바다"], true).unwrap();
+        assert_eq!(both(plan), (text.clone(), text.clone()));
+        // Nothing to add, nothing to copy.
+        let tagged = WritableFields {
+            iptc_caption: text.clone(),
+            ..Default::default()
+        };
+        let plan = save(PhotoFormat::Jpeg, &tagged, &set(&[]), &["바다"], true).unwrap();
+        assert_eq!(both(plan), (None, text));
+        let plan = save(PhotoFormat::Jpeg, &caption, &set(&[]), &["바다"], false).unwrap();
+        assert_eq!(both(plan), (None, caption.iptc_caption));
     }
 
     #[test]
