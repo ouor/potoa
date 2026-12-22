@@ -74,7 +74,8 @@ impl Words for ChangeKind {
     ];
 }
 
-/// One row as it was. Undo puts it back and rebuilds what is derived from it.
+/// One row as it was. Undo puts it back and rebuilds what is derived from it. Stored: a
+/// new field needs `#[serde(default)]`, and a test keeps the form.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Before {
     Tag {
@@ -400,4 +401,31 @@ fn last_batch(db: &Transaction<'_>) -> StoreResult<Option<(i64, ChangeKind, u32)
         )
         .optional()?;
     Ok(batch)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The last step of an older version can still be taken back.
+    #[test]
+    fn stored_steps_stay_readable() {
+        for stored in [
+            r#"{"Tag":{"photo":1,"tag":2,"answer":[3,4],"held":false}}"#,
+            r#"{"Date":{"photo":1,"human":"2023-05"}}"#,
+            r#"{"Person":{"photo":1,"person":2,"present":true}}"#,
+            r#"{"SampleCheck":{"photo":1,"tag":2,"revision":3,"correct":null}}"#,
+            r#"{"Face":{"face":1,"cluster":2,"by_human":true}}"#,
+            r#"{"Cluster":{"cluster":1,"person":null}}"#,
+            r#"{"PersonName":{"person":1,"name":"name"}}"#,
+            r#"{"PairAnswer":{"faces":[1,2],"answer":"Different"}}"#,
+            r#"{"TagEnabled":{"tag":1,"enabled":true}}"#,
+            r#"{"Strictness":{"tag":1,"strictness":"normal"}}"#,
+            r#"{"Question":{"tag":1,"revision":2,"definition":{"name":"컵","kind":"yesNo","scope":"everything","question":"컵?","values":[{"label":"컵","criterion":"a cup"}]}}}"#,
+            r#"{"ReviewPage":{"list":"held","tag":2,"value":3,"shown":[1],"wrong":[{"photo":1,"value":2}]}}"#,
+        ] {
+            let step: Before = serde_json::from_str(stored).unwrap();
+            assert_eq!(serde_json::to_string(&step).unwrap(), stored);
+        }
+    }
 }

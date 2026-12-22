@@ -5,7 +5,12 @@ mod common;
 use std::{fs, path::Path};
 
 use potoa_core::ErrorCode;
-use potoa_store::{Store, backup, edits::Arrivals, library, settings};
+use potoa_store::{
+    Store, backup,
+    edits::Arrivals,
+    library,
+    settings::{self, Stored},
+};
 
 fn add_photo(store: &Store) {
     store
@@ -15,6 +20,10 @@ fn add_photo(store: &Store) {
             library::put_file(db, &file, &common::names(), &mut Arrivals::default())
         })
         .unwrap();
+}
+
+fn answer(store: &Store) -> Stored<i32> {
+    store.read(|db| settings::get(db, "answer")).unwrap()
 }
 
 fn damage(path: &Path) {
@@ -61,17 +70,14 @@ fn a_damaged_database_without_a_backup_makes_room_for_a_new_one() {
         "nothing happens before the next start"
     );
     let store = Store::open(&path).unwrap();
-    assert_eq!(store.read(|db| settings::get::<i32>(db, "answer")).unwrap(), None);
+    assert_eq!(answer(&store), Stored::Nothing);
     assert_eq!(kept(folder.path()), 1);
     store.write(|db| settings::set(db, "answer", &7)).unwrap();
     drop(store);
 
     // Only once.
     let store = Store::open(&path).unwrap();
-    assert_eq!(
-        store.read(|db| settings::get::<i32>(db, "answer")).unwrap(),
-        Some(7)
-    );
+    assert_eq!(answer(&store), Stored::Value(7));
     assert_eq!(kept(folder.path()), 1);
 }
 
@@ -104,10 +110,7 @@ fn a_damaged_database_is_replaced_by_the_backup_and_kept() {
 
     backup::restore_at_next_start(&path).unwrap();
     let store = Store::open(&path).unwrap();
-    assert_eq!(
-        store.read(|db| settings::get::<i32>(db, "answer")).unwrap(),
-        Some(42)
-    );
+    assert_eq!(answer(&store), Stored::Value(42));
     assert_eq!(kept(folder.path()), 1);
     drop(store);
     Store::open(&path).unwrap();
@@ -264,10 +267,7 @@ fn the_newest_healthy_backup_is_used_and_without_one_nothing_moves() {
     assert_eq!(backup::list_healthy(&path).unwrap(), [good]);
     backup::restore_at_next_start(&path).unwrap();
     let store = Store::open(&path).unwrap();
-    assert_eq!(
-        store.read(|db| settings::get::<i32>(db, "answer")).unwrap(),
-        Some(42)
-    );
+    assert_eq!(answer(&store), Stored::Value(42));
     assert_eq!(kept(folder.path()), 1);
     drop(store);
 

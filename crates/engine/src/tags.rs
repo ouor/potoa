@@ -11,7 +11,8 @@ use potoa_core::{
     tag::{Strictness, TagKind, TagScope, ValueRole},
 };
 use potoa_store::{
-    StoreResult, Transaction, jobs, settings,
+    StoreResult, Transaction, jobs,
+    settings::{self, Stored},
     tags::{self, TagRow},
 };
 use serde::{Deserialize, Serialize};
@@ -120,6 +121,7 @@ pub enum DraftOutcome {
 }
 
 /// A tag that was not created yet, so that nothing is lost when the user leaves (PRD S5).
+/// Stored: a new field needs `#[serde(default)]`, and a test keeps the form.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct UnfinishedTag {
@@ -199,9 +201,14 @@ impl Engine {
     }
 
     pub fn get_unfinished_tag(&self) -> AppResult<Option<UnfinishedTag>> {
-        Ok(self
-            .read(|db| settings::get::<Option<UnfinishedTag>>(db, UNFINISHED_TAG))?
-            .flatten())
+        Ok(match self.read(|db| settings::get(db, UNFINISHED_TAG))? {
+            Stored::Value(tag) => tag,
+            Stored::Nothing => None,
+            Stored::Unreadable => {
+                tracing::warn!("the unfinished tag is unreadable");
+                None
+            }
+        })
     }
 
     /// Replaces the one before. `None` forgets it, and so does [`Self::create_tag`].
@@ -280,7 +287,10 @@ fn describe(db: &Transaction<'_>, row: TagRow) -> StoreResult<Tag> {
 fn searches(db: &Transaction<'_>, wanted: RevisionId) -> StoreResult<Vec<SearchQuery>> {
     let mut searches = Vec::new();
     for scope in jobs::scopes(db, JobKind::Tags.name())? {
-        let scope: Scope = serde_json::from_str(&scope)?;
+        let Ok(scope) = serde_json::from_str::<Scope>(&scope) else {
+            tracing::warn!("the scope of an old job is unreadable");
+            continue;
+        };
         let is_wanted = matches!(scope.questions, Questions::Tag { revision, .. } if revision == wanted);
         if let Some(query) = scope.search.filter(|_| is_wanted)
             && !searches.contains(&query)

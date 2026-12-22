@@ -14,6 +14,9 @@ use crate::{
 
 /// Different kinds must all match. Within a kind any match is enough, except people:
 /// all of them must be in the photo.
+///
+/// Also stored with jobs and saves. A new field needs `#[serde(default)]`, or old rows can
+/// no longer be read; a test keeps their form.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchQuery {

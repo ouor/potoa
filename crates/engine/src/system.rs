@@ -1,12 +1,17 @@
 //! Settings, first steps and licenses (PRD 4.8, S1, S12).
 
 use potoa_core::{AppError, AppResult, ErrorCode};
-use potoa_store::{backup, settings};
+use potoa_store::{
+    backup,
+    settings::{self, Stored},
+};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::{Context, Engine};
 
+/// Also stored. A new field needs `#[serde(default)]`, or the settings of older versions can
+/// no longer be read; a test keeps their form.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
@@ -61,7 +66,19 @@ const SETTINGS: &str = "settings";
 impl Context {
     pub(crate) fn settings(&self) -> AppResult<Settings> {
         let stored = self.store.read(|db| settings::get(db, SETTINGS))?;
-        Ok(stored.unwrap_or_default())
+        Ok(match stored {
+            Stored::Value(settings) => settings,
+            Stored::Nothing => Settings::default(),
+            // Nothing starts that the user may have refused, and the setup does not come back.
+            Stored::Unreadable => {
+                tracing::warn!("the settings are unreadable");
+                Settings {
+                    faces_enabled: false,
+                    setup_step: None,
+                    ..Settings::default()
+                }
+            }
+        })
     }
 }
 
@@ -127,4 +144,38 @@ struct Package {
     license: String,
     /// Index in `texts`.
     text: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Debug;
+
+    use potoa_core::search::SearchQuery;
+    use serde::{Serialize, de::DeserializeOwned};
+
+    use super::Settings;
+    use crate::{jobs::plan::Scope, tags::UnfinishedTag};
+
+    fn stays_readable<T: Serialize + DeserializeOwned + Debug>(stored: &str) {
+        let value: T = serde_json::from_str(stored).unwrap();
+        assert_eq!(serde_json::to_string(&value).unwrap(), stored);
+    }
+
+    /// Never edit these texts. When a type gets a field with a default, its text no longer
+    /// comes out the same: then add a new text, and for the old one only check that it is read.
+    #[test]
+    fn what_older_versions_stored_stays_readable() {
+        stays_readable::<SearchQuery>(
+            r#"{"people":[1],"values":[{"tag":2,"value":3}],"dates":[{"type":"range","from":"2023","to":"2023-05"},{"type":"monthUnknown","year":2022},{"type":"unknown"}],"dateSources":["human","fileName"],"places":[4],"accounts":["a"],"unsure":"include"}"#,
+        );
+        stays_readable::<Settings>(
+            r#"{"theme":"dark","facesEnabled":false,"setupStep":"trial","dismissed":["a"]}"#,
+        );
+        stays_readable::<UnfinishedTag>(
+            r#"{"request":"컵","definition":{"name":"컵","kind":"yesNo","scope":"everything","question":"컵?","values":[{"label":"컵","criterion":"a cup"}]}}"#,
+        );
+        stays_readable::<Scope>(
+            r#"{"questions":{"type":"tag","tag":1,"revision":2},"fixed":true,"search":null}"#,
+        );
+    }
 }
