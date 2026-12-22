@@ -12,11 +12,11 @@ use potoa_core::{
     ids::{JobId, PhotoId},
 };
 use potoa_store::jobs as rows;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use specta::Type;
 
 use self::tagging::Tagging;
-use crate::{Context, Engine, trial::is_ready};
+use crate::{Context, Engine, import::Import, trial::is_ready};
 
 pub(crate) use models::Models;
 pub(crate) use scheduler::Scheduler;
@@ -65,12 +65,16 @@ pub(crate) fn open(
     scope: &str,
 ) -> AppResult<Box<dyn Work>> {
     match kind {
-        JobKind::Import => Err(AppError::not_implemented("jobs.import")),
+        JobKind::Import => Ok(Box::new(Import::new(context.clone(), read_scope(scope)?))),
         JobKind::Trial | JobKind::Tags => Ok(Box::new(Tagging::open(context.clone(), job, kind, scope)?)),
         JobKind::Faces => Err(AppError::not_implemented("jobs.faces")),
         JobKind::Save => Err(AppError::not_implemented("jobs.save")),
         JobKind::Restore => Err(AppError::not_implemented("jobs.restore")),
     }
+}
+
+fn read_scope<T: DeserializeOwned>(scope: &str) -> AppResult<T> {
+    serde_json::from_str(scope).map_err(|_| AppError::new(ErrorCode::Internal, "stored job scope"))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

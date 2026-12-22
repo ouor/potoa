@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+jiff.workspace = true
 potoa-core.workspace = true
 potoa-store.workspace = true
 serde.workspace = true

@@ -1,0 +1,409 @@
+//! Looking through folders and reading new and changed files (PRD IMP-1 to IMP-6).
+//!
+//! Nothing here starts any AI, and files are only read.
+
+use std::{
+    collections::{HashMap, HashSet},
+    fs::{self, ReadDir},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::UNIX_EPOCH,
+};
+
+use jiff::tz::TimeZone;
+use potoa_core::{
+    AppResult, ErrorCode,
+    file_name::NameContext,
+    ids::{FileId, FolderId},
+    photo::PhotoFormat,
+    save::{file_of_work_name, is_work_name},
+};
+use potoa_store::library::{
+    self, FileStatus, KnownFile, ProblemStage, ReadFile, SkipReason, Skipped, Stamp, path_key,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    Context,
+    jobs::{Progress, Step, Work},
+    now,
+};
+
+/// Directory entries looked at in one step.
+const ENTRIES: usize = 2000;
+/// Files read in one step.
+const FILES: usize = 20;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ImportScope {
+    /// `None`: all folders on the list.
+    pub folder: Option<FolderId>,
+}
+
+/// First looks through the folders, then reads what is new or changed. A renamed file is
+/// recognized because its old name is known to be missing by then. After an interruption
+/// the folders are looked through again, which is fast because nothing is opened.
+pub(crate) struct Import {
+    context: Arc<Context>,
+    scope: ImportScope,
+    scan: Option<Scan>,
+}
+
+impl Import {
+    pub fn new(context: Arc<Context>, scope: ImportScope) -> Self {
+        Self {
+            context,
+            scope,
+            scan: None,
+        }
+    }
+}
+
+impl Work for Import {
+    fn step(&mut self) -> AppResult<Step> {
+        let Some(scan) = &mut self.scan else {
+            update_old_photos(&self.context)?;
+            self.scan = Some(Scan::new(&self.context, &self.scope)?);
+            return Ok(Step::More);
+        };
+        if scan.walk_on(&self.context)? {
+            return Ok(Step::More);
+        }
+        scan.read_some(&self.context)?;
+        Ok(if scan.to_read.is_empty() {
+            Step::Finished
+        } else {
+            Step::More
+        })
+    }
+
+    fn progress(&self) -> Progress {
+        let counted = self.scan.as_ref().filter(|scan| scan.has_walked());
+        Progress {
+            left: counted.map(|scan| scan.to_read.len() as u32),
+            ..Progress::default()
+        }
+    }
+}
+
+/// What newer rules or newly installed place data say about photos that are here already.
+fn update_old_photos(context: &Context) -> AppResult<()> {
+    let names = name_context();
+    context.store.write(|db| {
+        library::parse_old_names(db, &names)?;
+        let Some(places) = &context.ports.places else {
+            return Ok(());
+        };
+        for (photo, at) in library::unnamed_places(db)? {
+            if let Some(place) = places.lookup(at) {
+                library::put_place(db, photo, &place)?;
+            }
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+pub(crate) fn name_context() -> NameContext {
+    NameContext {
+        time_zone: TimeZone::system(),
+        now: now(),
+    }
+}
+
+/// `None`: not a photo.
+fn format_of(extension: &str) -> Option<PhotoFormat> {
+    match extension {
+        "jpg" | "jpeg" => Some(PhotoFormat::Jpeg),
+        "heic" | "heif" => Some(PhotoFormat::Heic),
+        "png" => Some(PhotoFormat::Png),
+        "webp" => Some(PhotoFormat::Webp),
+        "cr2" | "cr3" | "nef" | "arw" | "dng" | "raf" | "rw2" | "orf" => Some(PhotoFormat::Raw),
+        _ => None,
+    }
+}
+
+/// Not worth mentioning as skipped: files of Windows, and notes next to RAW files.
+fn is_silent(extension: &str) -> bool {
+    matches!(extension, "db" | "ini" | "lnk" | "xmp")
+}
+
+fn is_ignored(name: &str) -> bool {
+    name.eq_ignore_ascii_case("$RECYCLE.BIN") || name.eq_ignore_ascii_case("System Volume Information")
+}
+
+struct FoundFile {
+    path: PathBuf,
+    stamp: Stamp,
+}
+
+struct Scan {
+    /// All folders on the list, not only those of this scan.
+    folder_keys: HashSet<String>,
+    known: HashMap<String, KnownFile>,
+    problems: HashMap<String, Stamp>,
+    walks: Vec<Walk>,
+    to_read: Vec<FoundFile>,
+}
+
+impl Scan {
+    fn new(context: &Context, scope: &ImportScope) -> AppResult<Self> {
+        Ok(context.store.read(|db| {
+            let folders = library::folders(db)?;
+            Ok(Self {
+                folder_keys: folders.iter().map(|folder| path_key(&folder.path)).collect(),
+                known: library::known_files(db)?,
+                problems: library::read_problems(db)?,
+                walks: folders
+                    .into_iter()
+                    .filter(|folder| scope.folder.is_none_or(|id| id == folder.id))
+                    .map(|folder| Walk::new(folder.id, folder.path.into()))
+                    .collect(),
+                to_read: Vec::new(),
+            })
+        })?)
+    }
+
+    fn has_walked(&self) -> bool {
+        self.walks.is_empty()
+    }
+
+    /// `false` once there is nothing left to look through.
+    fn walk_on(&mut self, context: &Context) -> AppResult<bool> {
+        let Some(mut walk) = self.walks.pop() else {
+            return Ok(false);
+        };
+        match walk.look_at(ENTRIES, self, context) {
+            Walked::Partly => self.walks.push(walk),
+            Walked::Completely => self.finish(&walk, context)?,
+            Walked::Disconnected => {
+                context
+                    .store
+                    .write(|db| library::set_disconnected(db, walk.folder))?;
+            }
+        }
+        Ok(true)
+    }
+
+    fn finish(&self, walk: &Walk, context: &Context) -> AppResult<()> {
+        let gone: Vec<_> = self
+            .known
+            .iter()
+            .filter(|(key, file)| {
+                file.folder == walk.folder
+                    && file.status != FileStatus::Missing
+                    && !walk.saving.contains(&file.id)
+                    && walk.is_gone(key)
+            })
+            .map(|(_, file)| file.id)
+            .collect();
+        let root = format!(
+            "{}\\",
+            path_key(&walk.root.to_string_lossy()).trim_end_matches('\\')
+        );
+        let repaired_or_gone = self.problems.keys().filter(|key| {
+            key.starts_with(&root) && walk.is_gone(key) && !self.is_in_nested_folder(key, &root)
+        });
+        let now = now();
+        context.store.write(|db| {
+            library::set_present(db, &walk.back, true, now)?;
+            library::set_present(db, &gone, false, now)?;
+            for key in repaired_or_gone {
+                library::clear_problem(db, key, ProblemStage::Read)?;
+            }
+            library::finish_scan(db, walk.folder, &walk.skipped)
+        })?;
+        Ok(())
+    }
+
+    /// Folders on the list inside other ones are looked through on their own.
+    fn is_in_nested_folder(&self, key: &str, root: &str) -> bool {
+        self.folder_keys
+            .iter()
+            .any(|folder| folder.len() >= root.len() && key.starts_with(&format!("{folder}\\")))
+    }
+
+    fn read_some(&mut self, context: &Context) -> AppResult<()> {
+        let rest = self.to_read.len().saturating_sub(FILES);
+        let files = &self.to_read[rest..];
+        if files.is_empty() {
+            return Ok(());
+        }
+        let paths: Vec<&Path> = files.iter().map(|file| file.path.as_path()).collect();
+        let results = context.ports.metadata.read(&paths)?;
+        let names = name_context();
+        context.store.write(|db| {
+            for (file, result) in files.iter().zip(results) {
+                let path = file.path.to_string_lossy();
+                match result {
+                    Ok(metadata) => {
+                        let places = context.ports.places.as_ref();
+                        let place = places.zip(metadata.coordinates).and_then(|(p, at)| p.lookup(at));
+                        let file = ReadFile {
+                            path: path.into_owned(),
+                            stamp: file.stamp,
+                            metadata,
+                            place,
+                        };
+                        library::put_file(db, &file, &names)?;
+                    }
+                    // Deleted since the folder was looked through. The next scan notes it.
+                    Err(error) if error.code == ErrorCode::FileMissing => {}
+                    Err(error) => {
+                        tracing::warn!(%error, "photo was not read");
+                        library::put_unreadable(db, &path, file.stamp, error.code, names.now)?;
+                    }
+                }
+            }
+            Ok(())
+        })?;
+        self.to_read.truncate(rest);
+        Ok(())
+    }
+}
+
+/// One folder being looked through.
+struct Walk {
+    folder: FolderId,
+    root: PathBuf,
+    /// `None` before the root was opened.
+    open: Option<ReadDir>,
+    waiting: Vec<PathBuf>,
+    seen: HashSet<String>,
+    /// Folders that could not be opened. Nothing is known about the files inside.
+    unreadable: Vec<String>,
+    /// Missing files that are there again.
+    back: Vec<FileId>,
+    /// Photos next to which a save left work files. For a moment such a photo exists only
+    /// as its backup, so it does not count as gone.
+    saving: HashSet<FileId>,
+    skipped: Skipped,
+}
+
+enum Walked {
+    Partly,
+    Completely,
+    /// The folder itself is not there, for example on an unplugged drive (EX-11).
+    Disconnected,
+}
+
+impl Walk {
+    fn new(folder: FolderId, root: PathBuf) -> Self {
+        Self {
+            folder,
+            root,
+            open: None,
+            waiting: Vec::new(),
+            seen: HashSet::new(),
+            unreadable: Vec::new(),
+            back: Vec::new(),
+            saving: HashSet::new(),
+            skipped: Skipped::new(),
+        }
+    }
+
+    fn look_at(&mut self, entries: usize, scan: &mut Scan, context: &Context) -> Walked {
+        let mut open = match self.open.take() {
+            Some(open) => open,
+            None => match fs::read_dir(&self.root) {
+                Ok(open) => open,
+                Err(_) => return Walked::Disconnected,
+            },
+        };
+        for _ in 0..entries {
+            match open.next() {
+                Some(Ok(entry)) => self.look_at_entry(&entry, scan, context),
+                // The listing broke off, as when a drive is pulled out.
+                Some(Err(_)) => return Walked::Disconnected,
+                None => match self.next_folder() {
+                    Some(next) => open = next,
+                    None if self.root.is_dir() => return Walked::Completely,
+                    None => return Walked::Disconnected,
+                },
+            }
+        }
+        self.open = Some(open);
+        Walked::Partly
+    }
+
+    fn next_folder(&mut self) -> Option<ReadDir> {
+        while let Some(path) = self.waiting.pop() {
+            match fs::read_dir(&path) {
+                Ok(open) => return Some(open),
+                Err(_) => self
+                    .unreadable
+                    .push(format!("{}\\", path_key(&path.to_string_lossy()))),
+            }
+        }
+        None
+    }
+
+    fn look_at_entry(&mut self, entry: &fs::DirEntry, scan: &mut Scan, context: &Context) {
+        let path = entry.path();
+        // Names that are not valid Unicode cannot be stored as text.
+        let (Some(text), Ok(kind)) = (path.to_str(), entry.file_type()) else {
+            return;
+        };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if is_work_name(&name) {
+            self.saving.extend(file_of_work_name(&name));
+            return;
+        }
+        // Links could lead in circles or show the same files twice.
+        if kind.is_symlink() || is_ignored(&name) {
+            return;
+        }
+        let key = path_key(text);
+        if kind.is_dir() {
+            if !scan.folder_keys.contains(&key) {
+                self.waiting.push(path);
+            }
+            return;
+        }
+        let extension = path
+            .extension()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_lowercase();
+        if format_of(&extension).is_none() {
+            if !is_silent(&extension) {
+                self.skip(SkipReason::Unsupported, extension);
+            }
+            return;
+        }
+        let known = scan.known.get(&key);
+        self.seen.insert(key.clone());
+        let stat = match context.ports.files.stat(&path) {
+            Ok(stat) => stat,
+            Err(error) => {
+                tracing::warn!(%error, "photo was not looked at");
+                return;
+            }
+        };
+        let modified = stat.modified.duration_since(UNIX_EPOCH).unwrap_or_default();
+        let stamp = Stamp {
+            size: stat.size,
+            modified_ns: modified.as_nanos() as i64,
+        };
+        if scan.problems.get(&key) == Some(&stamp) {
+            return;
+        }
+        match known {
+            Some(file) if file.stamp == stamp => {
+                if file.status != FileStatus::Present {
+                    self.back.push(file.id);
+                }
+            }
+            _ if stat.cloud_only => self.skip(SkipReason::CloudOnly, extension),
+            _ => scan.to_read.push(FoundFile { path, stamp }),
+        }
+    }
+
+    fn skip(&mut self, reason: SkipReason, extension: String) {
+        *self.skipped.entry((reason, extension)).or_default() += 1;
+    }
+
+    fn is_gone(&self, key: &str) -> bool {
+        !self.seen.contains(key) && !self.unreadable.iter().any(|folder| key.starts_with(folder))
+    }
+}

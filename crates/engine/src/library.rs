@@ -1,16 +1,23 @@
 //! Folders and files (PRD 4.1).
 
-use std::path::PathBuf;
+use std::{
+    cmp::Reverse,
+    path::{Path, PathBuf},
+};
 
 use potoa_core::{
     AppError, AppResult, ErrorCode,
     date::DateSource,
     ids::{FileId, FolderId, PhotoId},
 };
+use potoa_store::{
+    library::{self, SkipReason},
+    search,
+};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::Engine;
+use crate::{Engine, import::ImportScope, jobs::JobKind, now};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -79,46 +86,152 @@ pub enum PairAnswer {
 
 impl Engine {
     pub fn list_folders(&self) -> AppResult<Vec<Folder>> {
-        Err(AppError::not_implemented("library.list_folders"))
+        self.read(|db| {
+            let mut folders = Vec::new();
+            for folder in library::folders(db)? {
+                let counts = library::folder_counts(db, folder.id)?;
+                let mut cloud_only = 0;
+                let mut skipped = Vec::new();
+                for ((reason, extension), files) in library::skipped(db, folder.id)? {
+                    match reason {
+                        SkipReason::CloudOnly => cloud_only += files,
+                        SkipReason::Unsupported => skipped.push(SkippedFiles { extension, files }),
+                    }
+                }
+                skipped.sort_by_key(|skipped| Reverse(skipped.files));
+                folders.push(Folder {
+                    id: folder.id,
+                    path: folder.path,
+                    connected: folder.connected,
+                    photos: counts.photos,
+                    missing: counts.missing,
+                    cloud_only,
+                    skipped,
+                });
+            }
+            Ok(folders)
+        })
     }
 
     /// Starts reading at once. A folder that was removed before gets its data back.
-    pub fn add_folder(&self, _path: PathBuf) -> AppResult<FolderId> {
-        Err(AppError::not_implemented("library.add_folder"))
+    pub fn add_folder(&self, path: PathBuf) -> AppResult<FolderId> {
+        if !path.is_absolute() {
+            return Err(AppError::invalid("path", "relative"));
+        }
+        if !path.is_dir() {
+            return Err(AppError::new(ErrorCode::FolderDisconnected, "add_folder"));
+        }
+        let path = path
+            .to_str()
+            .ok_or_else(|| AppError::invalid("path", "not Unicode"))?;
+        let path = tidy(path);
+        let folder = self.change(|db| library::add_folder(db, &path, now()))?;
+        self.start_import(Some(folder))?;
+        Ok(folder)
     }
 
     /// Only takes it off the list. Files and decisions stay.
-    pub fn remove_folder(&self, _folder: FolderId) -> AppResult<()> {
-        Err(AppError::not_implemented("library.remove_folder"))
+    pub fn remove_folder(&self, folder: FolderId) -> AppResult<()> {
+        self.change(|db| library::remove_folder(db, folder, now()))
     }
 
     /// Looks for changes in all folders. Does not start any AI.
     pub fn rescan(&self) -> AppResult<()> {
-        Err(AppError::not_implemented("library.rescan"))
+        self.start_import(None)
+    }
+
+    fn start_import(&self, folder: Option<FolderId>) -> AppResult<()> {
+        self.start_job(JobKind::Import, &ImportScope { folder }, None)?;
+        Ok(())
     }
 
     pub fn get_library_summary(&self) -> AppResult<LibrarySummary> {
-        Err(AppError::not_implemented("library.get_library_summary"))
+        self.read(|db| {
+            let (dates, undated) = split_undated(search::count_by_source(db)?);
+            Ok(LibrarySummary {
+                photos: library::count_photos(db)?,
+                dates,
+                undated,
+                with_place: library::count_with_place(db)?,
+                new_photos: library::new_photos(db)?.len() as u32,
+                edit_questions: library::edit_questions(db)?.len() as u32,
+            })
+        })
     }
 
     pub fn list_problem_files(&self) -> AppResult<Vec<ProblemFile>> {
-        Err(AppError::not_implemented("library.list_problem_files"))
+        let problems = self.read(library::problems)?;
+        let problems = problems.into_iter().map(|row| ProblemFile {
+            path: row.path,
+            code: row.code,
+            file: row.file,
+        });
+        Ok(problems.collect())
     }
 
-    /// Empty: all of them.
-    pub fn retry_problem_files(&self, _paths: Vec<String>) -> AppResult<()> {
-        Err(AppError::not_implemented("library.retry_problem_files"))
+    /// Empty: all of them. Reads files again at once. Photos the AI failed on count as not
+    /// analyzed again and get their answer in the next run.
+    pub fn retry_problem_files(&self, paths: Vec<String>) -> AppResult<()> {
+        self.change(|db| library::forget_problems(db, &paths))?;
+        self.start_import(None)
     }
 
     pub fn list_edit_questions(&self) -> AppResult<Vec<EditQuestion>> {
-        Err(AppError::not_implemented("library.list_edit_questions"))
+        let pairs = self.read(library::edit_questions)?;
+        let questions = pairs
+            .into_iter()
+            .map(|(old_photo, new_photo)| EditQuestion { old_photo, new_photo });
+        Ok(questions.collect())
     }
 
-    pub fn answer_edit_question(&self, _question: EditQuestion, _answer: PairAnswer) -> AppResult<()> {
-        Err(AppError::not_implemented("library.answer_edit_question"))
+    /// "같아요" takes the tags, people and date that a person chose over to the new photo.
+    pub fn answer_edit_question(&self, question: EditQuestion, answer: PairAnswer) -> AppResult<()> {
+        let EditQuestion { old_photo, new_photo } = question;
+        let is_same = match answer {
+            PairAnswer::Same => Some(true),
+            PairAnswer::Different => Some(false),
+            PairAnswer::Unknown => None,
+        };
+        self.change(|db| library::answer_edit_question(db, old_photo, new_photo, is_same))
     }
 
-    pub fn show_in_explorer(&self, _file: FileId) -> AppResult<()> {
-        Err(AppError::not_implemented("library.show_in_explorer"))
+    pub fn show_in_explorer(&self, file: FileId) -> AppResult<()> {
+        let path = self.read(|db| library::file_path(db, file))?;
+        self.context.ports.files.show_in_explorer(Path::new(&path))
+    }
+}
+
+/// The same folder always gets the same text: `C:\a\` and `C:/a` become `C:\a`.
+fn tidy(path: &str) -> String {
+    let path = path.replace('/', "\\");
+    let trimmed = path.trim_end_matches('\\');
+    if trimmed.ends_with(':') {
+        format!("{trimmed}\\")
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+pub(crate) fn split_undated(counts: Vec<(Option<DateSource>, u32)>) -> (Vec<SourceCount>, u32) {
+    let undated = counts.iter().filter(|(source, _)| source.is_none());
+    let undated = undated.map(|(_, photos)| photos).sum();
+    let dated = counts.into_iter().filter_map(|(source, photos)| {
+        Some(SourceCount {
+            source: source?,
+            photos,
+        })
+    });
+    (dated.collect(), undated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tidy;
+
+    #[test]
+    fn folders_have_one_spelling() {
+        assert_eq!(tidy("C:/사진/여행/"), "C:\\사진\\여행");
+        assert_eq!(tidy("D:\\"), "D:\\");
+        assert_eq!(tidy("\\\\nas\\photo\\"), "\\\\nas\\photo");
     }
 }

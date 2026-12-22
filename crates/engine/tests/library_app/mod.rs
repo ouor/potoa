@@ -1,0 +1,216 @@
+//! The engine on a temporary folder, with a scan that can be waited for.
+#![allow(dead_code, clippy::unwrap_used)] // Every test file uses some of it.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+
+use potoa_core::{
+    ids::{PersonId, PhotoId},
+    photo::Coordinates,
+    ports::{FileSystem, MetadataTool, PlaceLookup, PlaceNames},
+    search::{SearchQuery, TagValueRef},
+};
+use potoa_engine::{Engine, Event, EventSink, Ports, jobs::JobStatus, search::SearchResult};
+use potoa_store::Store;
+use potoa_testkit::{FakeDecoder, FakeDisk, FakeModels, FakePower, FakeWorld};
+use tempfile::TempDir;
+
+struct Silent;
+
+impl EventSink for Silent {
+    fn emit(&self, _: Event) {}
+}
+
+struct Jeju;
+
+impl PlaceLookup for Jeju {
+    fn lookup(&self, _: Coordinates) -> Option<PlaceNames> {
+        Some(PlaceNames {
+            country_code: "KR".into(),
+            country: "대한민국".into(),
+            region: Some("제주특별자치도".into()),
+            city: Some("서귀포시".into()),
+        })
+    }
+
+    fn is_place(&self, text: &str) -> bool {
+        text == "제주도"
+    }
+}
+
+pub struct App {
+    pub engine: Engine,
+    store: Arc<Store>,
+    disk: FakeDisk,
+    pub folder: TempDir,
+}
+
+impl App {
+    /// With descriptions of photos in place of photos, see [`FakeDisk`].
+    pub fn new() -> Self {
+        let disk = FakeDisk::default();
+        Self::with(Arc::new(disk.clone()), Arc::new(disk.clone()), disk)
+    }
+
+    pub fn with_real(files: Arc<dyn FileSystem>, metadata: Arc<dyn MetadataTool>) -> Self {
+        Self::with(files, metadata, FakeDisk::default())
+    }
+
+    fn with(files: Arc<dyn FileSystem>, metadata: Arc<dyn MetadataTool>, disk: FakeDisk) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(&folder.path().join("potoa.db")).unwrap());
+        let ports = Ports {
+            files,
+            power: Arc::new(FakePower::default()),
+            metadata,
+            decoder: Arc::new(FakeDecoder::default()),
+            models: Arc::new(FakeModels::new([])),
+            assets: Arc::new(FakeWorld),
+            places: Some(Arc::new(Jeju)),
+            faces: None,
+        };
+        let cache = folder.path().join("cache");
+        let engine = Engine::new(store.clone(), ports, Arc::new(Silent), cache).unwrap();
+        fs::create_dir(folder.path().join("photos")).unwrap();
+        Self {
+            engine,
+            store,
+            disk,
+            folder,
+        }
+    }
+
+    pub fn photos(&self) -> PathBuf {
+        self.folder.path().join("photos")
+    }
+
+    pub fn file(&self, name: &str, text: &str) {
+        let path = self.photos().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    /// Waits for the import and returns how many files were read.
+    pub fn settle(&self) -> usize {
+        let start = Instant::now();
+        loop {
+            let jobs = self.engine.get_jobs().unwrap().jobs;
+            if jobs.is_empty() {
+                return self.disk.take_read().len();
+            }
+            assert!(jobs.iter().all(|job| job.status != JobStatus::Paused), "{jobs:?}");
+            assert!(start.elapsed() < Duration::from_secs(60), "{jobs:?}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    pub fn add(&self, folder: &Path) -> usize {
+        self.engine.add_folder(folder.to_owned()).unwrap();
+        self.settle()
+    }
+
+    pub fn rescan(&self) -> usize {
+        self.engine.rescan().unwrap();
+        self.settle()
+    }
+
+    pub fn search(&self, query: &SearchQuery) -> SearchResult {
+        self.engine.search_photos(query.clone()).unwrap()
+    }
+
+    pub fn all(&self) -> SearchResult {
+        self.search(&SearchQuery::default())
+    }
+
+    /// A value of a built-in tag.
+    pub fn value(&self, tag: &str, key: &str) -> TagValueRef {
+        let tags = self.engine.list_tags().unwrap();
+        let tag = tags.iter().find(|t| t.builtin.as_deref() == Some(tag)).unwrap();
+        TagValueRef {
+            tag: tag.id,
+            value: tag.values.iter().find(|value| value.key == key).unwrap().id,
+        }
+    }
+
+    /// A named person who is in the photos as the state says, as if faces had been found.
+    /// A change of these photos derives the states again and forgets it.
+    pub fn person(&self, name: &str, photos: &[PhotoId], state: &str) -> PersonId {
+        self.store
+            .write(|db| {
+                db.execute("INSERT INTO person (name) VALUES (?1)", [name])?;
+                let id = db.last_insert_rowid() as u32;
+                for photo in photos {
+                    db.execute(
+                        "INSERT INTO photo_person (photo_id, person_id, state) VALUES (?1, ?2, ?3)",
+                        (photo.0, id, state),
+                    )?;
+                }
+                Ok(PersonId(id))
+            })
+            .unwrap()
+    }
+
+    /// Dated photos without files.
+    pub fn many(&self, count: u32) {
+        self.store
+            .write(|db| {
+                db.execute(
+                    "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+                     INSERT INTO photo (id, fingerprint, format, width, height, auto_date_start, auto_date_end,
+                         auto_date_precision, auto_date_source, main_folder_key, main_name_key, ratio, created_at)
+                     SELECT i, 'hash' || i, 'jpeg', 4000, 3000, 1400000000 + i * 20000, 1400000001 + i * 20000,
+                         4, 'capture', 'c:', i, 1.3333, 0 FROM n",
+                    [count],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    /// What the model says about the photo kind, as if a job had asked it.
+    pub fn document(&self, photos: &[PhotoId], probability: f64) {
+        let rest = 1.0 - probability;
+        self.answer(
+            "kind",
+            photos,
+            &format!(r#"{{"document":{probability},"photo":{rest}}}"#),
+        );
+    }
+
+    /// The model does not know whether the photos were taken indoors or outdoors.
+    pub fn unknown(&self, photos: &[PhotoId]) {
+        self.answer("place", photos, r#"{"unknown":0.97,"outdoor":0.03}"#);
+    }
+
+    fn answer(&self, tag: &str, photos: &[PhotoId], probabilities: &str) {
+        let tags = self.engine.list_tags().unwrap();
+        let tag = tags
+            .iter()
+            .find(|t| t.builtin.as_deref() == Some(tag))
+            .unwrap()
+            .id;
+        self.store
+            .write(|db| {
+                db.execute_batch(
+                    "INSERT OR IGNORE INTO analysis_setup
+                         (purpose, model, runtime, image_side, prompt_version, question_set)
+                     VALUES ('tags', 'fake', 'fake', 512, 1, 'builtin:1')",
+                )?;
+                for photo in photos {
+                    db.execute(
+                        "INSERT OR REPLACE INTO ai_answer (photo_id, revision_id, setup_id, probabilities, answered_at)
+                         SELECT ?1, t.current_revision_id, s.id, ?3, 0
+                         FROM tag t, analysis_setup s WHERE t.id = ?2",
+                        (photo.0, tag.0, probabilities),
+                    )?;
+                }
+                potoa_store::tags::rebuild(db, potoa_store::tags::Photos::Only(photos))
+            })
+            .unwrap();
+    }
+}

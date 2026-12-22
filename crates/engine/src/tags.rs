@@ -3,16 +3,23 @@
 
 use potoa_core::{
     AppError, AppResult,
-    criteria::TagDefinition,
+    builtin::PHOTO_KIND,
+    criteria::{self, TagDefinition, problem},
     ids::{PhotoId, TagId, ValueId},
     redirect::Redirect,
     search::SearchQuery,
     tag::{Strictness, TagKind, TagScope, ValueRole},
 };
+use potoa_store::{
+    StoreResult, Transaction,
+    tags::{self, TagRow},
+};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::Engine;
+
+pub use potoa_store::tags::TagCounts;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -47,21 +54,6 @@ pub struct TagValue {
     pub role: ValueRole,
     pub criterion: String,
     pub keyword: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct TagCounts {
-    pub auto: u32,
-    pub unsure: u32,
-    pub confirmed: u32,
-    pub not_applicable: u32,
-    pub failed: u32,
-    pub not_analyzed: u32,
-    /// Part of `unsure`, without those whose best guess is "none" or "unknown" (REV-8).
-    pub to_review: u32,
-    /// Answered with an earlier question.
-    pub outdated: u32,
 }
 
 /// Which photos get the current question (PRD TAG-11).
@@ -136,38 +128,138 @@ pub enum GuessAnswer {
 
 impl Engine {
     pub fn list_tags(&self) -> AppResult<Vec<Tag>> {
-        Err(AppError::not_implemented("tags.list_tags"))
+        self.read(|db| tags::list(db)?.into_iter().map(|row| describe(db, row)).collect())
     }
 
     /// Never starts the AI: built-in answers are there already.
-    pub fn set_tag_enabled(&self, _tag: TagId, _enabled: bool) -> AppResult<()> {
-        Err(AppError::not_implemented("tags.set_tag_enabled"))
+    pub fn set_tag_enabled(&self, tag: TagId, enabled: bool) -> AppResult<()> {
+        self.change(|db| {
+            if !enabled && is_photo_kind(&tags::get(db, tag)?) {
+                return Err(AppError::invalid("tag", problem::FIXED).into());
+            }
+            tags::set_enabled(db, tag, enabled)
+        })
     }
 
-    pub fn preview_strictness(&self, _tag: TagId, _strictness: Strictness) -> AppResult<StrictnessPreview> {
-        Err(AppError::not_implemented("tags.preview_strictness"))
+    pub fn preview_strictness(&self, tag: TagId, strictness: Strictness) -> AppResult<StrictnessPreview> {
+        self.read(|db| {
+            Ok(StrictnessPreview {
+                now: tags::counts(db, tag)?,
+                then: tags::preview_strictness(db, tag, strictness)?,
+            })
+        })
     }
 
-    pub fn set_strictness(&self, _tag: TagId, _strictness: Strictness) -> AppResult<()> {
-        Err(AppError::not_implemented("tags.set_strictness"))
+    pub fn set_strictness(&self, tag: TagId, strictness: Strictness) -> AppResult<()> {
+        self.change(|db| tags::set_strictness(db, tag, strictness))
     }
 
-    /// Changes the question and criteria. Old results stay, marked as outdated. A wording
-    /// used before gets its old results back.
-    pub fn update_tag(&self, _tag: TagId, _definition: TagDefinition) -> AppResult<Tag> {
-        Err(AppError::not_implemented("tags.update_tag"))
+    /// Old results stay, marked as outdated. A wording used before gets its old results
+    /// back. The kind never changes, and a built-in tag also keeps its name, scope and values.
+    pub fn update_tag(&self, tag: TagId, definition: TagDefinition) -> AppResult<Tag> {
+        self.change(|db| {
+            let current = tags::get(db, tag)?;
+            if definition.kind != current.kind {
+                return Err(AppError::invalid("kind", problem::FIXED).into());
+            }
+            if current.builtin_key.is_some() {
+                tags::reword(db, tag, &checked_rewording(definition, &current)?)?;
+            } else {
+                let taken = tags::taken_words(db, Some(tag))?;
+                tags::update(db, tag, &criteria::validate(definition, &taken)?)?;
+            }
+            describe(db, tags::get(db, tag)?)
+        })
     }
 
-    pub fn reset_tag(&self, _tag: TagId) -> AppResult<Tag> {
-        Err(AppError::not_implemented("tags.reset_tag"))
+    /// Only for built-in tags.
+    pub fn reset_tag(&self, tag: TagId) -> AppResult<Tag> {
+        self.change(|db| {
+            tags::reset(db, tag)?;
+            describe(db, tags::get(db, tag)?)
+        })
     }
 
-    pub fn create_tag(&self, _definition: TagDefinition) -> AppResult<Tag> {
-        Err(AppError::not_implemented("tags.create_tag"))
+    /// As a draft. The trial and `apply_tag` or `confirm_tag` come next.
+    pub fn create_tag(&self, definition: TagDefinition) -> AppResult<Tag> {
+        self.change(|db| {
+            let definition = criteria::validate(definition, &tags::taken_words(db, None)?)?;
+            let tag = tags::create(db, &definition)?;
+            describe(db, tags::get(db, tag)?)
+        })
     }
 
     /// Only tags the user made. Ask first: `counts.confirmed` answers go too.
-    pub fn delete_tag(&self, _tag: TagId) -> AppResult<()> {
-        Err(AppError::not_implemented("tags.delete_tag"))
+    pub fn delete_tag(&self, tag: TagId) -> AppResult<()> {
+        self.change(|db| {
+            if tags::get(db, tag)?.builtin_key.is_some() {
+                return Err(AppError::invalid("tag", problem::FIXED).into());
+            }
+            tags::delete(db, tag)
+        })
     }
+}
+
+fn is_photo_kind(tag: &TagRow) -> bool {
+    tag.builtin_key.as_deref() == Some(PHOTO_KIND)
+}
+
+fn describe(db: &Transaction<'_>, row: TagRow) -> StoreResult<Tag> {
+    let applied = if row.whole_library {
+        Applied::Everything
+    } else if tags::is_applied_beyond_trial(db, &row)? {
+        Applied::Selection
+    } else {
+        Applied::Later
+    };
+    Ok(Tag {
+        id: row.id,
+        always_on: is_photo_kind(&row),
+        edited: row.builtin_key.is_some() && !row.builtin_question,
+        builtin: row.builtin_key,
+        name: row.name,
+        kind: row.kind,
+        scope: row.scope,
+        values: row
+            .values
+            .into_iter()
+            .map(|value| TagValue {
+                id: value.id,
+                key: value.key,
+                label: value.label,
+                role: value.role,
+                criterion: value.criterion,
+                keyword: value.keyword,
+            })
+            .collect(),
+        question: row.question,
+        draft: row.draft,
+        enabled: row.enabled,
+        strictness: row.strictness,
+        counts: tags::counts(db, row.id)?,
+        applied,
+    })
+}
+
+/// The words of built-in tags have meanings elsewhere, so only the question and the
+/// criteria may be new.
+fn checked_rewording(mut definition: TagDefinition, current: &TagRow) -> AppResult<TagDefinition> {
+    let labels = current.values.iter().map(|value| value.label.as_str());
+    let has_same_values = definition.kind == TagKind::YesNo && definition.values.is_empty()
+        || definition
+            .values
+            .iter()
+            .map(|value| value.label.as_str())
+            .eq(labels);
+    if definition.name != current.name || definition.scope != current.scope || !has_same_values {
+        return Err(AppError::invalid("values", problem::FIXED));
+    }
+    definition.question = criteria::checked_text("question", &definition.question)?;
+    for (index, value) in definition.values.iter_mut().enumerate() {
+        // Some built-in values never had a criterion.
+        if !value.criterion.trim().is_empty() {
+            value.criterion = criteria::checked_text(format!("values.{index}"), &value.criterion)?;
+        }
+    }
+    Ok(definition)
 }

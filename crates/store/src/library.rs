@@ -17,7 +17,7 @@ use potoa_core::{
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::{
-    StoreResult,
+    StoreResult, analysis,
     convert::{DateColumns, Db, Words, read_date},
     now_ms,
     tags::{self, Photos, not_found},
@@ -877,11 +877,9 @@ pub fn forget_problems(db: &Transaction<'_>, paths: &[String]) -> StoreResult<()
         ))?
         .query_map([&keys], |row| Ok(PhotoId(row.get(0)?)))?
         .collect::<Result<_, _>>()?;
-    for photo in &photos {
-        db.prepare_cached("DELETE FROM ai_answer WHERE photo_id = ?1 AND error IS NOT NULL")?
-            .execute([photo.0])?;
+    for photo in photos {
+        analysis::forget_failures(db, photo)?;
     }
-    tags::rebuild(db, Photos::Only(&photos))?;
     db.execute(&format!("DELETE FROM file_problem WHERE {chosen}"), [&keys])?;
     Ok(())
 }

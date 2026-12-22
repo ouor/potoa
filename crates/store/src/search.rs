@@ -10,6 +10,8 @@ use potoa_core::{
     tag::{TagKind, ValueRole},
 };
 use rusqlite::{OptionalExtension, Transaction};
+use serde::{Deserialize, Serialize};
+use specta::Type;
 
 use crate::{
     StoreResult,
@@ -19,6 +21,21 @@ use crate::{
 /// The one display order, as in the index `photo_order`.
 pub(crate) const DISPLAY_ORDER: &str =
     "p.date_start DESC, p.date_precision DESC, p.main_folder_key, p.main_name_key, p.id";
+
+/// One condition of the query that a photo fits only perhaps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Doubt {
+    #[serde(rename_all = "camelCase")]
+    Tag {
+        id: TagId,
+        /// The best guess is "모르겠음", so the photo could be anything.
+        says_unknown: bool,
+    },
+    Person {
+        id: PersonId,
+    },
+}
 
 /// A photo that fits the query, or would if more were known about it.
 #[derive(Debug, Clone, PartialEq)]
@@ -31,6 +48,8 @@ pub struct Hit {
     /// How the tag and person conditions fit. `None`: a tag of the query has no result
     /// here yet and everything else fits.
     pub result: Option<MatchResult>,
+    /// The conditions that make `result` unsure.
+    pub doubts: Vec<Doubt>,
     /// Only for photos without a date, which are grouped by it.
     pub folder_key: Option<String>,
 }
@@ -61,7 +80,7 @@ pub fn find(db: &Transaction<'_>, query: &SearchQuery) -> StoreResult<Vec<Hit>> 
     for (index, person) in query.people.iter().enumerate() {
         let _ = write!(
             sql,
-            ", CASE h{index}.state WHEN 'human_yes' THEN 3 WHEN 'auto' THEN 2 WHEN 'unsure' THEN 1 ELSE 0 END"
+            ", CASE h{index}.state WHEN 'human_yes' THEN 4 WHEN 'auto' THEN 3 WHEN 'unsure' THEN 2 ELSE 0 END"
         );
         let _ = write!(
             tables,
@@ -100,12 +119,25 @@ pub fn find(db: &Transaction<'_>, query: &SearchQuery) -> StoreResult<Vec<Hit>> 
         if date_match == DateMatch::No {
             continue;
         }
+        let doubts = ranks.iter().enumerate().filter_map(|(index, rank)| {
+            let rank = rank.filter(|rank| matches!(rank, 1 | 2))?;
+            Some(match tags.get(index) {
+                Some((tag, _)) => Doubt::Tag {
+                    id: *tag,
+                    says_unknown: rank == 1,
+                },
+                None => Doubt::Person {
+                    id: query.people[index - tags.len()],
+                },
+            })
+        });
         hits.push(Hit {
             photo: PhotoId(row.get(0)?),
             ratio: row.get(1)?,
             date,
             date_match,
             result: weakest(&ranks),
+            doubts: doubts.collect(),
             folder_key: row.get(5)?,
         });
     }
@@ -118,17 +150,18 @@ pub fn count(db: &Transaction<'_>, query: &SearchQuery) -> StoreResult<u32> {
     Ok(hits.iter().filter(|hit| hit.is_shown(query)).count() as u32)
 }
 
-/// `match_tag` of the core in SQL: 3 confirmed, 2 sure, 1 unsure, 0 no, NULL no result yet.
+/// `match_tag` of the core in SQL: 4 confirmed, 3 sure, 2 unsure, 1 unsure because the
+/// answer is "don't know", 0 no, NULL no result yet.
 fn tag_rank(table: &str, values: &[ValueId]) -> String {
     let wanted = join_ids(values.iter().map(|value| value.0));
     format!(
         "CASE
-             WHEN {table}.state = 'human' THEN 3 * ({table}.value_id IN ({wanted}))
-             WHEN {table}.state = 'auto' AND {table}.value_id IN ({wanted}) THEN 2
+             WHEN {table}.state = 'human' THEN 4 * ({table}.value_id IN ({wanted}))
+             WHEN {table}.state = 'auto' AND {table}.value_id IN ({wanted}) THEN 3
              WHEN {table}.state IN ('auto', 'unsure')
                  AND {table}.value_id IN (SELECT id FROM tag_value WHERE role = 'unknown') THEN 1
              WHEN {table}.state = 'unsure'
-                 AND ({table}.value_id IN ({wanted}) OR ifnull({table}.runner_up_id IN ({wanted}), 0)) THEN 1
+                 AND ({table}.value_id IN ({wanted}) OR ifnull({table}.runner_up_id IN ({wanted}), 0)) THEN 2
              WHEN {table}.state IS NOT NULL THEN 0
          END"
     )
@@ -137,8 +170,8 @@ fn tag_rank(table: &str, values: &[ValueId]) -> String {
 fn weakest(ranks: &[Option<u8>]) -> Option<MatchResult> {
     let ranks: Option<Vec<u8>> = ranks.iter().copied().collect();
     Some(match ranks?.into_iter().min() {
-        Some(3) => MatchResult::Confirmed,
-        Some(1) => MatchResult::Unsure,
+        Some(4) => MatchResult::Confirmed,
+        Some(1 | 2) => MatchResult::Unsure,
         _ => MatchResult::Sure,
     })
 }

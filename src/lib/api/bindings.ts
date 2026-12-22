@@ -197,7 +197,7 @@ export type BlockedFile = {
 /**  One undoable step a person took. Shown in a toast with "취소". */
 export type Change = {
 	kind: ChangeKind,
-	/**  Photos, faces or groups that changed. */
+	/**  Photos, faces or groups that changed. 0: nothing did, and there is nothing to undo. */
 	count: number,
 };
 
@@ -581,6 +581,7 @@ export type ReviewSubmission = {
 	value: ValueId,
 	/**  Exactly the photos that were on screen. The rest is not touched. */
 	shown: PhotoId[],
+	/**  On the `Held` list these are the answered photos, and the others stay on hold. */
 	wrong: WrongPhoto[],
 };
 
@@ -743,8 +744,11 @@ export type Suggestion = {
 
 export type SuggestionTarget = { type: "person"; id: PersonId } | { type: "value"; value: TagValueRef } | { type: "date"; from: string; to: string } | { type: "place"; id: PlaceId } | { type: "account"; name: string };
 
-/**  Grouped in the order to show: people, tags, dates, places, accounts. */
 export type Suggestions = {
+	/**
+	 *  Best match first, so the first one is what Enter should add. The UI groups them by
+	 *  kind. Without text: people, then tags, then dates.
+	 */
 	items: Suggestion[],
 	/**  The text is a place name, but no photo has a place (PRD EX-24). */
 	noPlaces: boolean,
@@ -771,6 +775,7 @@ export type Tag = {
 	applied: Applied,
 };
 
+/**  Photos of one tag by state. Only photos that can be seen count. */
 export type TagCounts = {
 	auto: number,
 	unsure: number,

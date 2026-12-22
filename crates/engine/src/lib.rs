@@ -7,6 +7,7 @@
 mod apply;
 mod draft;
 pub mod events;
+mod import;
 pub mod jobs;
 pub mod library;
 pub mod models;
@@ -24,17 +25,19 @@ pub mod trial;
 
 use std::{path::PathBuf, sync::Arc};
 
+use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
 use potoa_core::{
     AppResult,
     ports::{
         AssetStore, FaceAnalyzer, FileSystem, MetadataTool, ModelHost, PhotoDecoder, PlaceLookup, Power,
     },
 };
-use potoa_store::Store;
+use potoa_store::{Store, StoreResult, Transaction};
 
 use crate::jobs::{Models, Scheduler};
 
 pub use events::{Event, EventSink};
+pub use potoa_store::undo::{Change, ChangeKind};
 
 /// The outside world, chosen by `src-tauri` or by a test.
 #[derive(Clone)]
@@ -48,6 +51,11 @@ pub struct Ports {
     /// `None` while its files are missing; everything else still works (PRD EX-6).
     pub places: Option<Arc<dyn PlaceLookup>>,
     pub faces: Option<Arc<dyn FaceAnalyzer>>,
+}
+
+/// The time on the clock of this PC, which dates of photos are compared with.
+pub(crate) fn now() -> DateTime {
+    TimeZone::system().to_datetime(Timestamp::now())
 }
 
 /// What commands and background work both use.
@@ -85,25 +93,15 @@ impl Engine {
         let jobs = Scheduler::new(context.clone())?;
         Ok(Self { context, jobs })
     }
-}
 
-/// One undoable step a person took. Shown in a toast with "취소".
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct Change {
-    pub kind: ChangeKind,
-    /// Photos, faces or groups that changed.
-    pub count: u32,
-}
+    fn read<T>(&self, f: impl FnOnce(&Transaction<'_>) -> StoreResult<T>) -> AppResult<T> {
+        Ok(self.context.store.read(f)?)
+    }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub enum ChangeKind {
-    Tags,
-    People,
-    Dates,
-    Review,
-    Merge,
-    Split,
-    PairAnswer,
+    /// For commands that change what the UI shows of the library.
+    fn change<T>(&self, f: impl FnOnce(&Transaction<'_>) -> StoreResult<T>) -> AppResult<T> {
+        let result = self.context.store.write(f)?;
+        self.context.events.emit(Event::LibraryChanged);
+        Ok(result)
+    }
 }

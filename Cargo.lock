@@ -2841,6 +2841,7 @@ name = "potoa-engine"
 version = "0.1.0"
 dependencies = [
  "image",
+ "jiff",
  "potoa-assets",
  "potoa-core",
  "potoa-exiftool",

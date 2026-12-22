@@ -1,16 +1,28 @@
 //! One photo in detail, and changing many at once (PRD SRCH-7, IMP-10, PPL-7).
 
+use std::collections::BTreeSet;
+
 use potoa_core::{
-    AppError, AppResult,
-    date::{PartialDate, PhotoDate},
+    AppError, AppResult, ErrorCode,
+    date::{DatePrecision, PartialDate, PhotoDate, is_plausible},
     ids::{ClusterId, FaceId, FileId, PersonId, PhotoId, TagId, ValueId},
     photo::PhotoFormat,
+    search::PersonState,
     tag::TagState,
+};
+use potoa_store::{
+    photos::{self, FileRow},
+    tags, undo,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::{Change, Engine, library::SourceCount, people::FaceArea};
+use crate::{
+    Change, Engine,
+    library::{SourceCount, split_undated},
+    now,
+    people::FaceArea,
+};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -101,62 +113,143 @@ pub struct DateRange {
 }
 
 impl Engine {
-    pub fn get_photo(&self, _photo: PhotoId) -> AppResult<PhotoDetail> {
-        Err(AppError::not_implemented("photos.get_photo"))
+    pub fn get_photo(&self, photo: PhotoId) -> AppResult<PhotoDetail> {
+        self.read(|db| {
+            let row = photos::get(db, photo)?;
+            let tags = photos::tag_states(db, photo)?.into_iter().map(|row| PhotoTag {
+                tag: row.tag,
+                state: row.state,
+                value: row.value,
+                probability: row.probability,
+                outdated: row.outdated,
+            });
+            let faces = photos::faces(db, photo)?.into_iter().map(|row| PhotoFace {
+                id: row.id,
+                cluster: row.cluster,
+                person: row.person,
+                area: FaceArea {
+                    left: row.area.left,
+                    top: row.area.top,
+                    width: row.area.width,
+                    height: row.area.height,
+                },
+            });
+            let (unsure, people): (Vec<_>, Vec<_>) = photos::people(db, photo)?
+                .into_iter()
+                .partition(|(_, _, state)| *state == PersonState::Unsure);
+            let describe_person = |(id, name, state)| PhotoPerson {
+                id,
+                name,
+                confirmed: state == PersonState::HumanYes,
+            };
+            Ok(PhotoDetail {
+                id: photo,
+                format: row.format,
+                width: row.width,
+                height: row.height,
+                date: row.date,
+                automatic_date: row.automatic_date,
+                place: row.place,
+                accounts: photos::accounts(db, photo)?,
+                tags: tags.collect(),
+                faces: faces.collect(),
+                people: people.into_iter().map(describe_person).collect(),
+                unsure_people: unsure.into_iter().map(describe_person).collect(),
+                files: photos::files(db, photo)?.into_iter().map(describe_file).collect(),
+            })
+        })
     }
 
     /// `None` goes back to what the AI says.
     pub fn set_tag_value(
         &self,
-        _photos: Vec<PhotoId>,
-        _tag: TagId,
-        _value: Option<ValueId>,
+        photos: Vec<PhotoId>,
+        tag: TagId,
+        value: Option<ValueId>,
     ) -> AppResult<Change> {
-        Err(AppError::not_implemented("photos.set_tag_value"))
+        self.change(|db| {
+            if let Some(value) = value {
+                tags::check_value(db, tag, value)?;
+            }
+            tags::answer(db, &photos, tag, value)
+        })
     }
 
     /// `None` goes back to what the faces say.
     pub fn set_person(
         &self,
-        _photos: Vec<PhotoId>,
-        _person: PersonId,
-        _present: Option<bool>,
+        photos: Vec<PhotoId>,
+        person: PersonId,
+        present: Option<bool>,
     ) -> AppResult<Change> {
-        Err(AppError::not_implemented("photos.set_person"))
+        self.change(|db| photos::set_person(db, &photos, person, present))
     }
 
     /// Puts `to` where `from` is, as one step to undo. Photos without `from` stay as they
     /// are.
-    pub fn replace_person(&self, _photos: Vec<PhotoId>, _from: PersonId, _to: PersonId) -> AppResult<Change> {
-        Err(AppError::not_implemented("photos.replace_person"))
+    pub fn replace_person(&self, photos: Vec<PhotoId>, from: PersonId, to: PersonId) -> AppResult<Change> {
+        if from == to {
+            return Err(AppError::invalid("to", "same"));
+        }
+        self.change(|db| photos::replace_person(db, &photos, from, to))
     }
 
-    pub fn describe_dates(&self, _photos: Vec<PhotoId>) -> AppResult<DateSelection> {
-        Err(AppError::not_implemented("photos.describe_dates"))
+    pub fn describe_dates(&self, photos: Vec<PhotoId>) -> AppResult<DateSelection> {
+        self.read(|db| {
+            let (sources, undated) = split_undated(photos::count_dates(db, &photos)?);
+            let captured = photos::captured_range(db, &photos)?;
+            Ok(DateSelection {
+                sources,
+                undated,
+                captured: captured.map(|(first, last)| DateRange { first, last }),
+            })
+        })
     }
 
     /// Year, month or day. Stays in the app. `include_captured` also changes photos that
     /// have a capture date.
     pub fn set_dates(
         &self,
-        _photos: Vec<PhotoId>,
-        _date: PartialDate,
-        _include_captured: bool,
+        photos: Vec<PhotoId>,
+        date: PartialDate,
+        include_captured: bool,
     ) -> AppResult<Change> {
-        Err(AppError::not_implemented("photos.set_dates"))
+        if date.precision() == DatePrecision::Time || !is_plausible(date, now()) {
+            return Err(AppError::invalid("date", "implausible"));
+        }
+        self.change(|db| photos::set_dates(db, &photos, Some(date), include_captured))
     }
 
-    pub fn clear_dates(&self, _photos: Vec<PhotoId>) -> AppResult<Change> {
-        Err(AppError::not_implemented("photos.clear_dates"))
+    pub fn clear_dates(&self, photos: Vec<PhotoId>) -> AppResult<Change> {
+        self.change(|db| photos::set_dates(db, &photos, None, true))
     }
 
     /// The step that `undo` would take back.
     pub fn get_last_change(&self) -> AppResult<Option<Change>> {
-        Err(AppError::not_implemented("photos.get_last_change"))
+        self.read(undo::last)
     }
 
     /// Takes back the last step of any kind, as a whole. One level.
     pub fn undo(&self) -> AppResult<Change> {
-        Err(AppError::not_implemented("photos.undo"))
+        self.change(|db| match undo::undo(db)? {
+            Some((change, _)) => Ok(change),
+            None => Err(AppError::new(ErrorCode::NotFound, "nothing to undo").into()),
+        })
+    }
+}
+
+fn describe_file(row: FileRow) -> PhotoFile {
+    let written: BTreeSet<String> = row.written.into_iter().collect();
+    let original_keywords = row.fields.keywords().difference(&written).cloned().collect();
+    PhotoFile {
+        id: row.id,
+        path: row.path,
+        available: row.present && row.connected,
+        saved: if written.is_empty() {
+            FileSaveState::NotSaved
+        } else {
+            FileSaveState::Saved
+        },
+        original_keywords,
     }
 }

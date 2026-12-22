@@ -1,6 +1,7 @@
 //! Settings, first steps and licenses (PRD 4.8, S1, S12).
 
-use potoa_core::{AppError, AppResult};
+use potoa_core::{AppError, AppResult, ErrorCode};
+use potoa_store::{backup, settings};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -55,17 +56,65 @@ pub struct License {
     pub text: String,
 }
 
+const SETTINGS: &str = "settings";
+
 impl Engine {
     pub fn get_settings(&self) -> AppResult<Settings> {
-        Err(AppError::not_implemented("system.get_settings"))
+        let stored = self.read(|db| settings::get(db, SETTINGS))?;
+        Ok(stored.unwrap_or_default())
     }
 
-    pub fn update_settings(&self, _settings: Settings) -> AppResult<()> {
-        Err(AppError::not_implemented("system.update_settings"))
+    pub fn update_settings(&self, settings: Settings) -> AppResult<()> {
+        self.context
+            .store
+            .write(|db| settings::set(db, SETTINGS, &settings))?;
+        Ok(())
     }
 
     /// Programs, models, data and libraries.
     pub fn list_licenses(&self) -> AppResult<Vec<License>> {
-        Err(AppError::not_implemented("system.list_licenses"))
+        let LicenseFile { texts, packages } = serde_json::from_str(include_str!("licenses.json"))
+            .map_err(|_| AppError::new(ErrorCode::Internal, "licenses.json"))?;
+        let text = |index: usize| texts.get(index).cloned().unwrap_or_default();
+        let find = |name: &str| packages.iter().find(|package| package.name == name);
+        let assets = self.context.ports.assets.list().into_iter().map(|asset| License {
+            text: find(&asset.name)
+                .map(|known| text(known.text))
+                .unwrap_or(asset.source),
+            name: asset.name,
+            version: asset.version,
+            license: asset.license,
+        });
+        let libraries = packages.iter().filter(|package| !package.version.is_empty());
+        let libraries = libraries.map(|package| License {
+            name: package.name.clone(),
+            version: package.version.clone(),
+            license: package.license.clone(),
+            text: text(package.text),
+        });
+        Ok(assets.chain(libraries).collect())
     }
+
+    /// Copies the database when the last copy is older than a day (PRD SET-6). Called at
+    /// the start of the app; takes seconds.
+    pub fn back_up(&self) -> AppResult<()> {
+        backup::make_if_due(&self.context.store)
+    }
+}
+
+/// Made by `tools/update-licenses.mjs`. Many packages share a text.
+#[derive(Deserialize)]
+struct LicenseFile {
+    texts: Vec<String>,
+    packages: Vec<Package>,
+}
+
+#[derive(Deserialize)]
+struct Package {
+    name: String,
+    /// Empty for the programs and models in `assets.json`, which know their own.
+    version: String,
+    license: String,
+    /// Index in `texts`.
+    text: usize,
 }

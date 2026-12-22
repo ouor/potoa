@@ -49,6 +49,15 @@ pub struct WritableFields {
     pub iptc_caption: Option<String>,
 }
 
+impl WritableFields {
+    /// All keywords, whichever fields they are in.
+    pub fn keywords(&self) -> BTreeSet<String> {
+        let xp = self.xp_keywords.as_deref().map(split_xp);
+        let fields = [&self.xmp_subject, &self.iptc_keywords, &xp];
+        fields.into_iter().flatten().flatten().cloned().collect()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SaveInput<'a> {
     pub format: PhotoFormat,
@@ -77,19 +86,13 @@ pub fn plan(input: &SaveInput<'_>) -> Option<SavePlan> {
     let current = input.current;
     let jpeg = input.format == PhotoFormat::Jpeg;
     let xp = current.xp_keywords.as_deref().map(split_xp);
-    let before: BTreeSet<&String> = [&current.xmp_subject, &current.iptc_keywords, &xp]
-        .into_iter()
-        .flatten()
-        .flatten()
-        .collect();
+    let before = current.keywords();
     let stale: BTreeSet<&String> = input.written_by_app.difference(input.wanted).collect();
 
     let words = |field: &Option<Vec<String>>| -> Option<Vec<String>> {
         // A new field starts with the words of the others, so that no program that reads
         // only this one shows fewer tags than before.
-        let old = field
-            .clone()
-            .unwrap_or_else(|| before.iter().copied().cloned().collect());
+        let old = field.clone().unwrap_or_else(|| before.iter().cloned().collect());
         let mut words: Vec<String> = old.into_iter().filter(|word| !stale.contains(word)).collect();
         let missing: Vec<String> = input
             .wanted
@@ -129,7 +132,7 @@ pub fn plan(input: &SaveInput<'_>) -> Option<SavePlan> {
     let added: Vec<String> = input
         .wanted
         .iter()
-        .filter(|word| !before.contains(word))
+        .filter(|word| !before.contains(*word))
         .cloned()
         .collect();
     let kept = input.written_by_app.intersection(input.wanted).cloned();
@@ -139,7 +142,7 @@ pub fn plan(input: &SaveInput<'_>) -> Option<SavePlan> {
         added,
         removed: stale
             .into_iter()
-            .filter(|word| before.contains(word))
+            .filter(|word| before.contains(*word))
             .cloned()
             .collect(),
         caption_too_long,

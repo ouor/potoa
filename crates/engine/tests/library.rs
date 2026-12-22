@@ -1,0 +1,567 @@
+//! Commands of the library: folders, search, tags, dates and review, with fake files.
+
+#![allow(clippy::unwrap_used)] // Helpers outside #[test] functions.
+
+mod library_app;
+
+use std::{fs, path::PathBuf};
+
+use library_app::App;
+use potoa_core::{
+    ErrorCode,
+    criteria::{TagDefinition, ValueDefinition},
+    date::{DateSource, PartialDate},
+    search::{DateCondition, SearchQuery, UnsureMode},
+    tag::{TagKind, TagScope, TagState},
+};
+use potoa_engine::{
+    library::PairAnswer,
+    review::{ReviewList, ReviewSubmission},
+    search::{Condition, Doubt, SectionKind, SuggestionTarget},
+    system::Theme,
+    tags::Applied,
+};
+
+fn date(text: &str) -> PartialDate {
+    text.parse().unwrap()
+}
+
+fn dates(from: &str, to: &str) -> SearchQuery {
+    SearchQuery {
+        dates: vec![DateCondition::Range {
+            from: date(from),
+            to: date(to),
+        }],
+        ..SearchQuery::default()
+    }
+}
+
+#[test]
+fn an_import_reads_photos_and_a_second_look_reads_nothing() {
+    let app = App::new();
+    app.file("a.jpg", "hash=a");
+    app.file("sub/b.PNG", "hash=b");
+    app.file("sub/copy of a.jpg", "hash=a");
+    app.file("sub/clip.mp4", "");
+    app.file("sub/desktop.ini", "");
+    app.file(".potoa-1-2.tmp.jpg", "hash=c");
+    app.file("away.jpg", "hash=d\ncloud");
+    app.file("broken.jpg", "error=fileCorrupt");
+    assert_eq!(app.add(&app.photos()), 4);
+
+    let folder = &app.engine.list_folders().unwrap()[0];
+    assert_eq!((folder.photos, folder.missing, folder.cloud_only), (2, 0, 1));
+    assert_eq!(folder.skipped.len(), 1);
+    assert_eq!(
+        (folder.skipped[0].extension.as_str(), folder.skipped[0].files),
+        ("mp4", 1)
+    );
+    let problems = app.engine.list_problem_files().unwrap();
+    assert_eq!((problems.len(), problems[0].code), (1, ErrorCode::FileCorrupt));
+    assert_eq!(app.rescan(), 0);
+
+    // A repaired file, and a broken one on request.
+    app.engine.retry_problem_files(vec![]).unwrap();
+    assert_eq!(app.settle(), 1);
+    app.file("broken.jpg", "hash=repaired");
+    assert_eq!(app.rescan(), 1);
+    assert_eq!(app.engine.list_problem_files().unwrap(), []);
+    assert_eq!(app.all().photos.len(), 3);
+}
+
+#[test]
+fn moved_deleted_and_unplugged_files() {
+    let app = App::new();
+    for index in 0..45 {
+        app.file(&format!("{index}.jpg"), &format!("hash={index}"));
+    }
+    app.add(&app.photos());
+    let before = app.all().photos;
+    assert_eq!(before.len(), 45);
+
+    fs::create_dir(app.photos().join("trip")).unwrap();
+    fs::rename(app.photos().join("1.jpg"), app.photos().join("trip/sea.jpg")).unwrap();
+    fs::remove_file(app.photos().join("2.jpg")).unwrap();
+    assert_eq!(app.rescan(), 1);
+    let after = app.all().photos;
+    assert_eq!(after.len(), 44);
+    assert!(after.iter().all(|photo| before.contains(photo)));
+    let folder = &app.engine.list_folders().unwrap()[0];
+    assert_eq!((folder.photos, folder.missing), (44, 1));
+
+    // In the middle of a save there is only the backup.
+    let file = app.engine.get_photo(after[0]).unwrap().files.remove(0);
+    let backup = app.photos().join(format!(".potoa-1-{}.bak", file.id.0));
+    fs::rename(&file.path, &backup).unwrap();
+    app.rescan();
+    assert_eq!(app.all().photos.len(), 44);
+    fs::rename(&backup, &file.path).unwrap();
+
+    // The folder is away: everything stays as it was.
+    let elsewhere = app.folder.path().join("unplugged");
+    fs::rename(app.photos(), &elsewhere).unwrap();
+    app.rescan();
+    let folder = &app.engine.list_folders().unwrap()[0];
+    assert_eq!((folder.connected, folder.photos), (false, 44));
+    assert!(!app.engine.get_photo(after[0]).unwrap().files[0].available);
+    fs::rename(&elsewhere, app.photos()).unwrap();
+    assert_eq!(app.rescan(), 0);
+    assert!(app.engine.list_folders().unwrap()[0].connected);
+}
+
+#[test]
+fn folders_inside_each_other_show_photos_once() {
+    let app = App::new();
+    app.file("a.jpg", "hash=a");
+    app.file("trip/b.jpg", "hash=b");
+    app.add(&app.photos());
+    assert_eq!(app.add(&app.photos().join("trip")), 0);
+    let folders = app.engine.list_folders().unwrap();
+    assert_eq!((folders[0].photos, folders[1].photos), (1, 1));
+    app.engine.remove_folder(folders[0].id).unwrap();
+    assert_eq!(app.all().photos.len(), 1);
+
+    let sections = app.all().sections;
+    let SectionKind::UndatedFolder {
+        folder,
+        relative_path,
+    } = &sections[0].kind
+    else {
+        panic!("{sections:?}");
+    };
+    assert_eq!((*folder, relative_path.as_str()), (folders[1].id, "trip"));
+
+    let missing = app
+        .engine
+        .add_folder(app.folder.path().join("nothing"))
+        .unwrap_err();
+    assert_eq!(missing.code, ErrorCode::FolderDisconnected);
+    let relative = app.engine.add_folder(PathBuf::from("photos")).unwrap_err();
+    assert_eq!(relative.field.as_deref(), Some("path"));
+}
+
+#[test]
+fn an_edited_photo_asks_before_it_takes_decisions_over() {
+    let app = App::new();
+    app.file("a.jpg", "hash=a");
+    app.add(&app.photos());
+    let document = app.value("kind", "document");
+    let old = app.all().photos;
+    app.engine
+        .set_tag_value(old.clone(), document.tag, Some(document.value))
+        .unwrap();
+    app.file("a.jpg", "hash=edited");
+    app.rescan();
+    assert_eq!(app.engine.get_library_summary().unwrap().edit_questions, 1);
+    let question = app.engine.list_edit_questions().unwrap().remove(0);
+    assert_eq!(question.old_photo, old[0]);
+    app.engine
+        .answer_edit_question(question.clone(), PairAnswer::Same)
+        .unwrap();
+    let tags = app.engine.get_photo(question.new_photo).unwrap().tags;
+    assert_eq!(
+        (tags[0].state, tags[0].value),
+        (TagState::Human, Some(document.value))
+    );
+    let again = app
+        .engine
+        .answer_edit_question(question, PairAnswer::Same)
+        .unwrap_err();
+    assert_eq!(again.code, ErrorCode::NotFound);
+}
+
+#[test]
+fn sections_and_what_a_date_leaves_out() {
+    let app = App::new();
+    app.file("a.jpg", "hash=a\ncaptured=2023-05-01T10:00:00");
+    app.file("b.jpg", "hash=b\ncaptured=2023-05-20T10:00:00\norientation=6");
+    app.file("c.jpg", "hash=c");
+    app.file("d.jpg", "hash=d");
+    app.file("account-1080000000000000000-01.jpg", "hash=x");
+    app.add(&app.photos());
+    let undated = &app.all().photos[3..];
+    assert_eq!(
+        app.engine
+            .set_dates(undated[..1].to_vec(), date("2023"), false)
+            .unwrap()
+            .count,
+        1
+    );
+
+    let all = app.all();
+    let kinds: Vec<_> = all.sections.iter().map(|s| (s.kind.clone(), s.count)).collect();
+    let (year, month) = (2023, 5);
+    assert_eq!(kinds[0], (SectionKind::Month { year, month }, 2));
+    assert_eq!(kinds[1], (SectionKind::MonthUnknown { year }, 1));
+    assert_eq!(kinds[2].1, 1, "the post");
+    assert!(matches!(kinds[3], (SectionKind::UndatedFolder { .. }, 1)));
+    assert_eq!(all.posted.len(), 1);
+    assert_eq!(all.ratios[..2], [0.75, 400.0 / 300.0]);
+
+    let may = app.search(&dates("2023-05", "2023-05"));
+    assert_eq!((may.photos.len(), may.less_precise, may.undated), (2, 1, 1));
+    let year = app.search(&dates("2023", "2023"));
+    assert_eq!((year.photos.len(), year.less_precise), (3, 0));
+    let sources: Vec<_> = year.date_sources.iter().map(|s| (s.source, s.photos)).collect();
+    assert_eq!(sources, [(DateSource::Human, 1), (DateSource::Capture, 2)]);
+    let narrowed = app.search(&SearchQuery {
+        date_sources: vec![DateSource::Human],
+        ..dates("2023", "2023")
+    });
+    assert_eq!((narrowed.photos.len(), narrowed.date_sources.len()), (1, 2));
+
+    // Captured photos keep their date unless asked.
+    let photos = all.photos;
+    let selection = app.engine.describe_dates(photos.clone()).unwrap();
+    assert_eq!((selection.sources.len(), selection.undated), (3, 1));
+    let captured = selection.captured.unwrap();
+    assert_eq!(
+        (captured.first, captured.last),
+        (date("2023-05-01T10:00:00"), date("2023-05-20T10:00:00"))
+    );
+    assert_eq!(
+        (all.days[0], all.days[2], all.days[4]),
+        (20_230_520, 20_230_000, 0)
+    );
+    assert_eq!(
+        app.engine
+            .set_dates(photos.clone(), date("2020-01"), false)
+            .unwrap()
+            .count,
+        3
+    );
+    app.engine.undo().unwrap();
+    assert_eq!(app.all().sections, all.sections);
+    assert_eq!(app.engine.undo().unwrap_err().code, ErrorCode::NotFound);
+    for wrong in ["2200", "2023-01-01T00:00:00"] {
+        let error = app
+            .engine
+            .set_dates(photos.clone(), date(wrong), false)
+            .unwrap_err();
+        assert_eq!(error.field.as_deref(), Some("date"));
+    }
+}
+
+#[test]
+fn unsure_photos_are_counted_apart() {
+    let app = App::new();
+    for name in ["a", "b", "c", "d"] {
+        app.file(&format!("{name}.jpg"), &format!("hash={name}"));
+    }
+    app.add(&app.photos());
+    let photos = app.all().photos;
+    app.document(&photos[..1], 0.95);
+    app.document(&photos[1..2], 0.6);
+    let document = app.value("kind", "document");
+    app.engine
+        .set_tag_value(photos[2..3].to_vec(), document.tag, Some(document.value))
+        .unwrap();
+    let mut query = SearchQuery {
+        values: vec![document],
+        ..SearchQuery::default()
+    };
+    let hidden = app.search(&query);
+    assert_eq!(hidden.photos, [photos[0], photos[2]]);
+    assert_eq!(
+        (hidden.sure_count, hidden.unsure_count, hidden.not_analyzed),
+        (2, 1, 1)
+    );
+    assert_eq!((hidden.confirmed, hidden.unsure), (vec![photos[2]], vec![]));
+    query.unsure = UnsureMode::Include;
+    let shown = app.search(&query);
+    assert_eq!(shown.unsure, [photos[1]]);
+    let kind = Doubt::Tag {
+        id: document.tag,
+        says_unknown: false,
+    };
+    assert_eq!(shown.doubts, [[kind]]);
+    let first = app.person("첫째", &photos[..2], "unsure");
+    query.people = vec![first];
+    let person = Doubt::Person { id: first };
+    assert_eq!(app.search(&query).doubts, [vec![person], vec![kind, person]]);
+    query.people.clear();
+    query.unsure = UnsureMode::Only;
+    assert_eq!(app.search(&query).photos, [photos[1]]);
+}
+
+#[test]
+fn an_answer_that_is_unknown_is_told_apart() {
+    let app = App::new();
+    app.file("a.jpg", "hash=a");
+    app.add(&app.photos());
+    app.unknown(&app.all().photos);
+    let query = SearchQuery {
+        values: vec![app.value("place", "outdoor")],
+        unsure: UnsureMode::Include,
+        ..SearchQuery::default()
+    };
+    let doubts = app.search(&query).doubts;
+    assert!(
+        matches!(
+            doubts[0][..],
+            [Doubt::Tag {
+                says_unknown: true,
+                ..
+            }]
+        ),
+        "{doubts:?}"
+    );
+}
+
+#[test]
+fn a_person_is_replaced_in_one_step() {
+    let app = App::new();
+    for name in ["a", "b", "c"] {
+        app.file(&format!("{name}.jpg"), &format!("hash={name}"));
+    }
+    app.add(&app.photos());
+    let photos = app.all().photos;
+    let first = app.person("첫째", &[], "auto");
+    let second = app.person("둘째", &[], "auto");
+    app.engine
+        .set_person(photos[..2].to_vec(), first, Some(true))
+        .unwrap();
+    let people = |photo: usize| -> Vec<_> {
+        let detail = app.engine.get_photo(photos[photo]).unwrap();
+        detail.people.iter().map(|person| person.id).collect()
+    };
+    let change = app.engine.replace_person(photos.clone(), first, second).unwrap();
+    assert_eq!(change.count, 2);
+    assert_eq!(
+        (people(0), people(1), people(2)),
+        (vec![second], vec![second], vec![])
+    );
+    app.engine.undo().unwrap();
+    assert_eq!(
+        (people(0), people(1), people(2)),
+        (vec![first], vec![first], vec![])
+    );
+    let same = app
+        .engine
+        .replace_person(photos.clone(), first, first)
+        .unwrap_err();
+    assert_eq!(same.field.as_deref(), Some("to"));
+
+    let maybe = app.person("아마", &photos[2..], "unsure");
+    let detail = app.engine.get_photo(photos[2]).unwrap();
+    assert_eq!((detail.people.len(), detail.unsure_people[0].id), (0, maybe));
+}
+
+#[test]
+fn the_best_match_is_suggested_first() {
+    let app = App::new();
+    let first = |text: &str| {
+        app.engine
+            .suggest(text.into(), SearchQuery::default())
+            .unwrap()
+            .items
+    };
+    let labels = |text: &str| -> Vec<_> { first(text).into_iter().map(|item| item.label).collect() };
+    // "실내" is there only because its tag is called "실내·실외".
+    assert_eq!(labels("실외")[..2], ["실외", "실내"]);
+    app.person("모실외", &[], "auto");
+    app.person("실외수", &[], "auto");
+    assert_eq!(labels("실외")[..4], ["실외", "실외수", "모실외", "실내"]);
+}
+
+#[test]
+fn a_large_result_stays_small() {
+    let app = App::new();
+    app.many(15_000);
+    let photos = app.all().photos;
+    app.document(&photos, 0.6);
+    let query = SearchQuery {
+        values: vec![app.value("kind", "document")],
+        unsure: UnsureMode::Include,
+        ..SearchQuery::default()
+    };
+    for (name, query) in [("whole library", SearchQuery::default()), ("all unsure", query)] {
+        let start = std::time::Instant::now();
+        let result = app.search(&query);
+        let took = start.elapsed();
+        let size = |value: serde_json::Result<String>| value.unwrap().len() / 1000;
+        println!(
+            "{name}: {took:?}, {} KB, days {} KB, doubts {} KB",
+            size(serde_json::to_string(&result)),
+            size(serde_json::to_string(&result.days)),
+            size(serde_json::to_string(&result.doubts)),
+        );
+        assert_eq!(result.photos.len(), 15_000);
+        assert!(took.as_secs() < 1, "{took:?}");
+    }
+}
+
+#[test]
+fn suggestions_labels_and_relaxed_queries() {
+    let app = App::new();
+    app.file("a.jpg", "hash=a\ncaptured=2023-05-01T10:00:00");
+    app.file("account-1080000000000000000-01.jpg", "hash=x");
+    app.add(&app.photos());
+    let labels = |text: &str| -> Vec<(String, u32)> {
+        let found = app.engine.suggest(text.into(), SearchQuery::default()).unwrap();
+        found
+            .items
+            .into_iter()
+            .map(|item| (item.label, item.photos))
+            .collect()
+    };
+    assert_eq!(labels("2023"), [("2023년".into(), 1), ("2023년 5월".into(), 1)]);
+    assert_eq!(labels("5월"), [("2023년 5월".into(), 1)]);
+    assert_eq!(labels("ACC"), [("account".into(), 1)]);
+    assert_eq!(labels("없는 말"), []);
+    assert!(
+        app.engine
+            .suggest("제주도".into(), SearchQuery::default())
+            .unwrap()
+            .no_places
+    );
+
+    app.file("b.jpg", "hash=b\nat=33.2,126.5");
+    app.rescan();
+    let places = app
+        .engine
+        .suggest("제주도".into(), SearchQuery::default())
+        .unwrap();
+    assert!(!places.no_places);
+    assert_eq!(places.items[0].label, "제주특별자치도");
+    let SuggestionTarget::Place { id } = places.items[0].target else {
+        panic!("{places:?}");
+    };
+
+    let document = app.value("kind", "document");
+    let query = SearchQuery {
+        values: vec![document],
+        places: vec![id],
+        ..dates("2023", "2023")
+    };
+    let described = app.engine.describe_query(query.clone()).unwrap();
+    assert_eq!(described.values, [(document.value, "문서·영수증".to_owned())]);
+    assert_eq!(described.places, [(id, "제주특별자치도".to_owned())]);
+    let relaxed = app.engine.relax_query(query).unwrap();
+    assert_eq!(relaxed.len(), 3);
+    assert!(
+        relaxed
+            .iter()
+            .any(|r| r.without == Condition::Tag { id: document.tag })
+    );
+}
+
+#[test]
+fn tags_are_made_changed_and_deleted() {
+    let app = App::new();
+    let tags = app.engine.list_tags().unwrap();
+    assert_eq!(tags.len(), 9);
+    assert!(tags[0].always_on && tags[0].applied == Applied::Everything);
+    let refused = app.engine.set_tag_enabled(tags[0].id, false).unwrap_err();
+    assert_eq!(refused.detail, "fixed");
+    app.engine.set_tag_enabled(tags[1].id, false).unwrap();
+    assert!(!app.engine.list_tags().unwrap()[1].enabled);
+
+    let bicycle = TagDefinition {
+        name: "자전거 타는 날".into(),
+        kind: TagKind::YesNo,
+        scope: TagScope::OrdinaryPhotos,
+        question: "자전거를 타고 있는가?".into(),
+        values: vec![],
+    };
+    let tag = app.engine.create_tag(bicycle.clone()).unwrap();
+    assert!(tag.draft && tag.applied == Applied::Later);
+    let keywords: Vec<_> = tag.values.iter().map(|value| value.keyword.as_deref()).collect();
+    assert_eq!(keywords, [Some("자전거 타는 날"), None]);
+    let twice = app.engine.create_tag(bicycle.clone()).unwrap_err();
+    assert_eq!(
+        (twice.field.as_deref(), twice.detail.as_str()),
+        (Some("name"), "taken")
+    );
+
+    let changed = TagDefinition {
+        question: "자전거가 보이는가?".into(),
+        ..bicycle.clone()
+    };
+    assert_eq!(
+        app.engine.update_tag(tag.id, changed.clone()).unwrap().question,
+        changed.question
+    );
+    let other_kind = TagDefinition {
+        kind: TagKind::Choice,
+        ..bicycle
+    };
+    let refused = app.engine.update_tag(tag.id, other_kind).unwrap_err();
+    assert_eq!(refused.field.as_deref(), Some("kind"));
+    app.engine.delete_tag(tag.id).unwrap();
+    assert_eq!(
+        app.engine.delete_tag(tag.id).unwrap_err().code,
+        ErrorCode::NotFound
+    );
+    assert_eq!(app.engine.delete_tag(tags[0].id).unwrap_err().detail, "fixed");
+}
+
+#[test]
+fn a_built_in_question_can_be_changed_and_reset() {
+    let app = App::new();
+    let kind = app.engine.list_tags().unwrap().remove(0);
+    let mut definition = TagDefinition {
+        name: kind.name.clone(),
+        kind: kind.kind,
+        scope: kind.scope,
+        question: " 무엇을 찍었나? ".into(),
+        values: kind
+            .values
+            .iter()
+            .map(|value| ValueDefinition {
+                label: value.label.clone(),
+                criterion: value.criterion.clone(),
+            })
+            .collect(),
+    };
+    let edited = app.engine.update_tag(kind.id, definition.clone()).unwrap();
+    assert_eq!(
+        (edited.edited, edited.question.as_str()),
+        (true, "무엇을 찍었나?")
+    );
+    assert_eq!(app.engine.reset_tag(kind.id).unwrap(), kind);
+    definition.values.pop();
+    assert_eq!(
+        app.engine.update_tag(kind.id, definition).unwrap_err().detail,
+        "fixed"
+    );
+}
+
+#[test]
+fn a_review_page_and_its_undo() {
+    let app = App::new();
+    for index in 0..35 {
+        app.file(&format!("{index}.jpg"), &format!("hash={index}"));
+    }
+    app.add(&app.photos());
+    app.document(&app.all().photos, 0.6);
+    let groups = app.engine.list_review_groups().unwrap();
+    assert_eq!((groups.len(), groups[0].photos), (1, 35));
+    let (list, tag, value) = (ReviewList::Unsure, groups[0].tag, groups[0].value);
+    let page = app.engine.get_review_page(list, tag, value, 100).unwrap();
+    assert_eq!((page.photos.len(), page.remaining), (30, 35));
+    let submission = ReviewSubmission {
+        list,
+        tag,
+        value,
+        shown: page.photos,
+        wrong: vec![],
+    };
+    let outcome = app.engine.submit_review(submission.clone()).unwrap();
+    assert_eq!((outcome.remaining, outcome.sample), (5, None));
+    assert_eq!(app.engine.undo_review().unwrap(), submission);
+    assert_eq!(app.engine.undo_review().unwrap_err().code, ErrorCode::Stale);
+    assert_eq!(app.engine.list_review_groups().unwrap()[0].photos, 35);
+}
+
+#[test]
+fn settings_stay_and_licenses_have_texts() {
+    let app = App::new();
+    let mut settings = app.engine.get_settings().unwrap();
+    settings.theme = Theme::Dark;
+    app.engine.update_settings(settings.clone()).unwrap();
+    assert_eq!(app.engine.get_settings().unwrap(), settings);
+    let licenses = app.engine.list_licenses().unwrap();
+    assert!(licenses.iter().any(|license| license.name == "serde"));
+    assert!(licenses.iter().all(|license| !license.text.is_empty()));
+}

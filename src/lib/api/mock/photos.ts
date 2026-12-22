@@ -29,6 +29,14 @@ function without(query: SearchQuery, condition: Condition): SearchQuery {
   }
 }
 
+/** 0 the same, 1 starts with the text, 2 contains it, 3 only the name of the tag does. */
+function fit({ label }: Suggestion, text: string): number {
+  const at = label.toLowerCase().indexOf(text.trim().toLowerCase());
+  if (at < 0) return 3;
+  if (at > 0) return 2;
+  return label.length === text.trim().length ? 0 : 1;
+}
+
 function suggestions(text: string, query: SearchQuery): Suggestion[] {
   const count = (change: Partial<SearchQuery>) =>
     search(photos, { ...query, ...change, unsure: "hide" }).sureCount;
@@ -82,7 +90,7 @@ function suggestions(text: string, query: SearchQuery): Suggestion[] {
     });
   const where = !scene.places || text === "" ? [] : places().filter((p) => has(p.name));
   const from = text === "" ? [] : accounts().filter((name) => has(name));
-  return [
+  const found = [
     people,
     values,
     dates,
@@ -93,9 +101,9 @@ function suggestions(text: string, query: SearchQuery): Suggestion[] {
       const found = count({ accounts: [name] });
       return { target: { type: "account", name }, label: name, photos: found };
     }),
-  ]
-    .flatMap((group) => group.filter((s) => s.photos > 0 || text !== "").slice(0, 5))
-    .slice(0, text === "" ? 15 : 12);
+  ].flatMap((group) => group.filter((s) => s.photos > 0 || text !== "").slice(0, 5));
+  if (text === "") return found.slice(0, 15);
+  return found.sort((a, b) => fit(a, text) - fit(b, text) || b.photos - a.photos).slice(0, 12);
 }
 
 function detail(photo: Photo): PhotoDetail {

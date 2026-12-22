@@ -249,27 +249,83 @@ pub fn set_person(
     person: PersonId,
     present: Option<bool>,
 ) -> StoreResult<Change> {
-    if !db
-        .prepare("SELECT 1 FROM person WHERE id = ?1")?
-        .exists([person.0])?
-    {
-        return Err(not_found("person"));
-    }
+    check_person(db, person)?;
     let mut before = Vec::new();
     for photo in photos {
-        let old = db
-            .prepare_cached("SELECT present FROM human_person WHERE photo_id = ?1 AND person_id = ?2")?
-            .query_row([photo.0, person.0], |row| row.get(0))
-            .optional()?;
-        if old != present {
-            before.push(Before::Person {
-                photo: *photo,
-                person,
-                present: old,
-            });
-            people::put_decision(db, *photo, person, present)?;
-        }
+        before.extend(decide_person(db, *photo, person, present)?);
     }
     people::rebuild(db, Photos::Only(photos))?;
     undo::record(db, ChangeKind::People, before.len(), &before)
+}
+
+/// Puts `to` where `from` is or may be. Other photos stay as they are.
+pub fn replace_person(
+    db: &Transaction<'_>,
+    photos: &[PhotoId],
+    from: PersonId,
+    to: PersonId,
+) -> StoreResult<Change> {
+    check_person(db, from)?;
+    check_person(db, to)?;
+    let mut before = Vec::new();
+    let mut changed = Vec::new();
+    for photo in photos {
+        let has_from = db
+            .prepare_cached(
+                "SELECT 1 FROM photo_person WHERE photo_id = ?1 AND person_id = ?2 AND state <> 'human_no'",
+            )?
+            .exists([photo.0, from.0])?;
+        if has_from {
+            before.extend(decide_person(db, *photo, from, Some(false))?);
+            before.extend(decide_person(db, *photo, to, Some(true))?);
+            changed.push(*photo);
+        }
+    }
+    people::rebuild(db, Photos::Only(&changed))?;
+    undo::record(db, ChangeKind::People, changed.len(), &before)
+}
+
+fn check_person(db: &Transaction<'_>, person: PersonId) -> StoreResult<()> {
+    let known = db
+        .prepare("SELECT 1 FROM person WHERE id = ?1")?
+        .exists([person.0])?;
+    if known { Ok(()) } else { Err(not_found("person")) }
+}
+
+/// The item to undo, or `None` when this was decided already. Does not rebuild.
+fn decide_person(
+    db: &Transaction<'_>,
+    photo: PhotoId,
+    person: PersonId,
+    present: Option<bool>,
+) -> StoreResult<Option<Before>> {
+    let old = db
+        .prepare_cached("SELECT present FROM human_person WHERE photo_id = ?1 AND person_id = ?2")?
+        .query_row([photo.0, person.0], |row| row.get(0))
+        .optional()?;
+    if old == present {
+        return Ok(None);
+    }
+    people::put_decision(db, photo, person, present)?;
+    Ok(Some(Before::Person {
+        photo,
+        person,
+        present: old,
+    }))
+}
+
+/// First and last date of the photos that are dated by their capture time.
+pub fn captured_range(
+    db: &Transaction<'_>,
+    photos: &[PhotoId],
+) -> StoreResult<Option<(PartialDate, PartialDate)>> {
+    let mut statement = db.prepare(
+        "SELECT date_start, date_precision FROM photo
+         WHERE date_source = 'capture' AND id IN (SELECT value FROM json_each(?1)) ORDER BY date_start",
+    )?;
+    let dates = statement
+        .query_map([id_list(photos)], |row| Ok(read_date(row.get(0)?, row.get(1)?)))?
+        .collect::<Result<Vec<_>, _>>()?;
+    let dates: Vec<PartialDate> = dates.into_iter().flatten().collect();
+    Ok(dates.first().copied().zip(dates.last().copied()))
 }

@@ -73,6 +73,13 @@ impl Backend {
         if let Err(error) = &engine {
             tracing::error!(%error, "engine did not start");
         }
+        if let Ok(engine) = engine.clone() {
+            std::thread::spawn(move || {
+                if let Err(error) = engine.back_up() {
+                    tracing::warn!(%error, "no backup today");
+                }
+            });
+        }
         Self { engine, database }
     }
 
