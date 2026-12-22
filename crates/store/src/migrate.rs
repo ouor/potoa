@@ -5,12 +5,27 @@ use rusqlite_migration::{M, Migrations};
 
 use crate::backup::BEFORE_UPDATE;
 
-/// Never edit a released migration. Add the next file and list it here.
-const STEPS: &[M<'_>] = &[
-    M::up(include_str!("../migrations/0001_initial.sql")).foreign_key_check(),
-    M::up(include_str!("../migrations/0002_undo_tag_settings.sql")).foreign_key_check(),
+/// Never edit a released migration. Add the next file and list it here, with a file of the
+/// same name in `migrations/data` that fills what is new.
+///
+/// A new column with a default needs only `ALTER TABLE ... ADD COLUMN`. SQLite cannot
+/// change a CHECK or a type, so the table has to be made again:
+///
+/// 1. `DROP VIEW` every view that reads the table, also through another view.
+/// 2. `CREATE TABLE x_new` with the new form.
+/// 3. `INSERT INTO x_new (columns) SELECT columns FROM x`, without generated columns.
+/// 4. `DROP TABLE x`. Its indexes and triggers go too.
+/// 5. `ALTER TABLE x_new RENAME TO x`. The other way round, renaming `x` first, would
+///    turn the references of other tables to the old one.
+/// 6. Create the indexes, triggers and views again.
+///
+/// [`migrate`] switches foreign keys off meanwhile. A migration cannot do that itself, and
+/// with them on step 4 would delete every row that refers to the table, such as what
+/// people decided about photos.
+const STEPS: &[&str] = &[
+    include_str!("../migrations/0001_initial.sql"),
+    include_str!("../migrations/0002_undo_tag_settings.sql"),
 ];
-const MIGRATIONS: Migrations<'_> = Migrations::from_slice(STEPS);
 
 #[derive(Debug, thiserror::Error)]
 pub enum MigrateError {
@@ -23,22 +38,200 @@ pub enum MigrateError {
 }
 
 pub fn run(connection: &mut Connection, path: &Path) -> Result<(), MigrateError> {
-    let current: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    let current = current as usize;
+    let current = version(connection)?;
     if current > STEPS.len() {
         return Err(MigrateError::TooNew);
     }
-    if current > 0 && current < STEPS.len() {
+    if current == STEPS.len() {
+        return Ok(());
+    }
+    if current > 0 {
         let copy = path.with_extension(format!("{BEFORE_UPDATE}{}.db", STEPS.len()));
         connection.backup(rusqlite::MAIN_DB, copy, None::<fn(rusqlite::backup::Progress)>)?;
     }
-    MIGRATIONS.to_latest(connection).map_err(MigrateError::Failed)
+    migrate(connection, STEPS)
+}
+
+fn version(connection: &Connection) -> rusqlite::Result<usize> {
+    let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    Ok(version as usize)
+}
+
+/// All steps that are missing, or none: they are one transaction.
+fn migrate(connection: &mut Connection, steps: &[&'static str]) -> Result<(), MigrateError> {
+    // Every step is checked for rows that refer to nothing.
+    let steps = steps.iter().map(|sql| M::up(sql).foreign_key_check()).collect();
+    connection.pragma_update(None, "foreign_keys", false)?;
+    let migrated = Migrations::new(steps).to_latest(connection);
+    connection.pragma_update(None, "foreign_keys", true)?;
+    migrated.map_err(MigrateError::Failed)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
+    use rusqlite::types::Value;
+
+    use super::*;
+
+    /// Data as each version could have written it. Like the migrations, never edited after
+    /// a release.
+    const DATA: &[&str] = &[
+        include_str!("../migrations/data/0001_initial.sql"),
+        include_str!("../migrations/data/0002_undo_tag_settings.sql"),
+    ];
+
+    /// Tables that a step may empty, by its version. Say why.
+    const EMPTIED: &[(usize, &str)] = &[
+        // The one step to undo is not worth moving.
+        (2, "change_batch"),
+        (2, "change_item"),
+    ];
+
+    /// The columns, and the rows in the order of all of them.
+    type Table = (Vec<String>, Vec<Vec<Value>>);
+
+    fn open() -> Connection {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.pragma_update(None, "foreign_keys", true).unwrap();
+        connection
+    }
+
+    /// The newest version, with the data of all.
+    fn with_data() -> Connection {
+        let mut connection = open();
+        for (version, data) in (1..).zip(DATA) {
+            migrate(&mut connection, &STEPS[..version]).unwrap();
+            fill(&connection, data);
+        }
+        connection
+    }
+
+    /// In one transaction, because tags and their questions refer to each other.
+    fn fill(connection: &Connection, data: &str) {
+        connection
+            .execute_batch(&format!("BEGIN; {data} COMMIT;"))
+            .unwrap();
+    }
+
+    fn rows(connection: &Connection, table: &str, columns: &[String]) -> Vec<Vec<Value>> {
+        let list = columns.join(", ");
+        let sql = format!("SELECT {list} FROM {table} ORDER BY {list}");
+        let mut statement = connection.prepare(&sql).unwrap();
+        let read = |row: &rusqlite::Row<'_>| (0..columns.len()).map(|column| row.get(column)).collect();
+        statement
+            .query_map([], read)
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    fn tables(connection: &Connection) -> BTreeMap<String, Table> {
+        let names = "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'";
+        let mut statement = connection.prepare(names).unwrap();
+        let names = statement.query_map([], |row| row.get::<_, String>(0)).unwrap();
+        names
+            .map(|name| {
+                let name = name.unwrap();
+                let all = connection.prepare(&format!("SELECT * FROM {name}")).unwrap();
+                let columns: Vec<String> = all.column_names().map(str::to_owned).collect();
+                let rows = rows(connection, &name, &columns);
+                (name, (columns, rows))
+            })
+            .collect()
+    }
+
+    fn foreign_keys_are_on(connection: &Connection) -> bool {
+        connection
+            .pragma_query_value(None, "foreign_keys", |row| row.get(0))
+            .unwrap()
+    }
+
+    /// A step that drops or renames a table or column on purpose needs a word here too.
     #[test]
-    fn migrations_are_valid() {
-        super::MIGRATIONS.validate().unwrap();
+    fn no_step_loses_what_was_there() {
+        assert_eq!(DATA.len(), STEPS.len(), "each version needs data");
+        let mut connection = open();
+        for version in 1..=STEPS.len() {
+            let before = tables(&connection);
+            migrate(&mut connection, &STEPS[..version]).unwrap();
+            assert_eq!(super::version(&connection).unwrap(), version);
+            assert!(foreign_keys_are_on(&connection));
+            for (table, (columns, old)) in before {
+                if !EMPTIED.contains(&(version, &table)) {
+                    assert_eq!(rows(&connection, &table, &columns), old, "{table} in {version}");
+                }
+            }
+            fill(&connection, DATA[version - 1]);
+        }
+        for (table, (_, rows)) in tables(&connection) {
+            assert!(
+                !rows.is_empty(),
+                "{table} has no data, so nothing is known about it"
+            );
+        }
+    }
+
+    /// The way that is written down at [`STEPS`], with the table most others refer to.
+    #[test]
+    fn a_table_can_be_made_again() {
+        let mut connection = with_data();
+        let before = tables(&connection);
+        let sql = |name: &str| -> String {
+            connection
+                .query_row("SELECT sql FROM sqlite_schema WHERE name = ?1", [name], |row| {
+                    row.get(0)
+                })
+                .unwrap()
+        };
+        let table = sql("photo")
+            .replace("CREATE TABLE photo", "CREATE TABLE photo_new")
+            .replace("'raw')", "'raw', 'avif')");
+        let columns =
+            "id, fingerprint, format, width, height, latitude, longitude, country_id, region_id, city_id,
+            auto_date_start, auto_date_end, auto_date_precision, auto_date_source,
+            human_date_start, human_date_end, human_date_precision,
+            visible, main_folder_key, main_name_key, ratio, created_at";
+        let step = format!(
+            "DROP VIEW shown_face;
+             {table};
+             INSERT INTO photo_new ({columns}) SELECT {columns} FROM photo;
+             DROP TABLE photo;
+             ALTER TABLE photo_new RENAME TO photo;
+             {};
+             {};",
+            sql("photo_order"),
+            sql("shown_face"),
+        );
+        let steps = [STEPS, &[step.leak()]].concat();
+        migrate(&mut connection, &steps).unwrap();
+        assert_eq!(tables(&connection), before);
+        connection
+            .execute("UPDATE photo SET format = 'avif' WHERE id = 1", [])
+            .unwrap();
+        let faces: u32 = connection
+            .query_row("SELECT count(*) FROM shown_face", [], |row| row.get(0))
+            .unwrap();
+        assert!(faces > 0);
+        assert!(foreign_keys_are_on(&connection));
+    }
+
+    #[test]
+    fn a_step_that_fails_changes_nothing() {
+        let mut connection = with_data();
+        let before = tables(&connection);
+        for bad in [
+            "DELETE FROM tag_value; SELECT * FROM nothing;",
+            // Answers that refer to no photo.
+            "DELETE FROM photo;",
+        ] {
+            let steps = [STEPS, &["CREATE TABLE fine (id INTEGER) STRICT;", bad]].concat();
+            let error = migrate(&mut connection, &steps).unwrap_err();
+            assert!(matches!(error, MigrateError::Failed(_)));
+            assert_eq!(tables(&connection), before);
+            assert_eq!(super::version(&connection).unwrap(), STEPS.len());
+            assert!(foreign_keys_are_on(&connection));
+        }
     }
 }
