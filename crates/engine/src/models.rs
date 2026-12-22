@@ -367,6 +367,20 @@ mod tests {
     }
 
     #[test]
+    fn a_download_leaves_the_last_decision_to_undo() {
+        for problem in [None, Some(ErrorCode::DownloadFailed)] {
+            let test = start(problem);
+            test.engine.create_person("첫째".into()).unwrap();
+            let decision = test.engine.get_last_change().unwrap();
+            test.engine.download_models(MODELS.to_vec()).unwrap();
+            test.finish();
+            assert_eq!(test.engine.get_last_change().unwrap(), decision);
+            test.engine.undo().unwrap();
+            assert_eq!(test.engine.get_people().unwrap().people, []);
+        }
+    }
+
+    #[test]
     fn models_are_downloaded_one_after_another() {
         let test = start(None);
         assert_eq!(test.states(), [ModelState::Missing, ModelState::Missing]);

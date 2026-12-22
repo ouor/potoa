@@ -208,6 +208,33 @@ const FILES: [&str; 3] = ["plain.jpg", "raw.cr2", "tagged 사진.jpg"];
 
 #[test]
 #[ignore = "needs .local"]
+fn undo_after_a_save_takes_back_the_decision_and_not_the_files() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::new(folder.path());
+    let engine = &library.engine;
+    let decide = || {
+        let date = "2020".parse().unwrap();
+        engine.set_dates(vec![PhotoId(1)], date, true).unwrap()
+    };
+    let decision = decide();
+    let run = library.save(NOTHING);
+    assert_eq!(engine.get_last_change().unwrap(), Some(decision.clone()));
+    assert_eq!(engine.undo().unwrap(), decision);
+    assert_eq!(
+        library.words("plain.jpg"),
+        ["바다"],
+        "files change only by a save"
+    );
+    assert!(engine.undo().is_err(), "a save is taken back in its own list");
+
+    let decision = decide();
+    library.work(JobKind::Restore, run);
+    assert_eq!(library.run(run).status, SaveStatus::Restored);
+    assert_eq!(engine.get_last_change().unwrap(), Some(decision));
+}
+
+#[test]
+#[ignore = "needs .local"]
 fn saves_add_only_our_words_and_are_taken_back_one_by_one() {
     let folder = tempfile::tempdir().unwrap();
     let library = Library::new(folder.path());
