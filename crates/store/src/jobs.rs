@@ -79,6 +79,13 @@ pub fn set_status(
     Ok(())
 }
 
+/// What the jobs of this kind that came to their end were started for.
+pub fn finished_scopes(db: &Transaction<'_>, kind: &str) -> StoreResult<Vec<String>> {
+    let mut statement = db.prepare("SELECT DISTINCT scope FROM job WHERE kind = ?1 AND status = 'done'")?;
+    let scopes = statement.query_map([kind], |row| row.get(0))?;
+    Ok(scopes.collect::<Result<_, _>>()?)
+}
+
 pub fn set_total(db: &Transaction<'_>, job: JobId, total: u32) -> StoreResult<()> {
     db.execute("UPDATE job SET total = ?2 WHERE id = ?1", params![job.0, total])?;
     Ok(())

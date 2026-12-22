@@ -9,6 +9,7 @@
     notReached,
     restoreResult,
     saveResult,
+    waitingFor,
   } from "$lib/app/save-words";
   import { count } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
@@ -64,15 +65,15 @@
     </div>
   {/if}
   {#if !saved && run.restoreWaiting > 0}
-    <Notice
-      tone="unsure"
-      title="{count(run.restoreWaiting)}개는 아직 되돌리지 못했어요"
-      text="드라이브를 연결하면 이어서 되돌릴 수 있어요"
-    >
+    <Notice tone="unsure" title="{count(run.restoreWaiting)}개는 아직 되돌리지 못했어요">
       {#snippet actions()}
         <Button size="s" onclick={() => saves.restore(run)}>남은 파일 되돌리기</Button>
       {/snippet}
     </Notice>
+    <div>
+      {#each waitingFor(run.restoreBlocked) as line (line)}<p>{line}</p>{/each}
+      <FileList files={run.restoreBlocked} title="아직 되돌리지 못한 파일" />
+    </div>
   {/if}
 
   <div class="buttons">

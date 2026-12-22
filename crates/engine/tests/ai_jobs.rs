@@ -99,6 +99,31 @@ fn a_full_run_starts_with_the_newest_and_ends_with_undated_photos() {
 }
 
 #[test]
+fn new_photos_do_not_bring_back_the_end_of_the_trial() {
+    let app = App::new(6, FakeModels::default());
+    app.finish_trial();
+    add_photos(&app.store, 7, 6);
+    let state = || {
+        let overview = app.engine().get_jobs().unwrap();
+        (overview.idle, overview.left)
+    };
+    assert_eq!(state(), (IdleState::TrialDone, 0), "never analyzed as a whole");
+    let run = app.engine().start_full_run().unwrap();
+    app.engine().cancel_job(run).unwrap();
+    app.wait_until_idle();
+    assert_eq!(state(), (IdleState::TrialDone, 0), "nor when it was cancelled");
+
+    app.engine().start_full_run().unwrap();
+    app.wait_until_idle();
+    assert_eq!(state(), (IdleState::AllDone, 0));
+    add_photos(&app.store, 13, 3);
+    assert_eq!(state(), (IdleState::PhotosLeft, 3));
+    app.engine().start_new_photos().unwrap();
+    app.wait_until_idle();
+    assert_eq!(state(), (IdleState::AllDone, 0));
+}
+
+#[test]
 fn a_paused_job_keeps_its_results_frees_the_model_and_goes_on() {
     let app = App::new(60, FakeModels::default().slow(Duration::from_millis(10)));
     let job = app.engine().start_trial(None).unwrap();

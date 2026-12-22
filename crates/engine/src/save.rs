@@ -39,6 +39,8 @@ pub struct SavePreview {
     pub id: SavePreviewId,
     pub photos: u32,
     pub files: u32,
+    /// Part of `files`: the `.xmp` beside a RAW, which itself stays as it is.
+    pub sidecars: u32,
     pub added: Vec<KeywordCount>,
     pub removed: Vec<RemovedKeyword>,
     pub blocked: Vec<BlockedFile>,
@@ -104,6 +106,8 @@ pub struct SaveRun {
     pub restore_skipped: Vec<BlockedFile>,
     /// Not reachable yet; `restore_save` tries them again.
     pub restore_waiting: u32,
+    /// Those of them that were tried, and why it did not work.
+    pub restore_blocked: Vec<BlockedFile>,
     /// The newest run that is not restored yet.
     pub can_restore: bool,
 }
@@ -156,6 +160,7 @@ impl Engine {
             id,
             photos: photos.len() as u32,
             files: plan.files.len() as u32,
+            sidecars: plan.files.iter().filter(|file| file.is_sidecar).count() as u32,
             added: count_keywords(plan.files.iter().flat_map(|file| &file.added)),
             removed: self.explain_removed(&plan)?,
             blocked: plan.blocked.clone(),
@@ -373,6 +378,10 @@ fn describe(run: RunRow, can_restore: bool, can_retry: bool) -> Option<SaveRun> 
         restored: run.restored,
         restored_at: run.ended_at.filter(|_| run.status == RunStatus::Restored),
         restore_skipped: problems(|step| step == Step::RestoreSkipped),
+        restore_blocked: match run.status {
+            RunStatus::Restored => problems(|step| step == Step::Saved),
+            _ => Vec::new(),
+        },
         restore_waiting: match run.status {
             RunStatus::Restoring | RunStatus::RestoreInterrupted | RunStatus::Restored => run.in_effect,
             _ => 0,

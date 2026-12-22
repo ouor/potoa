@@ -189,6 +189,7 @@ fn save(context: &Context, item: &mut Item, options: SaveOptions) -> AppResult<(
         | ErrorCode::FileReadOnly
         | ErrorCode::FileCloudOnly
         | ErrorCode::FolderDisconnected
+        | ErrorCode::FolderMissing
         | ErrorCode::FormatUnsupported => Step::Skipped,
         _ => Step::Failed,
     };
@@ -249,9 +250,7 @@ fn write_words(context: &Context, item: &mut Item, options: SaveOptions) -> AppR
 /// The file as it is, before anything is done to it.
 fn look(context: &Context, item: &Item, path: &Path) -> AppResult<Before> {
     let files = &context.ports.files;
-    if !has_folder(path) {
-        return Err(AppError::new(ErrorCode::FolderDisconnected, "no folder"));
-    }
+    require_folder(path)?;
     let found = match files.stat(path) {
         Err(error) if item.format == PhotoFormat::Raw && error.code == ErrorCode::FileMissing => {
             return Ok(Default::default());
@@ -286,12 +285,16 @@ fn restore(context: &Context, item: &mut Item) -> AppResult<()> {
     }
     match error.code {
         code if stops_everything(code) => Err(error),
-        code @ (ErrorCode::FileChanged | ErrorCode::FormatUnsupported | ErrorCode::FileCorrupt) => {
-            item.step = Step::RestoreSkipped;
+        code => {
+            if matches!(
+                code,
+                ErrorCode::FileChanged | ErrorCode::FormatUnsupported | ErrorCode::FileCorrupt
+            ) {
+                item.step = Step::RestoreSkipped;
+            }
             item.code = Some(code);
             put(context, item)
         }
-        _ => Ok(()),
     }
 }
 
@@ -301,6 +304,7 @@ fn take_back(context: &Context, item: &mut Item) -> AppResult<()> {
     if context.store.read(|db| rows::is_saved_later(db, item))? {
         return Err(AppError::new(ErrorCode::Stale, "a later save comes first"));
     }
+    require_folder(&path)?;
     writable(files.stat(&path)?)?;
     let saved = item.saved_hash.clone();
     if Some(files.sha256(&path)?) != saved {
@@ -539,9 +543,7 @@ fn settle(context: &Context, item: &mut Item) -> AppResult<()> {
     // Only taking back a new sidecar ends without a file.
     let ends_without = item.step == Step::Restoring && item.is_new_file();
     let path = Path::new(&item.path);
-    if !has_folder(path) {
-        return Err(AppError::new(ErrorCode::FolderDisconnected, "no folder"));
-    }
+    require_folder(path)?;
     let files = &context.ports.files;
     let (temp, backup) = (temp_path(item), backup_path(item));
     let hash = |path| patiently(HELD, || hash_if_there(context, path));
@@ -592,8 +594,18 @@ fn hash_if_there(context: &Context, path: &Path) -> AppResult<Option<String>> {
     }
 }
 
-fn has_folder(path: &Path) -> bool {
-    path.parent().is_some_and(Path::is_dir)
+/// A folder that is gone and a drive that is away need different things from the user.
+fn require_folder(path: &Path) -> AppResult<()> {
+    let folder = path.parent().unwrap_or(path);
+    if folder.is_dir() {
+        return Ok(());
+    }
+    let has_drive = folder.ancestors().last().is_some_and(Path::is_dir);
+    Err(if has_drive {
+        AppError::new(ErrorCode::FolderMissing, "no folder")
+    } else {
+        AppError::new(ErrorCode::FolderDisconnected, "no drive")
+    })
 }
 
 /// In the same folder, because only then can Windows swap the files.

@@ -198,6 +198,8 @@ pub struct JobsOverview {
     pub jobs: Vec<Job>,
     /// What to say when nothing runs.
     pub idle: IdleState,
+    /// Photos to analyze, for `PhotosLeft`. Otherwise 0.
+    pub left: u32,
     pub photos: u32,
     /// Part of `photos`: the analysis of an enabled tag failed. Neither photos that were
     /// passed over nor files that never became a photo.
@@ -212,7 +214,10 @@ pub struct JobsOverview {
 pub enum IdleState {
     NoFolder,
     Imported,
+    /// The library was never analyzed as a whole.
     TrialDone,
+    /// It was, and there is more to do since: new photos, or some that were passed over.
+    PhotosLeft,
     AllDone,
 }
 
@@ -283,18 +288,29 @@ impl Context {
         let identity = self.ports.models.decision_identity();
         Ok(self.store.read(|db| {
             let state = rows::library_state(db)?;
+            // Takes a while, and matters only when nothing runs.
+            let left = if jobs.is_empty() && is_ready(db)? {
+                plan::Plan::library(db, &identity)?.queue.len() as u32
+            } else {
+                0
+            };
             let idle = if !state.has_folder {
                 IdleState::NoFolder
             } else if !is_ready(db)? {
                 IdleState::Imported
-            } else if jobs.is_empty() && plan::Plan::library(db, &identity)?.queue.is_empty() {
+            } else if !jobs.is_empty() {
+                IdleState::TrialDone
+            } else if left == 0 {
                 IdleState::AllDone
+            } else if plan::was_library_analyzed(db)? {
+                IdleState::PhotosLeft
             } else {
                 IdleState::TrialDone
             };
             Ok(JobsOverview {
                 jobs,
                 idle,
+                left: if idle == IdleState::PhotosLeft { left } else { 0 },
                 photos: state.photos,
                 failed: potoa_store::analysis::count_failed(db)?,
                 skipped,

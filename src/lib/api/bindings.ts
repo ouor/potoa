@@ -404,7 +404,11 @@ export type ErrorCode =
 /**  A save that never ended left the original beside the photo, under another name. */
 "originalLeft" | 
 /**  What the app stored about a file or a save is damaged or from another version. */
-"recordUnreadable" | "folderDisconnected" | 
+"recordUnreadable" | 
+/**  The drive or the network is away. Also where nobody looked closer. */
+"folderDisconnected" | 
+/**  The drive is there and the folder is not. */
+"folderMissing" | 
 /**  The app may not write into the folder. */
 "folderReadOnly" | 
 /**  Copies must not land in a folder whose photos the app shows. */
@@ -488,7 +492,11 @@ export type GroupFace = {
 
 export type GuessAnswer = "right" | "wrong" | "unknown";
 
-export type IdleState = "noFolder" | "imported" | "trialDone" | "allDone";
+export type IdleState = "noFolder" | "imported" | 
+/**  The library was never analyzed as a whole. */
+"trialDone" | 
+/**  It was, and there is more to do since: new photos, or some that were passed over. */
+"photosLeft" | "allDone";
 
 export type InterruptedChoice = "continue" | "restore" | "leave";
 
@@ -537,6 +545,8 @@ export type JobsOverview = {
 	jobs: Job[],
 	/**  What to say when nothing runs. */
 	idle: IdleState,
+	/**  Photos to analyze, for `PhotosLeft`. Otherwise 0. */
+	left: number,
 	photos: number,
 	/**
 	 *  Part of `photos`: the analysis of an enabled tag failed. Neither photos that were
@@ -806,6 +816,8 @@ export type SavePreview = {
 	id: SavePreviewId,
 	photos: number,
 	files: number,
+	/**  Part of `files`: the `.xmp` beside a RAW, which itself stays as it is. */
+	sidecars: number,
 	added: KeywordCount[],
 	removed: RemovedKeyword[],
 	blocked: BlockedFile[],
@@ -847,6 +859,8 @@ export type SaveRun = {
 	restoreSkipped: BlockedFile[],
 	/**  Not reachable yet; `restore_save` tries them again. */
 	restoreWaiting: number,
+	/**  Those of them that were tried, and why it did not work. */
+	restoreBlocked: BlockedFile[],
 	/**  The newest run that is not restored yet. */
 	canRestore: boolean,
 };

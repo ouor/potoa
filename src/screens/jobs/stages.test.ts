@@ -17,6 +17,7 @@ const job = (kind: Job["kind"], change: Partial<Job> = {}): Job => ({
 const at = (jobs: Job[], idle: JobsOverview["idle"]) => ({
   jobs,
   idle,
+  left: 0,
   photos: 15012,
   failed: 0,
   skipped: [],
@@ -38,6 +39,10 @@ test("stages say what is done, what runs and what comes", () => {
     "later 꺼 뒀어요",
   ]);
   expect(looks(at([job("save")], "allDone"), "done")[2]).toBe("done 끝남");
+  expect(looks(at([], "photosLeft"), "done").slice(1, 3)).toEqual([
+    "done 끝남",
+    "later 남은 사진 있음",
+  ]);
 });
 
 test("skipped files are added up over the folders", () => {

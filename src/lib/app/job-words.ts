@@ -66,6 +66,13 @@ export function jobWords(overview: JobsOverview, folders: Folders): JobWords {
           bar: false,
           look: "running",
         };
+      case "photosLeft":
+        return {
+          title: "분석할 사진",
+          progress: photoCount(overview.left),
+          bar: false,
+          look: "running",
+        };
       case "allDone":
         return { ...done, title: `${analyzed ? photoCount(analyzed) : "사진"} 분석 끝남` };
     }

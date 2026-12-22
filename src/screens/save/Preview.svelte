@@ -237,7 +237,9 @@
       <section>
         <h3>그대로인 것</h3>
         <p>그림과 화질, 촬영일, 위치, 파일 날짜, 원래 있던 태그</p>
-        <p class="meta">RAW 원본은 그대로 두고 옆에 .xmp 파일로 써요</p>
+        {#if preview?.sidecars}
+          <p class="meta">RAW 원본은 그대로 두고 옆에 .xmp 파일로 써요</p>
+        {/if}
       </section>
     </div>
     <div class="choose">

@@ -255,6 +255,7 @@ fn saves_add_only_our_words_and_are_taken_back_one_by_one() {
         .preview_save(SaveTarget::AllChanges, NOTHING)
         .unwrap();
     assert_eq!((preview.photos, preview.files, preview.blocked), (2, 3, vec![]));
+    assert_eq!(preview.sidecars, 1, "for the RAW");
     assert_eq!((&*preview.added[0].keyword, preview.added[0].files), ("바다", 3));
     assert!(JPEGS.map(state) == original, "a preview writes nothing");
 
@@ -369,6 +370,44 @@ fn files_of_others_and_missing_files_are_left_alone() {
     library.work(JobKind::Restore, run);
     assert_eq!(library.run(run).restore_waiting, 0);
     assert_eq!(library.words("tagged 사진.jpg"), ["가족여행"]);
+}
+
+#[test]
+#[ignore = "needs .local"]
+fn a_file_that_waits_to_be_taken_back_says_what_is_missing() {
+    let folder = tempfile::tempdir().unwrap();
+    let photos = folder.path().join("photos");
+    fs::create_dir(&photos).unwrap();
+    let library = Library::new(&photos);
+    let run = library.save(NOTHING);
+    let blocked = || {
+        library.work(JobKind::Restore, run);
+        let result = library.run(run);
+        assert_eq!(result.restore_waiting as usize, result.restore_blocked.len());
+        let files = result.restore_blocked.iter();
+        files
+            .map(|file| (file.file.unwrap().0, file.code))
+            .collect::<Vec<_>>()
+    };
+    let place = |path: &str| {
+        library.sql(&format!(
+            "UPDATE photo_file SET path = '{path}', path_key = 'elsewhere' WHERE id = 1"
+        ));
+    };
+    let plain = library.path("plain.jpg");
+
+    fs::rename(&plain, library.path("away")).unwrap();
+    assert_eq!(blocked(), [(1, ErrorCode::FileMissing)]);
+    place(&library.path("gone/plain.jpg").display().to_string());
+    assert_eq!(blocked(), [(1, ErrorCode::FolderMissing)]);
+    let no_drive = ('D'..='Z').find(|letter| !Path::new(&format!("{letter}:\\")).exists());
+    place(&format!("{}:\\photos\\plain.jpg", no_drive.unwrap()));
+    assert_eq!(blocked(), [(1, ErrorCode::FolderDisconnected)]);
+
+    place(&plain.display().to_string());
+    fs::rename(library.path("away"), &plain).unwrap();
+    assert_eq!(blocked(), []);
+    assert_eq!(library.words("plain.jpg"), Vec::<String>::new());
 }
 
 #[test]

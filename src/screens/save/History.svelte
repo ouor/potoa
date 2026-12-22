@@ -3,7 +3,7 @@
   import Undo2 from "@lucide/svelte/icons/undo-2";
   import type { SaveRun } from "$lib/api";
   import { errorWords } from "$lib/app/errors";
-  import { failedFiles, leftAsIs, notReached } from "$lib/app/save-words";
+  import { failedFiles, leftAsIs, notReached, waitingFor } from "$lib/app/save-words";
   import { saves } from "$lib/app/saves.svelte";
   import { count, momentText } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
@@ -63,8 +63,9 @@
       {/if}
       {#if run.status === "restored" && run.restoreWaiting > 0}
         <p class="unsure">
-          {count(run.restoreWaiting)}개는 아직 되돌리지 못했어요. 드라이브를 연결하면 이어서 되돌릴
-          수 있어요
+          {count(run.restoreWaiting)}개는 아직 되돌리지 못했어요<br />
+          {#each waitingFor(run.restoreBlocked) as line (line)}{line}<br />{/each}
+          <FileList files={run.restoreBlocked} title="아직 되돌리지 못한 파일" first={0} />
         </p>
       {/if}
     </div>

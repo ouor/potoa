@@ -34,6 +34,8 @@ pub(super) struct PlannedFile {
     pub file: FileId,
     pub photo: PhotoId,
     pub path: String,
+    /// Beside a RAW, which itself stays as it is.
+    pub is_sidecar: bool,
     pub after: After,
     pub added: Vec<String>,
     pub removed: Vec<String>,
@@ -110,6 +112,7 @@ fn plan_file(
             .to_str()
             .ok_or_else(|| AppError::new(ErrorCode::FormatUnsupported, "file name is not Unicode"))?
             .to_owned(),
+        is_sidecar: file.format == PhotoFormat::Raw,
         after: After {
             wanted: wanted.clone(),
             fields: plan.target,

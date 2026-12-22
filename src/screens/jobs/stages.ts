@@ -22,7 +22,7 @@ export function stagesOf({ jobs, idle, photos }: JobsOverview, faces: FaceStage 
         : photoCount(job.done);
     return { name, is: "now", note: isStopped(job) ? `${part}에서 멈춤` : part };
   };
-  const tried = idle === "trialDone" || idle === "allDone" || find("tags") !== undefined;
+  const tried = ["trialDone", "photosLeft", "allDone"].includes(idle) || find("tags") !== undefined;
 
   const [reading, trying, tagging, finding] = [
     "사진 불러오기",

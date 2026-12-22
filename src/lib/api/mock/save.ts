@@ -114,6 +114,8 @@ function preview(target: SaveTarget, options: SaveOptions) {
     id: shown.id,
     photos: ready.length,
     files: fileCount(ready),
+    // The library here has no RAW, so chosen photos show the screen without one.
+    sidecars: target.type === "allChanges" ? 12 : 0,
     added: countWords(lists.added),
     removed: countWords(lists.removed).map((word) => ({
       ...word,
@@ -151,6 +153,7 @@ function newRun(startedAt: number, target: SaveTarget, planned: number, change: 
     restoredAt: null,
     restoreSkipped: [],
     restoreWaiting: 0,
+    restoreBlocked: [],
     canRestore: false,
     ...change,
   };
@@ -184,7 +187,15 @@ if (saveScene !== "first" && !scene.noFolders) {
       restoreSkipped: files(["D:\\가족사진\\2019\\IMG_2201.JPG"], "fileChanged").concat(
         files(["D:\\가족사진\\2019\\DSC01188.xmp"], "formatUnsupported"),
       ),
-      restoreWaiting: 5,
+      restoreWaiting: 4,
+      restoreBlocked: [
+        ...files(
+          ["D:\\가족사진\\2019\\IMG_2207.JPG", "D:\\가족사진\\2019\\IMG_2208.JPG"],
+          "fileMissing",
+        ),
+        ...files(["D:\\가족사진\\2019\\여행\\IMG_2301.JPG"], "folderMissing"),
+        ...files(["E:\\백업\\2019\\IMG_2402.JPG"], "folderDisconnected"),
+      ],
     }),
     newRun(now - 130 * HOUR, { type: "allChanges" }, 2_204, {
       saved: 2_198,
@@ -212,7 +223,7 @@ function follow(run: SaveRun, restores: boolean, already: number) {
       run.restoredAt = Date.now();
       run.restoreSkipped = files(["D:\\가족사진\\2025\\생일\\IMG_8812.HEIC"], "fileChanged");
       run.restored = Math.max(0, run.saved - run.restoreSkipped.length);
-      run.restoreWaiting = 0;
+      Object.assign(run, { restoreWaiting: 0, restoreBlocked: [] });
       before.get(run.id)?.forEach((words, photo) => {
         if (words) written.set(photo, words);
         else written.delete(photo);

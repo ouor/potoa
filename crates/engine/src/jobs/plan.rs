@@ -12,9 +12,12 @@ use potoa_core::{
 use potoa_store::{
     StoreResult, Transaction,
     analysis::{self as rows, QueuedPhoto, Range, Setup, SetupId},
+    jobs,
     tags::TagRow,
 };
 use serde::{Deserialize, Serialize};
+
+use super::JobKind;
 
 /// What a trial or tag job was started for. Stored with the job.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,6 +28,13 @@ pub(crate) struct Scope {
     /// The search that found them.
     #[serde(default)]
     pub search: Option<SearchQuery>,
+}
+
+/// Whether a run for all photos of that time ever came to its end.
+pub(super) fn was_library_analyzed(db: &Transaction<'_>) -> StoreResult<bool> {
+    let scopes = jobs::finished_scopes(db, JobKind::Tags.name())?;
+    let mut scopes = scopes.iter().filter_map(|scope| serde_json::from_str(scope).ok());
+    Ok(scopes.any(|scope: Scope| scope.questions == Questions::Library))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

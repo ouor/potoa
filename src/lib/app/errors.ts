@@ -57,6 +57,10 @@ export const ERROR_WORDS: Record<ErrorCode, Words> = {
     title: "폴더가 연결되지 않았어요",
     help: "작은 그림으로 계속 볼 수 있어요",
   },
+  folderMissing: {
+    title: "사진이 있던 폴더를 찾을 수 없어요",
+    help: "옮겼거나 이름을 바꿨다면 바뀐 폴더를 추가하세요",
+  },
   folderReadOnly: { title: "이 폴더에는 파일을 만들 수 없어요", help: "다른 폴더를 골라 주세요" },
   folderInLibrary: {
     title: "앱에 등록한 사진 폴더 안이에요",

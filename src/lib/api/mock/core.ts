@@ -49,6 +49,9 @@ export function onMockEvent(listener: (event: AppEvent) => void): () => void {
 
 let idle: IdleState = scene.noFolders ? "noFolder" : (jobScene.idle ?? "trialDone");
 
+/** Photos to analyze, once the whole library was. */
+const left = () => (idle === "photosLeft" ? (scene.newPhotos ?? 0) : 0);
+
 const totals = {
   import: null,
   trial: 200,
@@ -107,6 +110,7 @@ export const overview = (): JobsOverview => ({
     ...(waiting ? [{ ...waiting.job, status: "yielding" as const }] : []),
   ],
   idle,
+  left: left(),
   photos: photos.length,
   // The problem files that are photos.
   failed: Math.min(4, photos.length),

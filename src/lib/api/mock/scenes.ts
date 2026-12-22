@@ -120,6 +120,7 @@ export const JOB_SCENES = {
   disk: { label: "공간 부족", kind: "tags", status: "paused", problem: "diskFull" },
   imported: { label: "읽기 끝", idle: "imported" },
   trialDone: { label: "시험 끝", idle: "trialDone" },
+  photosLeft: { label: "새 사진 남음", idle: "photosLeft" },
   allDone: { label: "모두 끝", idle: "allDone" },
   skipping: { label: "건너뛰는 중", kind: "tags", status: "running", skipped: 12 },
   skipped: { label: "건너뛴 사진", idle: "trialDone", skipped: 30 },

@@ -47,7 +47,10 @@ pub enum ErrorCode {
     OriginalLeft,
     /// What the app stored about a file or a save is damaged or from another version.
     RecordUnreadable,
+    /// The drive or the network is away. Also where nobody looked closer.
     FolderDisconnected,
+    /// The drive is there and the folder is not.
+    FolderMissing,
     /// The app may not write into the folder.
     FolderReadOnly,
     /// Copies must not land in a folder whose photos the app shows.

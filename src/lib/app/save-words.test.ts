@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { BlockedFile, SaveRun } from "$lib/api";
-import { hintsFor, leftAsIs, notReached, reasonCounts, saveResult } from "./save-words";
+import { hintsFor, leftAsIs, notReached, reasonCounts, saveResult, waitingFor } from "./save-words";
 
 const blocked = (code: BlockedFile["code"], files: number): BlockedFile[] =>
   Array.from({ length: files }, (_, i) => ({ file: null, path: `D:\\${i}.jpg`, code }));
@@ -20,6 +20,7 @@ const run = (change: Partial<SaveRun>): SaveRun => ({
   restoredAt: null,
   restoreSkipped: [],
   restoreWaiting: 0,
+  restoreBlocked: [],
   canRestore: true,
   ...change,
 });
@@ -58,4 +59,20 @@ test("what was not taken back says why", () => {
     "2개는 사진 안의 다른 정보를 잃을 수 있어서 그대로 뒀어요",
     "1개는 쓴 기록을 읽을 수 없어서 그대로 뒀어요",
   ]);
+});
+
+test("only a drive that is away asks for the drive", () => {
+  const lines = waitingFor([
+    ...blocked("fileMissing", 3),
+    ...blocked("folderMissing", 2),
+    ...blocked("folderDisconnected", 1),
+    ...blocked("fileInUse", 1),
+    ...blocked("fileReadOnly", 1),
+  ]);
+  expect(lines).toHaveLength(4);
+  expect(lines[0]).toMatch(/^3개는 파일을 찾을 수 없어요/);
+  expect(lines.filter((line) => line.includes("드라이브"))).toEqual([
+    "1개는 드라이브가 연결되지 않았어요. 연결하면 이어서 되돌릴 수 있어요",
+  ]);
+  expect(lines.some((line) => line.startsWith("2개는 지금 바꿀 수 없었어요"))).toBe(true);
 });

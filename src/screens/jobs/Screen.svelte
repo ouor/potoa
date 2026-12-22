@@ -81,6 +81,9 @@
     await library.loadJobs();
     working = false;
   }
+  const analyzeNew = async () => {
+    if ((await attempt(commands.startNewPhotos())) !== undefined) library.changed(true);
+  };
   const pause = (id: number) => run(() => attempt(commands.pauseJob(id)));
   const resume = (id: number) => run(() => attempt(commands.resumeJob(id, "normal")));
 
@@ -231,6 +234,16 @@
           </div>
           <span class="end">
             <Button variant="primary" disabled={working} onclick={() => run(startFullRun)}>
+              남은 사진 분석하기
+            </Button>
+          </span>
+        {:else if overview.idle === "photosLeft"}
+          <div>
+            <b class="big">아직 분석하지 않은 사진 {photoCount(overview.left)}이 있어요</b>
+            <p class="sub">새로 찾았거나 지난번에 건너뛴 사진이에요</p>
+          </div>
+          <span class="end">
+            <Button variant="primary" disabled={working} onclick={() => run(analyzeNew)}>
               남은 사진 분석하기
             </Button>
           </span>

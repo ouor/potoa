@@ -18,6 +18,7 @@ const job: Job = {
 const at = (change: Partial<Job>): JobsOverview => ({
   jobs: [{ ...job, ...change }],
   idle: "trialDone",
+  left: 0,
   photos: 15012,
   failed: 9,
   skipped: [],
@@ -35,6 +36,11 @@ test("a running job says how far and how long", () => {
   expect(words(at({ secondsLeft: null })).left).toBe("남은 시간은 시험 후 계산");
   expect(words(at({ kind: "save" }))).toMatchObject({ actionLabel: "멈추기" });
   expect(words(at({ kind: "import", total: null, done: 9120 })).progress).toBe("9,120장 찾음");
+});
+
+test("new photos do not look like a trial that just ended", () => {
+  const overview: JobsOverview = { ...at({}), jobs: [], idle: "photosLeft", left: 10 };
+  expect(words(overview)).toMatchObject({ title: "분석할 사진", progress: "10장" });
 });
 
 test("grouping faces has no numbers", () => {
