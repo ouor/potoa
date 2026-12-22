@@ -121,7 +121,7 @@
     if (!other) return;
     merging = [
       { group: { type: "person", id: person }, ...other, cover: other.cover ?? null },
-      { group, name, photos: photos.length, cover: faces[0]?.face ?? null },
+      { group, name, photos: detail?.photos ?? 0, cover: faces[0]?.face ?? null },
     ];
   }
 
@@ -207,7 +207,14 @@
           <Button size="s" variant="ghost" onclick={edit}>이름 바꾸기</Button>
         </div>
       {/if}
-      {#if detail}<p class="sub">사진 {photoCount(photos.length)}</p>{/if}
+      {#if detail}
+        <!-- Photos the user put here by hand may show no face. -->
+        <p class="sub">
+          사진 {photoCount(detail.photos)}{detail.photos > photos.length
+            ? `, 얼굴이 보이는 사진 ${photoCount(photos.length)}`
+            : ""}
+        </p>
+      {/if}
     </div>
     {#if group.type === "person" && detail}
       <Button onclick={find}>사진에서 찾기</Button>

@@ -103,7 +103,10 @@
     const all = await commands.listReviewGroups();
     const others = all.status === "ok" ? all.data.filter((other) => other.list === list) : [];
     const here = groups.map((asked) => asked.value);
-    const tags = byTag(others.filter((other) => !here.includes(other.value)));
+    const tags = byTag(
+      others.filter((other) => !here.includes(other.value)),
+      (id) => library.tag(id),
+    );
     const next = list === "sample" ? tags[0]?.groups : tags[0]?.groups.slice(0, 1);
     photos = [];
     marks = new Map();

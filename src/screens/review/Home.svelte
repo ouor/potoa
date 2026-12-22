@@ -56,7 +56,8 @@
 
   const inList = (name: ReviewList) => groups?.filter((group) => group.list === name) ?? [];
   const sum = (some: ReviewGroup[]) => some.reduce((total, group) => total + group.photos, 0);
-  const tags = $derived(byTag(inList(list)));
+  const tagOf = (id: TagId) => library.tag(id);
+  const tags = $derived(byTag(inList(list), tagOf));
   const rest = $derived(inList("notWorthReviewing"));
   const amount = (value: number) => (value > 0 ? count(value) : undefined);
 
@@ -124,7 +125,7 @@
       {
         value: "sample",
         label: "자동으로 단 것 확인",
-        count: amount(byTag(inList("sample")).length),
+        count: amount(byTag(inList("sample"), tagOf).length),
       },
       { value: "held", label: "보류", count: amount(sum(inList("held"))) },
     ]}
@@ -174,7 +175,7 @@
               {showsRest ? "접기" : "열어 보기"}
             </LinkButton>
           </p>
-          {#if showsRest}{@render questions(byTag(rest))}{/if}
+          {#if showsRest}{@render questions(byTag(rest, tagOf))}{/if}
         {/if}
       {/if}
     </div>
