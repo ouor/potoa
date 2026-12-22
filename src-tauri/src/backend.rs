@@ -24,21 +24,31 @@ use tauri_specta::Event as _;
 
 use crate::{commands::AppEvent, log};
 
+/// The folder that an environment variable names. Release builds ignore all of them, and
+/// `tools/release.ps1` checks that their names are not even in the program.
+fn dev_folder(variable: &str) -> Option<PathBuf> {
+    if cfg!(debug_assertions) {
+        std::env::var_os(variable).map(PathBuf::from)
+    } else {
+        None
+    }
+}
+
 /// `POTOA_DEV_DATA`: another data folder for a second app that runs beside the first one,
-/// for tests. Release builds know it too, so that an installer can be tried on a PC where
-/// the app is in use.
+/// for tests.
 pub fn dev_data() -> Option<PathBuf> {
-    std::env::var_os("POTOA_DEV_DATA").map(PathBuf::from)
+    dev_folder("POTOA_DEV_DATA")
 }
 
 /// Debug builds take the `test` folder of the repository as the first photo folder, without
 /// a dialog. `POTOA_DEV_PHOTOS` names another one.
 pub fn dev_photos() -> Option<PathBuf> {
-    let folder = std::env::var_os("POTOA_DEV_PHOTOS").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).with_file_name("test"),
-        PathBuf::from,
-    );
-    (cfg!(debug_assertions) && folder.is_dir()).then_some(folder)
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    let folder = dev_folder("POTOA_DEV_PHOTOS")
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).with_file_name("test"));
+    folder.is_dir().then_some(folder)
 }
 
 pub struct Folders {
@@ -57,17 +67,14 @@ impl Folders {
     pub fn of(app: &AppHandle) -> tauri::Result<Self> {
         let folders = if cfg!(debug_assertions) {
             let local = Path::new(env!("CARGO_MANIFEST_DIR")).with_file_name(".local");
-            let assets = std::env::var_os("POTOA_DEV_ASSETS").map_or(local.clone(), PathBuf::from);
+            let assets = dev_folder("POTOA_DEV_ASSETS").unwrap_or_else(|| local.clone());
             Self {
                 data: dev_data().unwrap_or_else(|| local.join("dev-data")),
                 bundled: assets.clone(),
                 downloaded: assets,
             }
         } else {
-            let data = match dev_data() {
-                Some(folder) => folder,
-                None => app.path().app_local_data_dir()?,
-            };
+            let data = app.path().app_local_data_dir()?;
             Self {
                 bundled: app.path().resource_dir()?,
                 downloaded: data.clone(),

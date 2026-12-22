@@ -15,7 +15,7 @@ $PSNativeCommandUseErrorActionPreference = $true
 $root = Split-Path $PSScriptRoot
 $files = Join-Path $root 'target/installer-files'
 $bundles = Join-Path $root 'target/release/bundle/nsis'
-$before = $env:POTOA_DEV_ASSETS, $env:CARGO_BUILD_JOBS
+$before = $env:POTOA_DEV_ASSETS, $env:CARGO_BUILD_JOBS, $env:CARGO_ENCODED_RUSTFLAGS
 Push-Location $root
 try {
     if (git status --porcelain) { throw 'commit your changes first: an installer belongs to one commit' }
@@ -49,7 +49,20 @@ try {
     '3. build'
     if (Test-Path $bundles) { Remove-Item $bundles -Recurse -Force }
     $env:CARGO_BUILD_JOBS = $Jobs
+    # Error messages of Rust name source files. Without this they would tell who built it.
+    $cargo = $env:CARGO_HOME ? $env:CARGO_HOME : (Join-Path $HOME '.cargo')
+    $env:CARGO_ENCODED_RUSTFLAGS = @("--remap-path-prefix=$HOME=home", "--remap-path-prefix=$cargo=cargo",
+        "--remap-path-prefix=$root=potoa", '-Clink-arg=/PDBALTPATH:%_PDB%') -join [char]0x1f
     pnpm tauri build --config src-tauri/tauri.release.conf.json
+
+    # Release builds must not listen to POTOA_DEV_*, nor know this PC.
+    $program = [IO.File]::ReadAllBytes((Join-Path $root 'target/release/potoa.exe'))
+    foreach ($encoding in [Text.Encoding]::Latin1, [Text.Encoding]::Unicode) {
+        $text = $encoding.GetString($program)
+        foreach ($word in 'POTOA_DEV', $HOME, $HOME.Replace('\', '/'), $root) {
+            if ($text.Contains($word, [StringComparison]::OrdinalIgnoreCase)) { throw "potoa.exe contains $word" }
+        }
+    }
 
     '4. result'
     $installer = Get-ChildItem $bundles -Filter *.exe
@@ -61,6 +74,6 @@ try {
     "commit   $(git rev-parse HEAD)"
     'signed   no'
 } finally {
-    $env:POTOA_DEV_ASSETS, $env:CARGO_BUILD_JOBS = $before
+    $env:POTOA_DEV_ASSETS, $env:CARGO_BUILD_JOBS, $env:CARGO_ENCODED_RUSTFLAGS = $before
     Pop-Location
 }
