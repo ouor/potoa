@@ -68,19 +68,24 @@ impl PhotoDecoder for Decoder {
         orientation: Orientation,
         long_side: u32,
     ) -> AppResult<RgbImage> {
-        let read = || fs::read(path).map_err(|e| AppError::io(&e));
-        no_panic(|| match format {
-            PhotoFormat::Jpeg => formats::jpeg(&read()?, long_side)?.finish(orientation, long_side),
-            PhotoFormat::Png | PhotoFormat::Webp => {
-                formats::png_or_webp(&read()?)?.finish(orientation, long_side)
-            }
-            PhotoFormat::Heic => self
-                .heic(&read()?, long_side)?
-                .finish(Orientation::NORMAL, long_side),
-            PhotoFormat::Raw => {
-                let preview = self.metadata.raw_preview(path)?;
-                let own = formats::jpeg_orientation(&preview);
-                formats::jpeg(&preview, long_side)?.finish(own.unwrap_or(orientation), long_side)
+        let bytes = match format {
+            PhotoFormat::Raw => self.metadata.raw_preview(path)?,
+            _ => fs::read(path).map_err(|e| AppError::io(&e))?,
+        };
+        no_panic(|| {
+            check_size(size(&bytes, format)?)?;
+            match format {
+                PhotoFormat::Jpeg => formats::jpeg(&bytes, long_side)?.finish(orientation, long_side),
+                PhotoFormat::Png | PhotoFormat::Webp => {
+                    formats::png_or_webp(&bytes)?.finish(orientation, long_side)
+                }
+                PhotoFormat::Heic => self
+                    .heic(&bytes, long_side)?
+                    .finish(Orientation::NORMAL, long_side),
+                PhotoFormat::Raw => {
+                    let own = formats::jpeg_orientation(&bytes);
+                    formats::jpeg(&bytes, long_side)?.finish(own.unwrap_or(orientation), long_side)
+                }
             }
         })
     }
@@ -94,8 +99,47 @@ impl PhotoDecoder for Decoder {
     }
 }
 
+/// Room for every camera and for stitched panoramas: phones make photos of 200 million.
+const MAX_PIXELS: usize = 300_000_000;
+
+/// As the file declares it, without decoding.
+fn size(bytes: &[u8], format: PhotoFormat) -> AppResult<(usize, usize)> {
+    match format {
+        PhotoFormat::Jpeg | PhotoFormat::Raw => formats::jpeg_size(bytes),
+        PhotoFormat::Png | PhotoFormat::Webp => formats::png_or_webp_size(bytes),
+        #[cfg(feature = "heic")]
+        PhotoFormat::Heic => heic::size(bytes),
+        #[cfg(not(feature = "heic"))]
+        PhotoFormat::Heic => Err(AppError::new(ErrorCode::FormatUnsupported, "built without HEIC")),
+    }
+}
+
+/// Decoders ask for the declared size at once. When the memory does not suffice, the
+/// whole app ends, and [`no_panic`] cannot help.
+fn check_size((width, height): (usize, usize)) -> AppResult<()> {
+    match width.checked_mul(height) {
+        Some(pixels) if pixels <= MAX_PIXELS => Ok(()),
+        _ => Err(AppError::new(ErrorCode::FileCorrupt, "too many pixels")),
+    }
+}
+
 /// Decoders are fed whatever is in the user's folders. A bug in one is that file's problem.
 fn no_panic<T>(work: impl FnOnce() -> AppResult<T>) -> AppResult<T> {
     catch_unwind(AssertUnwindSafe(work))
         .unwrap_or_else(|_| Err(AppError::new(ErrorCode::FileCorrupt, "a decoder panicked")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_size;
+
+    #[test]
+    fn big_panoramas_are_photos_and_impossible_sizes_are_not() {
+        for photo in [(16_320, 12_240), (65_000, 4_000), (12_288, 24_000)] {
+            assert!(check_size(photo).is_ok(), "{photo:?}");
+        }
+        for lie in [(60_000, 60_000), (1_000_000, 1_000_000), (usize::MAX, 2)] {
+            assert!(check_size(lie).is_err(), "{lie:?}");
+        }
+    }
 }

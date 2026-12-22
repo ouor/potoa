@@ -143,6 +143,51 @@ fn damaged_files_are_errors_and_never_a_crash() {
     }
 }
 
+/// Decoding these would ask for terabytes, which ends the whole program.
+#[test]
+fn a_file_that_lies_about_its_size_is_damaged() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("a.png");
+    red_and_blue().save(&path).unwrap();
+    let mut png = fs::read(&path).unwrap();
+    png[16..20].copy_from_slice(&1_000_000_u32.to_be_bytes());
+    png[20..24].copy_from_slice(&1_000_000_u32.to_be_bytes());
+    let sum = crc32(&png[12..29]);
+    png[29..33].copy_from_slice(&sum.to_be_bytes());
+    fs::write(&path, png).unwrap();
+
+    let jpeg_path = folder.path().join("a.jpg");
+    red_and_blue().save(&jpeg_path).unwrap();
+    let mut jpeg = fs::read(&jpeg_path).unwrap();
+    let frame = jpeg.windows(2).position(|pair| pair == [0xFF, 0xC0]).unwrap();
+    jpeg[frame + 5..frame + 9].copy_from_slice(&[0xEA, 0x60, 0xEA, 0x60]);
+    fs::write(&jpeg_path, jpeg).unwrap();
+
+    for (path, format) in [
+        (&path, PhotoFormat::Png),
+        (&jpeg_path, PhotoFormat::Jpeg),
+        (&jpeg_path, PhotoFormat::Raw),
+    ] {
+        let error = decoder()
+            .decode(path, format, Orientation::NORMAL, 1024)
+            .err()
+            .unwrap();
+        assert_eq!(
+            (error.code, error.detail.as_str()),
+            (ErrorCode::FileCorrupt, "too many pixels")
+        );
+    }
+}
+
+/// As PNG files need it after a change.
+fn crc32(bytes: &[u8]) -> u32 {
+    !bytes.iter().fold(u32::MAX, |sum, byte| {
+        (0..8).fold(sum ^ u32::from(*byte), |sum, _| {
+            (sum >> 1) ^ (0xEDB8_8320 * (sum & 1))
+        })
+    })
+}
+
 #[test]
 fn small_jpegs_come_out() {
     let image = RgbImage {

@@ -13,14 +13,24 @@ fn corrupt(what: &'static str) -> AppError {
     AppError::new(ErrorCode::FileCorrupt, what)
 }
 
-/// JPEGs can be decoded at a fraction of their size, which is much faster. The result is
-/// at least `long_side` pixels long if the photo is.
-pub fn jpeg(bytes: &[u8], long_side: u32) -> AppResult<Decoded> {
+pub fn jpeg_size(bytes: &[u8]) -> AppResult<(usize, usize)> {
+    let mut decoder = jpeg_decoder(bytes);
+    decoder.decode_headers().map_err(|_| corrupt("jpeg header"))?;
+    decoder.dimensions().ok_or_else(|| corrupt("jpeg size"))
+}
+
+fn jpeg_decoder(bytes: &[u8]) -> JpegDecoder<ZCursor<&[u8]>> {
     let options = DecoderOptions::default()
         .set_max_width(usize::from(u16::MAX))
         .set_max_height(usize::from(u16::MAX))
         .jpeg_set_out_colorspace(ColorSpace::RGB);
-    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(bytes), options);
+    JpegDecoder::new_with_options(ZCursor::new(bytes), options)
+}
+
+/// JPEGs can be decoded at a fraction of their size, which is much faster. The result is
+/// at least `long_side` pixels long if the photo is.
+pub fn jpeg(bytes: &[u8], long_side: u32) -> AppResult<Decoded> {
+    let mut decoder = jpeg_decoder(bytes);
     decoder.decode_headers().map_err(|_| corrupt("jpeg header"))?;
     let scale = [JpegScale::Eighth, JpegScale::Quarter, JpegScale::Half]
         .into_iter()
@@ -63,13 +73,23 @@ pub fn jpeg_orientation(bytes: &[u8]) -> Option<Orientation> {
     Some(Orientation::from_exif(u16::from(turn.to_exif())))
 }
 
+pub fn png_or_webp_size(bytes: &[u8]) -> AppResult<(usize, usize)> {
+    let (width, height) = png_or_webp_reader(bytes)?
+        .into_dimensions()
+        .map_err(|_| corrupt("no image size"))?;
+    Ok((width as usize, height as usize))
+}
+
+fn png_or_webp_reader(bytes: &[u8]) -> AppResult<ImageReader<Cursor<&[u8]>>> {
+    ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|_| corrupt("no format"))
+}
+
 /// PNG and WebP. The first frame of an animation.
 pub fn png_or_webp(bytes: &[u8]) -> AppResult<Decoded> {
     let failed = |_| corrupt("png or webp");
-    let reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|_| corrupt("no format"))?;
-    let mut decoder = reader.into_decoder().map_err(failed)?;
+    let mut decoder = png_or_webp_reader(bytes)?.into_decoder().map_err(failed)?;
     let icc = decoder.icc_profile().unwrap_or_default();
     let image = DynamicImage::from_decoder(decoder).map_err(failed)?;
     let (width, height) = (image.width(), image.height());

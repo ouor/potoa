@@ -2,7 +2,7 @@ use moxcms::ColorProfile;
 use potoa_core::{AppError, AppResult, ErrorCode, ports::RgbImage};
 
 use crate::{
-    HeicDecoder,
+    HeicDecoder, MAX_PIXELS,
     pixels::{Decoded, on_white, profile},
 };
 
@@ -10,15 +10,27 @@ fn failed(what: &'static str) -> AppError {
     AppError::new(ErrorCode::FileCorrupt, what)
 }
 
+/// From whichever decoder understands the file.
+pub fn size(bytes: &[u8]) -> AppResult<(usize, usize)> {
+    if let Ok(info) = heic_decoder::probe(bytes) {
+        return Ok((info.coded_width, info.coded_height));
+    }
+    let info = heif_oxide::read_metadata(bytes).map_err(|_| failed("no image size"))?;
+    Ok((info.width as usize, info.height as usize))
+}
+
 /// First choice: converts the colours itself and can read the small preview alone.
 pub struct HeifOxide;
 
 impl HeicDecoder for HeifOxide {
     fn decode(&self, bytes: &[u8], long_side: u32) -> AppResult<Decoded> {
-        let preview = heif_oxide::decode_thumbnail(bytes, long_side).unwrap_or_default();
+        let mut limits = heif_oxide::Limits::default();
+        limits.max_pixels = MAX_PIXELS;
+        let preview = heif_oxide::decode_thumbnail_with(bytes, long_side, &limits).unwrap_or_default();
         let image = match preview {
             Some(preview) => preview,
-            None => heif_oxide::decode_bytes(bytes).map_err(|_| failed("heif-oxide could not decode"))?,
+            None => heif_oxide::decode_bytes_with(bytes, &limits)
+                .map_err(|_| failed("heif-oxide could not decode"))?,
         };
         Ok(Decoded {
             image: RgbImage {
