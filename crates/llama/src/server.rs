@@ -5,7 +5,7 @@ use std::{
     io::{BufRead, BufReader, Read},
     net::TcpListener,
     path::Path,
-    process::{Command, Stdio},
+    process::Command,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -15,7 +15,7 @@ use std::{
 };
 
 use potoa_core::{AppError, AppResult, ErrorCode, ports::Device};
-use potoa_platform::BoundChild;
+use potoa_platform::{BoundChild, Pipes};
 use serde::{Serialize, de::DeserializeOwned};
 use ureq::Agent;
 
@@ -45,12 +45,14 @@ impl Server {
             .args(["--no-ui", "--offline", "--no-slots"])
             .args(["--cors-origins", "localhost", "--no-cors-credentials"])
             // Not on the command line, which other programs can read.
-            .env("LLAMA_API_KEY", &key)
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped());
-        let mut process = BoundChild::spawn(&mut command).map_err(|e| failed("spawn", &e))?;
+            .env("LLAMA_API_KEY", &key);
+        let pipes = Pipes {
+            stderr: true,
+            ..Pipes::default()
+        };
+        let mut process = BoundChild::spawn(&command, pipes).map_err(|e| failed("spawn", &e))?;
         let out_of_memory = Arc::new(AtomicBool::new(false));
-        if let Some(log) = process.process().stderr.take() {
+        if let Some(log) = process.stderr.take() {
             watch(log, out_of_memory.clone());
         }
         let mut server = Self {
@@ -71,7 +73,7 @@ impl Server {
     fn wait_until_ready(&mut self) -> AppResult<()> {
         let deadline = Instant::now() + START_LIMIT;
         while Instant::now() < deadline {
-            if let Ok(Some(status)) = self.process.process().try_wait() {
+            if let Ok(Some(status)) = self.process.try_wait() {
                 // Its last words can still be on their way through the pipe.
                 thread::sleep(Duration::from_millis(100));
                 return Err(self.failure(format!("the server ended with {:?}", status.code())));
@@ -158,14 +160,15 @@ fn command(program: &Path) -> Command {
 /// Without a device the server would silently use the CPU.
 fn has_gpu(program: &Path) -> AppResult<bool> {
     let mut child = BoundChild::spawn(
-        command(program)
-            .arg("--list-devices")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null()),
+        command(program).arg("--list-devices"),
+        Pipes {
+            stdout: true,
+            ..Pipes::default()
+        },
     )
     .map_err(|e| failed("spawn", &e))?;
     let mut list = String::new();
-    if let Some(mut output) = child.process().stdout.take() {
+    if let Some(mut output) = child.stdout.take() {
         output
             .read_to_string(&mut list)
             .map_err(|e| failed("device list", &e))?;

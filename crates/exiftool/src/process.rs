@@ -1,20 +1,20 @@
 //! One resident `exiftool.exe`: requests in, answers out.
 
 use std::{
-    io::{self, Read, Write},
+    io::{self, PipeWriter, Read, Write},
     path::Path,
-    process::{ChildStdin, Command, Stdio},
+    process::Command,
     sync::mpsc::{Receiver, RecvTimeoutError, channel},
     thread,
     time::{Duration, Instant},
 };
 
 use potoa_core::{AppError, AppResult, ErrorCode};
-use potoa_platform::BoundChild;
+use potoa_platform::{BoundChild, Pipes};
 
 pub struct Process {
     child: BoundChild,
-    input: ChildStdin,
+    input: PipeWriter,
     output: Receiver<Vec<u8>>,
     errors: Receiver<Vec<u8>>,
     requests: u32,
@@ -39,16 +39,17 @@ impl Process {
         let mut child = BoundChild::spawn(
             Command::new(program)
                 // Must come first: without it a config file of the user is run.
-                .args(["-config", "", "-stay_open", "True", "-@", "-"])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped()),
+                .args(["-config", "", "-stay_open", "True", "-@", "-"]),
+            Pipes {
+                stdin: true,
+                stdout: true,
+                stderr: true,
+            },
         )?;
-        let process = child.process();
         let missing = || io::Error::other("no pipe");
-        let input = process.stdin.take().ok_or_else(missing)?;
-        let output = read_all(process.stdout.take().ok_or_else(missing)?);
-        let errors = read_all(process.stderr.take().ok_or_else(missing)?);
+        let input = child.stdin.take().ok_or_else(missing)?;
+        let output = read_all(child.stdout.take().ok_or_else(missing)?);
+        let errors = read_all(child.stderr.take().ok_or_else(missing)?);
         Ok(Self {
             child,
             input,
@@ -84,8 +85,7 @@ impl Process {
     }
 
     pub fn kill(&mut self) {
-        let process = self.child.process();
-        let _ = process.kill().and_then(|()| process.wait());
+        let _ = self.child.kill();
     }
 
     /// Call it after `STOPPED`. A pipe can close a moment before the process is gone.
@@ -94,7 +94,7 @@ impl Process {
         while self.is_running() && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(10));
         }
-        let how = match self.child.process().try_wait() {
+        let how = match self.child.try_wait() {
             Ok(Some(status)) => format!("{status}"),
             Ok(None) => "still running, its pipe closed".to_owned(),
             Err(error) => format!("{:?}", error.kind()),
@@ -109,7 +109,7 @@ impl Process {
     }
 
     pub fn is_running(&mut self) -> bool {
-        matches!(self.child.process().try_wait(), Ok(None))
+        matches!(self.child.try_wait(), Ok(None))
     }
 }
 
