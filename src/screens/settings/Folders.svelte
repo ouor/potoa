@@ -4,7 +4,7 @@
   import Plus from "@lucide/svelte/icons/plus";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import { commands, type Folder as PhotoFolder } from "$lib/api";
-  import { addFolder } from "$lib/app/folders";
+  import { addFolder, unreadableText, UNREADABLE_HELP } from "$lib/app/folders";
   import LoadProblem from "$lib/app/LoadProblem.svelte";
   import { attempt, library } from "$lib/app/library.svelte";
   import { say } from "$lib/app/toasts.svelte";
@@ -62,6 +62,9 @@
             찾을 수 없는 사진 {photoCount(folder.missing)}. 옮겼다면 옮긴 폴더를 추가하세요. 태그는
             남아 있어요
           </p>
+        {/if}
+        {#if unreadableText([folder])}
+          <p class="meta unsure">{unreadableText([folder])}. {UNREADABLE_HELP}</p>
         {/if}
         {#if folder.cloudOnly > 0}
           <p class="meta unsure">

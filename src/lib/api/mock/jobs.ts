@@ -6,6 +6,13 @@ import { scene } from "./scenes";
 let problems: ProblemFile[] = scene.noFolders
   ? []
   : [
+      ...["2016\\여행\\.potoa-7-1.바다.jpg.bak", "2019\\.potoa-7-3.bak"]
+        .filter(() => scene.blocked)
+        .map((name): ProblemFile => ({
+          path: `D:\\가족사진\\${name}`,
+          code: "originalLeft",
+          file: null,
+        })),
       { path: "D:\\가족사진\\2016\\여행\\IMG_0031.JPG", code: "fileCorrupt", file: 1 },
       { path: "D:\\가족사진\\2019\\DSC01188.ARW", code: "fileCorrupt", file: 2 },
       { path: "D:\\가족사진\\2022\\IMG_5520.HEIC", code: "modelFailed", file: 3 },

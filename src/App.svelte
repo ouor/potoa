@@ -9,6 +9,7 @@
   import Sidebar from "$lib/app/Sidebar.svelte";
   import StartQuestions from "$lib/app/StartQuestions.svelte";
   import StatusBar from "$lib/app/StatusBar.svelte";
+  import TooNew from "$lib/app/TooNew.svelte";
   import { Tooltip } from "bits-ui";
   import { onMount, tick, type Component } from "svelte";
   import { Toaster } from "svelte-sonner";
@@ -62,7 +63,7 @@
   }
 
   function keydown(event: KeyboardEvent) {
-    if (event.defaultPrevented) return;
+    if (event.defaultPrevented || settings.tooNew) return;
     const modal = document.querySelector("[role=dialog], [role=alertdialog]");
     if (modal) return;
     if (setup.open && event.key !== "F6") return;
@@ -80,30 +81,34 @@
 
 <svelte:window onkeydown={keydown} />
 
-<Tooltip.Provider delayDuration={500}>
-  <div class="frame" bind:this={frame}>
-    <!-- Below the detail view everything keeps its place, but cannot be reached. -->
-    {#if setup.open}
-      <div class="viewer"><Setup /></div>
-    {:else}
-      <div class="side" data-area inert={!!navigation.viewer}><Sidebar /></div>
-      <main data-area inert={!!navigation.viewer}><Current /></main>
-    {/if}
-    {#if navigation.viewer}
-      {const viewer = $derived(navigation.viewer)}
-      <div class="viewer" data-area>
-        <Detail
-          photos={viewer.photos}
-          index={viewer.index}
-          onmove={(index) => (viewer.index = index)}
-        />
-      </div>
-    {/if}
-    <div class="status" data-area><StatusBar /></div>
-  </div>
-</Tooltip.Provider>
+{#if settings.tooNew}
+  <TooNew />
+{:else}
+  <Tooltip.Provider delayDuration={500}>
+    <div class="frame" bind:this={frame}>
+      <!-- Below the detail view everything keeps its place, but cannot be reached. -->
+      {#if setup.open}
+        <div class="viewer"><Setup /></div>
+      {:else}
+        <div class="side" data-area inert={!!navigation.viewer}><Sidebar /></div>
+        <main data-area inert={!!navigation.viewer}><Current /></main>
+      {/if}
+      {#if navigation.viewer}
+        {const viewer = $derived(navigation.viewer)}
+        <div class="viewer" data-area>
+          <Detail
+            photos={viewer.photos}
+            index={viewer.index}
+            onmove={(index) => (viewer.index = index)}
+          />
+        </div>
+      {/if}
+      <div class="status" data-area><StatusBar /></div>
+    </div>
+  </Tooltip.Provider>
 
-<StartQuestions />
+  <StartQuestions />
+{/if}
 
 <Toaster
   position="bottom-center"

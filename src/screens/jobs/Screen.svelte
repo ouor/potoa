@@ -25,6 +25,7 @@
   import Notice from "$lib/ui/Notice.svelte";
   import ProgressBar from "$lib/ui/ProgressBar.svelte";
   import { onMount } from "svelte";
+  import Originals from "./Originals.svelte";
   import Skipped from "./Skipped.svelte";
   import { skippedText, stagesOf } from "./stages";
 
@@ -106,25 +107,29 @@
     say(byModel ? "다음에 분석할 때 다시 해 볼게요" : "파일을 다시 읽어 볼게요");
     await Promise.all([load(), library.loadJobs()]);
   }
+  const originals = $derived(problems.filter(({ code }) => code === "originalLeft"));
+  const others = $derived(problems.filter(({ code }) => code !== "originalLeft"));
   let editing = $state(false);
 </script>
 
 {#snippet files()}
   <section>
     <div class="line">
-      <h2>문제가 있는 파일 {count(problems.length)}개</h2>
-      {#if problems.length > 3}
+      <h2>문제가 있는 파일 {count(others.length)}개</h2>
+      {#if others.length > 3}
         <span class="end">
-          <Button size="s" onclick={() => retry(problems)}>모두 다시 시도</Button>
+          <Button size="s" onclick={() => retry(others)}>모두 다시 시도</Button>
         </span>
       {/if}
     </div>
-    {#if problems.length === 0}
-      <p class="sub">모든 파일을 읽었어요</p>
+    {#if others.length === 0}
+      <p class="sub">
+        {originals.length > 0 ? "나머지 파일은 모두 읽었어요" : "모든 파일을 읽었어요"}
+      </p>
     {:else}
       <p class="sub">이 파일만 건너뛰고 나머지는 계속해요. 원본 파일은 그대로예요</p>
       <FileList
-        files={problems}
+        files={others}
         title="문제가 있는 파일"
         first={3}
         reason={({ code }) => ERROR_WORDS[code].title}
@@ -209,7 +214,7 @@
           </span>
         {:else}
           <b class="big finished">
-            <Check size={20} strokeWidth={2.25} />사진 {photoCount(overview.photos)} 분석이 끝났어요
+            <Check size={20} strokeWidth={2.25} />사진 분석이 끝났어요
           </b>
         {/if}
       </div>
@@ -229,6 +234,7 @@
       {/if}
       <DisconnectedFolders />
       <Skipped />
+      <Originals files={originals} />
       {#if cloudOnly > 0}
         <Notice
           title="OneDrive에만 있는 사진 {photoCount(cloudOnly)}은 읽지 않았어요"

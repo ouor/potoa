@@ -1,4 +1,4 @@
-import { commands, unwrap, type Settings } from "$lib/api";
+import { commands, unwrap, type AppError, type Settings } from "$lib/api";
 import { sayError } from "./toasts.svelte";
 
 class SettingsStore {
@@ -8,7 +8,9 @@ class SettingsStore {
   damaged = $state(false);
 
   /** Why they could not be read, other than that. */
-  error = $state.raw<unknown>(null);
+  error = $state.raw<AppError | null>(null);
+  /** A newer version of the app made the library: no command works (PRD SET-6). */
+  tooNew = $derived(this.error?.code === "databaseTooNew");
 
   /** What the app has stored. `current` is ahead of it while changes are being saved. */
   #saved: Settings | null = null;

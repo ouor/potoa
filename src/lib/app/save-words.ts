@@ -6,6 +6,7 @@ const REASONS: Partial<Record<ErrorCode, string>> = {
   internal: "알 수 없는 이유로 저장하지 못했어요",
   // Also when taking back, so it does not say "저장".
   formatUnsupported: "사진 안의 다른 정보를 잃을 수 있어 바꾸지 않았어요",
+  fileCorrupt: "파일 일부가 깨져 있어 바꾸지 않았어요",
   folderDisconnected: "드라이브가 연결되지 않았어요",
 };
 export const reasonText = (code: ErrorCode) => REASONS[code] ?? ERROR_WORDS[code].title;
@@ -17,6 +18,9 @@ const HINTS: Partial<Record<ErrorCode, string>> = {
   fileMissing: "옮기거나 이름을 바꾼 파일은 설정의 사진 폴더에서 다시 확인해 주세요",
   fileCloudOnly: "OneDrive에만 있는 파일은 탐색기에서 ‘항상 이 장치에 유지’를 골라 주세요",
   folderDisconnected: "사진이 있는 드라이브를 연결해 주세요",
+  fileTimeout: "드라이브나 네트워크 연결이 느리거나 끊기지 않았는지 확인해 주세요",
+  originalLeft:
+    "‘.potoa-’로 시작하는 파일은 원본이니 지우지 마세요. ‘바다 원본.jpg’처럼 이름을 바꾸면 다시 사진으로 읽어요",
   diskFull: "사진이 있는 드라이브의 공간을 비워 주세요",
 };
 const byCode = (files: BlockedFile[]) => {
@@ -33,6 +37,7 @@ const SHORT: Partial<Record<ErrorCode, string>> = {
   fileMissing: "찾을 수 없음",
   fileCloudOnly: "OneDrive에만 있음",
   fileCorrupt: "깨진 파일",
+  fileTimeout: "여는 데 너무 오래 걸림",
   folderDisconnected: "드라이브 연결 안 됨",
   formatUnsupported: "다른 정보를 잃을 수 있음",
   recordUnreadable: "저장 기록을 읽을 수 없음",

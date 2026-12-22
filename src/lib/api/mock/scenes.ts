@@ -25,6 +25,10 @@ export type LibraryScene = {
   /** The database cannot be read. */
   damaged?: boolean;
   noBackups?: boolean;
+  /** A newer version of the app made the database. */
+  tooNew?: boolean;
+  /** Folders and photos that Windows keeps closed, and originals a lost save left. */
+  blocked?: boolean;
   /** Not chosen yet. */
   noFolders?: boolean;
 };
@@ -53,6 +57,8 @@ export const LIBRARY_SCENES = {
   nofaces: { ...usual, label: "얼굴 없음", faces: "none" },
   broken: { ...usual, label: "불러오기 오류", broken: true },
   unread: { ...usual, label: "폴더와 태그 오류", unread: "library" },
+  toonew: { ...usual, label: "더 새 버전의 사진첩", tooNew: true },
+  blocked: { ...usual, label: "열지 못한 폴더, 남은 원본", blocked: true },
   nosettings: { ...usual, label: "설정 오류", unread: "settings" },
   damaged: { ...usual, label: "앱 정보 손상", damaged: true },
   lost: { ...usual, label: "앱 정보 손상, 백업 없음", damaged: true, noBackups: true },

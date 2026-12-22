@@ -30,6 +30,8 @@ const answers: Partial<Commands> = {
 
 export const mockCommands = new Proxy(answers, {
   get: (known, name: string) => {
+    if (scene.tooNew && !["getAppVersion", "openLogFolder", "quit"].includes(name))
+      return () => fail("databaseTooNew");
     if (
       scene.damaged &&
       ![

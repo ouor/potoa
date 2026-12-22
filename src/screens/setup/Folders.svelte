@@ -5,7 +5,7 @@
   import Plus from "@lucide/svelte/icons/plus";
   import { commands, type DateSource, type FolderId, type ProblemFile } from "$lib/api";
   import { ERROR_WORDS } from "$lib/app/errors";
-  import { addFolder } from "$lib/app/folders";
+  import { addFolder, unreadableText, UNREADABLE_HELP } from "$lib/app/folders";
   import { attempt, followLibrary, library } from "$lib/app/library.svelte";
   import LoadProblem from "$lib/app/LoadProblem.svelte";
   import { setup, showUndated } from "$lib/app/setup.svelte";
@@ -34,6 +34,11 @@
   }
   async function remove(folder: FolderId) {
     if ((await attempt(commands.removeFolder(folder))) !== undefined) library.changed(true);
+  }
+
+  const unreadable = $derived(unreadableText(folders));
+  async function checkAgain() {
+    if ((await attempt(commands.rescan())) !== undefined) await library.loadJobs();
   }
 
   // Files that are not photos
@@ -78,6 +83,16 @@
   };
 </script>
 
+{#snippet unreadableNotice()}
+  {#if unreadable}
+    <Notice tone="unsure" title={unreadable} text={UNREADABLE_HELP}>
+      {#snippet actions()}
+        <Button size="s" onclick={checkAgain}>다시 확인</Button>
+      {/snippet}
+    </Notice>
+  {/if}
+{/snippet}
+
 {#snippet skippedLine()}
   {#if skippedText}
     <p class="meta">
@@ -116,6 +131,7 @@
       {/if}
     </tbody>
   </table>
+  {@render unreadableNotice()}
   <div class="small">
     <p class="meta">위치가 있는 사진 {photoCount(summary.withPlace)}</p>
     {@render skippedLine()}
@@ -204,13 +220,14 @@
       </Button>
     </div>
   {/if}
+  {#if !reading}{@render unreadableNotice()}{/if}
   {#if cloudOnly > 0}
     <Notice
       title="OneDrive에만 있는 사진 {photoCount(cloudOnly)}은 읽지 않았어요"
       text="탐색기에서 ‘항상 이 장치에 유지’를 고른 뒤 폴더를 다시 확인하세요"
     >
       {#snippet actions()}
-        <Button size="s" onclick={() => attempt(commands.rescan())}>다시 확인</Button>
+        <Button size="s" onclick={checkAgain}>다시 확인</Button>
       {/snippet}
     </Notice>
   {/if}

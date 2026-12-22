@@ -50,7 +50,7 @@ export function jobWords(overview: JobsOverview): JobWords {
           look: "running",
         };
       case "allDone":
-        return { ...done, title: `사진 ${photoCount(overview.photos)} 분석 끝남` };
+        return { ...done, title: "사진 분석 끝남" };
     }
   }
 

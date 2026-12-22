@@ -13,8 +13,8 @@ const known: Folder[] = [
     photos: Math.round(photos.length * 0.9),
     missing: 0,
     cloudOnly: scene.disconnected ? 86 : 0,
-    unreadableFolders: 0,
-    unreadableFiles: 0,
+    unreadableFolders: scene.blocked ? 2 : 0,
+    unreadableFiles: scene.blocked ? 3 : 0,
     skipped: [
       { extension: "mp4", files: 12 },
       { extension: "pdf", files: 3 },

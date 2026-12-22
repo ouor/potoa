@@ -41,13 +41,16 @@ export const ERROR_WORDS: Record<ErrorCode, Words> = {
     title: "OneDrive에만 있는 사진이에요",
     help: "탐색기에서 ‘항상 이 장치에 유지’를 고른 뒤 폴더를 다시 확인하세요",
   },
-  fileCorrupt: { title: "파일이 깨져 열 수 없어요" },
+  fileCorrupt: { title: "파일 일부가 깨져 있어 분석하지 않았어요" },
   fileChanged: { title: "다른 프로그램이 바꾼 파일이에요" },
-  fileTimeout: { title: "파일을 읽는 데 너무 오래 걸렸어요", help: "다음 확인 때 다시 읽어요" },
+  fileTimeout: {
+    title: "파일을 여는 데 너무 오래 걸렸어요",
+    help: "드라이브나 네트워크 연결을 확인하고 다시 시도하세요",
+  },
   formatUnsupported: { title: "아직 볼 수 없는 형식이에요" },
   originalLeft: {
-    title: "저장하다 만 원본이 따로 남아 있어요",
-    help: "두 파일을 비교하고 필요한 것을 남겨 주세요",
+    title: "지우지 마세요. 다른 이름으로 남은 원본이에요",
+    help: "같은 폴더의 사진과 비교해 보고 이름을 바꾸면 다시 사진으로 읽어요",
   },
   recordUnreadable: { title: "저장 기록을 읽을 수 없어요", help: "파일은 바꾸지 않았어요" },
   folderDisconnected: {
@@ -56,8 +59,8 @@ export const ERROR_WORDS: Record<ErrorCode, Words> = {
   },
   databaseDamaged: { title: "앱 정보가 손상됐어요", help: "사진은 그대로예요" },
   databaseTooNew: {
-    title: "더 새로운 버전에서 쓰던 앱 정보예요",
-    help: "앱을 최신 버전으로 업데이트해 주세요. 사진과 앱 정보는 그대로예요",
+    title: "더 새 버전으로 만든 사진첩이에요",
+    help: "앱을 최신 버전으로 업데이트해 주세요. 사진 파일과 사진첩은 그대로예요",
   },
   cancelled: { title: "취소했어요" },
 };
