@@ -242,6 +242,33 @@ fn saves_add_only_our_words_and_are_taken_back_one_by_one() {
     assert_eq!(library.states(), [FileSaveState::Saved; 3]);
     library.answer(902);
     assert_eq!(library.states(), [FileSaveState::ChangedSince; 3]);
+    let preview = library
+        .engine
+        .preview_save(SaveTarget::AllChanges, NOTHING)
+        .unwrap();
+    let count = |keyword: &str, files| KeywordCount {
+        keyword: keyword.to_owned(),
+        files,
+    };
+    let removed = RemovedKeyword {
+        keyword: "바다".to_owned(),
+        files: 3,
+        replaced_by: vec![count("산", 3)],
+    };
+    assert_eq!(preview.removed, [removed]);
+    // Only photo 2 was answered by a person. The others lose the word without a new one.
+    let human_only = SaveOptions {
+        human_only: true,
+        ..NOTHING
+    };
+    let preview = library
+        .engine
+        .preview_save(SaveTarget::AllChanges, human_only)
+        .unwrap();
+    assert_eq!(
+        (preview.removed[0].files, &*preview.removed[0].replaced_by),
+        (3, &[count("산", 1)][..])
+    );
     let google = SaveOptions {
         google_description: true,
         ..NOTHING
@@ -255,6 +282,7 @@ fn saves_add_only_our_words_and_are_taken_back_one_by_one() {
     assert!(library.run(second).can_restore && !library.run(first).can_restore);
     library.work(JobKind::Restore, second);
     assert_eq!(library.run(second).status, SaveStatus::Restored);
+    assert!(library.run(second).restored_at.is_some() && library.run(first).restored_at.is_none());
     assert!(library.run(first).can_restore);
     assert!(JPEGS.map(state) == after_first);
     assert_eq!(
@@ -327,6 +355,7 @@ fn files_that_cannot_be_written_are_reported_and_tried_again() {
         .preview_save(SaveTarget::AllChanges, NOTHING)
         .unwrap();
     let blocked = BlockedFile {
+        file: Some(FileId(1)),
         path: read_only.to_str().unwrap().to_owned(),
         code: ErrorCode::FileReadOnly,
     };

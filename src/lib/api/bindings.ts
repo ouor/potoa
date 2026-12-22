@@ -197,6 +197,8 @@ export type Backup = {
 };
 
 export type BlockedFile = {
+	/**  To show it in Explorer, like that of a `ProblemFile`. Always set. */
+	file?: FileId | null,
 	path: string,
 	code: ErrorCode,
 };
@@ -566,6 +568,16 @@ export type Relaxation = {
 	photos: number,
 };
 
+export type RemovedKeyword = {
+	keyword: string,
+	files: number,
+	/**
+	 *  What the same tag writes into these files instead. Files without anything instead
+	 *  are not in it: the tag no longer fits, is off, or was left out by the options.
+	 */
+	replacedBy: KeywordCount[],
+};
+
 /**  How to go on after the app paused by itself (PRD EX-14, 15). */
 export type ResumeMode = "normal" | "withoutGpu";
 
@@ -626,7 +638,7 @@ export type SavePreview = {
 	photos: number,
 	files: number,
 	added: KeywordCount[],
-	removed: KeywordCount[],
+	removed: RemovedKeyword[],
 	blocked: BlockedFile[],
 	/**  Photos with tags that are left out because they are not certain. */
 	unsure: number,
@@ -651,6 +663,8 @@ export type SaveRun = {
 	/**  JPEGs whose description is too long for IPTC, so that only XMP has the new one. */
 	longDescriptions: number,
 	restored: number,
+	/**  UTC milliseconds. Only with the status `Restored`. */
+	restoredAt?: number | null,
 	/**  Changed by another program, so left as they are. */
 	restoreSkipped: BlockedFile[],
 	/**  Not reachable yet; `restore_save` tries them again. */

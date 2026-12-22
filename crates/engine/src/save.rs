@@ -10,7 +10,7 @@ use std::{
 
 use potoa_core::{
     AppError, AppResult, ErrorCode,
-    ids::{JobId, PhotoId, SavePreviewId, SaveRunId},
+    ids::{FileId, JobId, PhotoId, SavePreviewId, SaveRunId},
     save::SaveOptions,
     search::SearchQuery,
 };
@@ -39,7 +39,7 @@ pub struct SavePreview {
     pub photos: u32,
     pub files: u32,
     pub added: Vec<KeywordCount>,
-    pub removed: Vec<KeywordCount>,
+    pub removed: Vec<RemovedKeyword>,
     pub blocked: Vec<BlockedFile>,
     /// Photos with tags that are left out because they are not certain.
     pub unsure: u32,
@@ -56,7 +56,19 @@ pub struct KeywordCount {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct RemovedKeyword {
+    pub keyword: String,
+    pub files: u32,
+    /// What the same tag writes into these files instead. Files without anything instead
+    /// are not in it: the tag no longer fits, is off, or was left out by the options.
+    pub replaced_by: Vec<KeywordCount>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct BlockedFile {
+    /// To show it in Explorer, like that of a `ProblemFile`. Always set.
+    pub file: Option<FileId>,
     pub path: String,
     pub code: ErrorCode,
 }
@@ -79,6 +91,9 @@ pub struct SaveRun {
     /// JPEGs whose description is too long for IPTC, so that only XMP has the new one.
     pub long_descriptions: u32,
     pub restored: u32,
+    /// UTC milliseconds. Only with the status `Restored`.
+    #[specta(type = Option<Number>)]
+    pub restored_at: Option<i64>,
     /// Changed by another program, so left as they are.
     pub restore_skipped: Vec<BlockedFile>,
     /// Not reachable yet; `restore_save` tries them again.
@@ -136,7 +151,7 @@ impl Engine {
             photos: photos.len() as u32,
             files: plan.files.len() as u32,
             added: count_keywords(plan.files.iter().flat_map(|file| &file.added)),
-            removed: count_keywords(plan.files.iter().flat_map(|file| &file.removed)),
+            removed: self.explain_removed(&plan)?,
             blocked: plan.blocked.clone(),
             unsure: plan.left_out.unsure,
             not_analyzed: plan.left_out.not_analyzed,
@@ -250,6 +265,29 @@ impl Engine {
         Ok(())
     }
 
+    fn explain_removed(&self, plan: &Plan) -> AppResult<Vec<RemovedKeyword>> {
+        let mut replaced: BTreeMap<&String, Vec<String>> = BTreeMap::new();
+        self.context.store.read(|db| {
+            for file in &plan.files {
+                for word in &file.removed {
+                    let instead = rows::values_instead(db, file.photo, word)?;
+                    let written = instead
+                        .into_iter()
+                        .filter(|word| file.after.wanted.contains(word));
+                    replaced.entry(word).or_default().extend(written);
+                }
+            }
+            Ok(())
+        })?;
+        let removed = count_keywords(plan.files.iter().flat_map(|file| &file.removed));
+        let explain = |removed: KeywordCount| RemovedKeyword {
+            replaced_by: count_keywords(replaced.get(&removed.keyword).into_iter().flatten()),
+            keyword: removed.keyword,
+            files: removed.files,
+        };
+        Ok(removed.into_iter().map(explain).collect())
+    }
+
     fn runs(&self) -> AppResult<Vec<RunRow>> {
         Ok(self.context.store.write(|db| {
             rows::end_cancelled(db)?;
@@ -288,6 +326,7 @@ fn describe(run: RunRow, can_restore: bool) -> AppResult<SaveRun> {
         let fitting = run.problems.iter().filter(|problem| wanted(problem.step));
         fitting
             .map(|problem| BlockedFile {
+                file: Some(problem.file),
                 path: problem.path.clone(),
                 code: problem.code,
             })
@@ -312,6 +351,7 @@ fn describe(run: RunRow, can_restore: bool) -> AppResult<SaveRun> {
         failed: problems(|step| matches!(step, Step::Failed | Step::Replacing)),
         long_descriptions: run.captions_too_long,
         restored: run.restored,
+        restored_at: run.ended_at.filter(|_| run.status == RunStatus::Restored),
         restore_skipped: problems(|step| step == Step::RestoreSkipped),
         restore_waiting: match run.status {
             RunStatus::Restoring | RunStatus::RestoreInterrupted | RunStatus::Restored => run.in_effect,

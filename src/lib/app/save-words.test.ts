@@ -3,7 +3,7 @@ import type { BlockedFile, SaveRun } from "$lib/api";
 import { hintsFor, notReached, reasonCounts, saveResult } from "./save-words";
 
 const blocked = (code: BlockedFile["code"], files: number): BlockedFile[] =>
-  Array.from({ length: files }, (_, i) => ({ path: `D:\\${i}.jpg`, code }));
+  Array.from({ length: files }, (_, i) => ({ file: null, path: `D:\\${i}.jpg`, code }));
 const run = (change: Partial<SaveRun>): SaveRun => ({
   id: 1,
   startedAt: 0,
@@ -14,7 +14,9 @@ const run = (change: Partial<SaveRun>): SaveRun => ({
   saved: 100,
   skipped: [],
   failed: [],
+  longDescriptions: 0,
   restored: 0,
+  restoredAt: null,
   restoreSkipped: [],
   restoreWaiting: 0,
   canRestore: true,

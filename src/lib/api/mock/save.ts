@@ -93,7 +93,7 @@ function preview(target: SaveTarget, options: SaveOptions) {
     if (added.length + removed.length === 0) continue;
     const code = problemOf(photo);
     if (code) {
-      blocked.push({ path: pathOf(photo), code });
+      blocked.push({ file: null, path: pathOf(photo), code });
       continue;
     }
     ready.push(photo);
@@ -110,7 +110,7 @@ function preview(target: SaveTarget, options: SaveOptions) {
     photos: ready.length,
     files: fileCount(ready),
     added: countWords(lists.added),
-    removed: countWords(lists.removed),
+    removed: countWords(lists.removed).map((word) => ({ ...word, replacedBy: [] })),
     blocked,
     unsure: having("unsure"),
     notAnalyzed: having("notAnalyzed"),
@@ -132,7 +132,9 @@ function newRun(startedAt: number, target: SaveTarget, planned: number, change: 
     saved: planned,
     skipped: [],
     failed: [],
+    longDescriptions: 0,
     restored: 0,
+    restoredAt: null,
     restoreSkipped: [],
     restoreWaiting: 0,
     canRestore: false,
@@ -141,7 +143,7 @@ function newRun(startedAt: number, target: SaveTarget, planned: number, change: 
   return run;
 }
 const files = (paths: string[], code: ErrorCode): BlockedFile[] =>
-  paths.map((path) => ({ path, code }));
+  paths.map((path) => ({ file: null, path, code }));
 
 let runs: SaveRun[] = [];
 /** To take the words back out. */
@@ -164,6 +166,7 @@ if (saveScene !== "first" && !scene.noFolders) {
       options: { ...plain, includePeople: true },
       status: "restored",
       restored: 33,
+      restoredAt: now - 99 * HOUR,
       restoreSkipped: files(["D:\\가족사진\\2019\\IMG_2201.JPG"], "fileChanged").concat(
         files(["D:\\가족사진\\2019\\DSC01188.xmp"], "fileChanged"),
       ),
@@ -192,6 +195,7 @@ function follow(run: SaveRun, restores: boolean, already: number) {
   const end = (done: number) => {
     if (restores) {
       run.status = "restored";
+      run.restoredAt = Date.now();
       run.restoreSkipped = files(["D:\\가족사진\\2025\\생일\\IMG_8812.HEIC"], "fileChanged");
       run.restored = Math.max(0, run.saved - run.restoreSkipped.length);
       run.restoreWaiting = 0;

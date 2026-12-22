@@ -72,6 +72,7 @@ pub(super) fn make(context: &Context, target: &SaveTarget, options: SaveOptions)
             Ok(planned) => result.files.extend(planned),
             Err(error) if error.code == ErrorCode::ModelMissing => return Err(error),
             Err(error) => result.blocked.push(BlockedFile {
+                file: Some(file.id),
                 path: file.path,
                 code: error.code,
             }),

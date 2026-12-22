@@ -50,6 +50,19 @@ pub fn wanted_words(
     Ok(words)
 }
 
+/// What the tags with the value `word` say about the photo now, for example "바다" where
+/// "산" was corrected.
+pub fn values_instead(db: &Transaction<'_>, photo: PhotoId, word: &str) -> StoreResult<BTreeSet<String>> {
+    let mut statement = db.prepare_cached(
+        "SELECT now.keyword FROM tag_value old
+             JOIN photo_tag s ON s.tag_id = old.tag_id AND s.photo_id = ?1 AND s.state IN ('human', 'auto')
+             JOIN tag_value now ON now.id = s.value_id
+         WHERE old.keyword = ?2 AND now.keyword IS NOT NULL AND now.keyword <> ?2",
+    )?;
+    let words = statement.query_map(params![photo.0, word], |row| row.get(0))?;
+    Ok(words.collect::<Result<_, _>>()?)
+}
+
 /// A file of a photo, as the last scan or save left it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavableFile {
@@ -482,6 +495,8 @@ pub fn last_saves(
 pub struct RunRow {
     pub id: SaveRunId,
     pub started_at: i64,
+    /// When the status became `Done` or `Restored`.
+    pub ended_at: Option<i64>,
     pub options: SaveOptions,
     pub target: String,
     pub status: RunStatus,
@@ -497,6 +512,7 @@ pub struct RunRow {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Problem {
+    pub file: FileId,
     pub path: String,
     pub step: Step,
     pub code: ErrorCode,
@@ -509,12 +525,13 @@ pub fn runs(db: &Transaction<'_>) -> StoreResult<Vec<RunRow>> {
              total(i.step IN ('saved', 'restoring', 'restored', 'restore_skipped')
                  OR i.step = 'skipped' AND i.code IS NULL),
              total(i.step = 'restored'), total(i.step IN ('saved', 'restoring')),
-             total(i.step = 'saved' AND json_extract(i.after, '$.caption_too_long'))
+             total(i.step = 'saved' AND json_extract(i.after, '$.caption_too_long')),
+             r.ended_at
          FROM save_run r LEFT JOIN save_item i ON i.run_id = r.id
          GROUP BY r.id ORDER BY r.id DESC",
     )?;
     let mut problems = db.prepare(
-        "SELECT target_path, step, code FROM save_item
+        "SELECT target_path, step, code, file_id FROM save_item
          WHERE run_id = ?1 AND code IS NOT NULL ORDER BY target_path",
     )?;
     let rows = statement.query_and_then([], |row| -> StoreResult<RunRow> {
@@ -522,6 +539,7 @@ pub fn runs(db: &Transaction<'_>) -> StoreResult<Vec<RunRow>> {
         let count = |column| row.get::<_, f64>(column).map(|count| count as u32);
         let problems = problems.query_map([id.0], |row| {
             Ok(Problem {
+                file: FileId(row.get(3)?),
                 path: row.get(0)?,
                 step: row.get::<_, Db<Step>>(1)?.0,
                 code: ErrorCode::from_name(&row.get::<_, String>(2)?).unwrap_or(ErrorCode::Internal),
@@ -530,6 +548,7 @@ pub fn runs(db: &Transaction<'_>) -> StoreResult<Vec<RunRow>> {
         Ok(RunRow {
             id,
             started_at: row.get(1)?,
+            ended_at: row.get(10)?,
             options: serde_json::from_str(&row.get::<_, String>(2)?)?,
             target: row.get(3)?,
             status: row.get::<_, Db<_>>(4)?.0,
