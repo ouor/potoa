@@ -82,7 +82,10 @@ export const commands = {
 	getSettings: (options?: InvokeOptions) => typedError<Settings, AppError>(__TAURI_INVOKE("get_settings", undefined, options)),
 	updateSettings: (settings: Settings, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("update_settings", { settings }, options)),
 	listLicenses: (options?: InvokeOptions) => typedError<License[], AppError>(__TAURI_INVOKE("list_licenses", undefined, options)),
-	/** Opens the folder dialog and adds the folder. `None`: the user cancelled. */
+	/**
+	 * Opens the folder dialog and adds the folder. `None`: the user cancelled. A debug build
+	 * first adds the test photos without asking, see [`dev_photos`].
+	 */
 	chooseFolder: (options?: InvokeOptions) => typedError<FolderId | null, AppError>(__TAURI_INVOKE("choose_folder", undefined, options)),
 	/** Opens the file dialog and registers a model file the user already has. */
 	chooseModelFile: (options?: InvokeOptions) => typedError<AssetId | null, AppError>(__TAURI_INVOKE("choose_model_file", undefined, options)),
