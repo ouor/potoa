@@ -114,7 +114,7 @@
     {@render skippedLine()}
     <p class="meta">
       폴더 {count(folders.length)}개에서 읽었어요
-      <LinkButton onclick={() => (changing = true)}>폴더 보기·추가</LinkButton>
+      <LinkButton onclick={() => (changing = true)}>폴더 추가하거나 빼기</LinkButton>
     </p>
   </div>
   <div>
@@ -196,10 +196,7 @@
   {/if}
   <div class="note">
     <Lock size={18} strokeWidth={1.75} />
-    <div>
-      <b>사진은 이 PC 밖으로 나가지 않아요</b>
-      <div class="sub">인터넷은 다음 단계에서 분석 프로그램을 받을 때만 써요</div>
-    </div>
+    <b>사진은 이 PC 밖으로 나가지 않아요</b>
   </div>
   {#if folders.length > 0}
     {@render skippedLine()}

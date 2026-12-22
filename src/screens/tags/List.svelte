@@ -4,6 +4,7 @@
   import Plus from "@lucide/svelte/icons/plus";
   import { commands, type Tag } from "$lib/api";
   import { attempt, library } from "$lib/app/library.svelte";
+  import { settings } from "$lib/app/settings.svelte";
   import { say } from "$lib/app/toasts.svelte";
   import { trial } from "$lib/app/trial.svelte";
   import { count, josa, photoCount, valuesText } from "$lib/text";
@@ -66,7 +67,8 @@
     if (await trial.start(tag.id)) tagsView.openTrial(tag.id);
   }
   function resume(tag: Tag) {
-    if (trial.has(tag.id)) return tagsView.openTrial(tag.id);
+    const isGoingOn = maker.id === tag.id;
+    if (!isGoingOn && trial.has(tag.id)) return tagsView.openTrial(tag.id);
     maker.resume(tag);
     tagsView.openNew();
   }
@@ -92,6 +94,36 @@
     if (tag.alwaysOn) return "다른 태그의 바탕이라 끌 수 없어요";
     return tag.builtin ? valuesText(tag) : "내가 만든 태그";
   };
+  /** A trial that is running, or whose result was not applied: it goes on above the list. */
+  const open = $derived.by(() => {
+    const { overview, job } = trial;
+    if (job) {
+      // The trial of a tag that is being made has its own line.
+      if (drafts.some((tag) => tag.id === maker.id)) return null;
+      const title = `${photoCount(trial.size)}으로 시험하고 있어요`;
+      return { title, text: "", button: "진행 보기", tag: null };
+    }
+    if (!overview?.finished) return null;
+    const analysis = library.jobs?.jobs.some((each) => each.kind === "tags");
+    // Photos added later are analysed from the photos screen; this is about the first time.
+    if (settings.current?.setupStep && overview.remaining > 0 && !analysis)
+      return {
+        title: `${photoCount(trial.size)} 시험이 끝났어요`,
+        text: `결과를 보고 남은 ${photoCount(overview.remaining)}에 적용하세요`,
+        button: "시험 결과 보기",
+        tag: null,
+      };
+    const waiting = tags.find(
+      (tag) => isSeparate(tag) && tag.applied === "later" && trial.has(tag.id),
+    );
+    if (!waiting) return null;
+    return {
+      title: waiting.name,
+      text: "시험이 끝났어요. 아직 시험한 사진에만 달려 있어요",
+      button: "시험 결과 보기",
+      tag: waiting.id,
+    };
+  });
   const hasTrial = $derived((trial.overview?.tags.length ?? 0) > 0 || trial.running);
 </script>
 
@@ -103,7 +135,7 @@
         켠 태그로 사진을 찾을 수 있어요. 기본 태그는 꺼 둬도 함께 분석하니 켜면 바로 쓸 수 있어요
       </p>
     </div>
-    {#if hasTrial}
+    {#if hasTrial && !open}
       <Button variant="ghost" onclick={() => leave(() => tagsView.openTrial(null))}>
         시험 결과 보기
       </Button>
@@ -112,6 +144,17 @@
   </header>
   <div class="split">
     <ul aria-label="태그 목록">
+      {#if open}
+        <li class="draft">
+          <div class="name">
+            <b>{open.title}</b>
+            {#if open.text}<span class="meta">{open.text}</span>{/if}
+          </div>
+          <Button size="s" onclick={() => leave(() => tagsView.openTrial(open.tag))}>
+            {open.button}
+          </Button>
+        </li>
+      {/if}
       {#if maker.unsaved}
         <li class="draft">
           <div class="name">

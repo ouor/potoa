@@ -64,6 +64,11 @@
   </Button>
   <Button variant="ghost" size="l" onclick={() => setup.go("models")}>이전</Button>
 </div>
+{#if !trial.overview?.finished && !trial.running}
+  <p class="meta">
+    모든 사진을 분석하기 전에 {photoCount(trial.size)}만 먼저 해 보고, AI가 맞게 했는지 확인해요
+  </p>
+{/if}
 
 <style>
   ul {

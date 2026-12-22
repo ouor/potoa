@@ -210,7 +210,7 @@
     </div>
     <div class="note">
       <Lock size={18} strokeWidth={1.75} />
-      <div>받을 때만 인터넷을 써요. 사진이나 사진 정보는 보내지 않아요</div>
+      <div>사진은 이 PC 밖으로 나가지 않아요</div>
     </div>
     <div>
       <div class="buttons">

@@ -71,7 +71,7 @@
     if (modal) return;
     if (setup.open && event.key !== "F6") return;
     const menu = event.ctrlKey && /^Digit([1-6])$/.exec(event.code)?.[1];
-    if (menu) navigation.open(MENUS[Number(menu) - 1] ?? "photos");
+    if (menu) navigation.openMenu(MENUS[Number(menu) - 1] ?? "photos");
     else if (event.ctrlKey && event.code === "KeyF") void findPhotos();
     else if (event.key === "F6") nextArea(event.shiftKey ? -1 : 1);
     else if (isTyping(event)) return;

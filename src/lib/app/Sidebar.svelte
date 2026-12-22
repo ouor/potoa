@@ -28,7 +28,7 @@
       class={{ last: menu === "settings" }}
       aria-current={navigation.screen === menu ? "page" : undefined}
       aria-label={todo ? `${label}, ${count(todo)}${unit}` : label}
-      onclick={() => navigation.open(menu)}
+      onclick={() => navigation.openMenu(menu)}
     >
       <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
       <span>{label}</span>

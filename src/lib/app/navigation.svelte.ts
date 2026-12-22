@@ -28,16 +28,25 @@ class Navigation {
   /** Set by a screen with unfinished work: asks the user and calls `go` to leave anyway. */
   asksBeforeLeaving: ((go: () => void) => void) | null = null;
 
-  open(screen: Screen) {
-    if (this.asksBeforeLeaving && screen !== this.screen) {
-      return this.asksBeforeLeaving(() => this.#show(screen));
-    }
-    this.#show(screen);
+  /** The menu leads to the start of a screen. The screen takes this once. */
+  toStart = $state(false);
+  openMenu(menu: Menu) {
+    this.open(menu, true);
+  }
+
+  open(screen: Screen, toStart = false) {
+    const go = () => {
+      this.#show(screen);
+      this.toStart = toStart;
+    };
+    if (this.asksBeforeLeaving && screen !== this.screen) this.asksBeforeLeaving(go);
+    else go();
   }
 
   #show(screen: Screen) {
-    this.asksBeforeLeaving = null;
     this.viewer = null;
+    if (screen === this.screen) return;
+    this.asksBeforeLeaving = null;
     if (this.screen !== "jobs") this.#before = this.screen;
     this.screen = screen;
   }

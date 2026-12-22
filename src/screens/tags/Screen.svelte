@@ -11,8 +11,10 @@
   /** Tags: the list (S4), making one (S5) and the result of the trial (S6). */
   // Another screen may have asked for a tag, or for a new one with a text.
   $effect(() => {
-    const { tag, newTag } = navigation;
+    const { tag, newTag, toStart } = navigation;
     untrack(() => {
+      if (toStart && tagsView.current !== "list") tagsView.leave(() => tagsView.openList());
+      navigation.toStart = false;
       if (tag !== null) tagsView.openList(tag);
       if (newTag !== null) {
         maker.begin(newTag);

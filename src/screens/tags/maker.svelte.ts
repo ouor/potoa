@@ -45,6 +45,8 @@ class Maker {
   answers = $state.raw<GuessAnswer[]>([]);
   revision = $state.raw<TagDefinition | null>(null);
   #asked = false;
+  /** The definition the tag had, to notice changes made elsewhere. */
+  #stored = "";
 
   tag = $derived(this.id === null ? undefined : library.tag(this.id));
   /** Written, but not in the library yet. */
@@ -92,7 +94,11 @@ class Maker {
 
   /** A stored tag that was not tried, or one to change. */
   resume(tag: Tag) {
+    const stored = JSON.stringify(definitionOf(tag));
+    // The menu may have led away from it in the middle.
+    if (this.id === tag.id && this.step !== "request" && this.#stored === stored) return;
     this.#clear();
+    this.#stored = stored;
     this.id = tag.id;
     this.existing = !tag.draft;
     this.definition = definitionOf(tag);
@@ -169,6 +175,7 @@ class Maker {
     }
     this.definition = definition;
     this.id = answer.data.id;
+    this.#stored = JSON.stringify(definitionOf(answer.data));
     library.changed(true);
     if (this.existing && isSame) {
       this.busy = false;

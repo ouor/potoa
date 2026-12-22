@@ -146,6 +146,12 @@
     margin: calc(-1 * var(--sp-1));
   }
 
+  /* Without room at the sides, or it could be scrolled sideways. */
+  .scroll .grid {
+    margin-inline: 0;
+    padding-inline: 0;
+  }
+
   .large {
     position: fixed;
     inset: 0;
