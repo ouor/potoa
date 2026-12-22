@@ -683,6 +683,7 @@
 
   .confirm {
     display: flex;
+    gap: var(--sp-1);
   }
 
   .more {

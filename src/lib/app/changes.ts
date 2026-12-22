@@ -12,6 +12,8 @@ export async function change(
 ): Promise<boolean> {
   const done = await attempt(outcome);
   if (!done) return false;
+  // Everything was like that already: nothing to say or take back.
+  if (done.count === 0) return true;
   library.changed(true);
   say(text(done), { label: "취소", run: () => void undo() });
   return true;

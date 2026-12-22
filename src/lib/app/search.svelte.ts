@@ -44,7 +44,10 @@ class Search {
     if (!this.active) this.#browseScroll = this.scroll;
     this.query = query;
     this.scroll = this.active ? 0 : this.#browseScroll;
-    await Promise.all([this.#load(true), this.#loadNames()]);
+    const known =
+      query.people.every((id) => this.people.has(id)) &&
+      query.places.every((id) => this.places.has(id));
+    await Promise.all([this.#load(true), known || this.#loadNames()]);
   }
 
   async add(target: SuggestionTarget, label: string) {
@@ -54,8 +57,11 @@ class Search {
   }
 
   /** After a change in the library. Only `own` changes may move what is on screen. */
-  reload(own: boolean) {
-    return this.#load(own);
+  async reload(own: boolean) {
+    const { query } = this;
+    if (this.active) await this.#loadNames();
+    // Without a condition that is gone these are other photos.
+    await this.#load(own || query !== this.query);
   }
 
   showWaiting() {
@@ -85,15 +91,26 @@ class Search {
     }
   }
 
+  /** Names of the conditions, which may have changed. Drops conditions that are gone. */
   async #loadNames() {
-    const known =
-      this.query.people.every((id) => this.people.has(id)) &&
-      this.query.places.every((id) => this.places.has(id));
-    if (known) return;
-    const labels = await commands.describeQuery(this.query);
+    const { query } = this;
+    const labels = await commands.describeQuery(query);
     if (labels.status === "error") return;
-    this.people = new Map([...this.people, ...labels.data.people]);
-    this.places = new Map([...this.places, ...labels.data.places]);
+    const { people, values, places } = labels.data;
+    this.people = new Map([...this.people, ...people]);
+    this.places = new Map([...this.places, ...places]);
+    if (query !== this.query) return;
+    // What has no name was deleted or turned off.
+    const [person, value, place] = [new Map(people), new Map(values), new Map(places)];
+    const left = {
+      ...query,
+      people: query.people.filter((id) => person.has(id)),
+      values: query.values.filter((ref) => value.has(ref.value)),
+      places: query.places.filter((id) => place.has(id)),
+    };
+    const size = ({ people, values, places }: SearchQuery) =>
+      people.length + values.length + places.length;
+    if (size(left) < size(query)) this.query = left;
   }
 }
 

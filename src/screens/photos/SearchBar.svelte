@@ -44,15 +44,18 @@
 
   const typed = $derived(text.trim());
   const hasDates = $derived((library.summary?.dates ?? []).some((source) => source.photos > 0));
-  const groups = $derived(
-    (Object.keys(GROUPS) as Kind[])
-      .map((kind) => ({
-        kind,
-        ...GROUPS[kind],
-        items: answer?.items.filter((item) => item.target.type === kind) ?? [],
-      }))
-      .filter((group) => group.items.length > 0),
-  );
+  /** The kind of the best match comes first, so what Enter adds is always on top. */
+  const groups = $derived.by(() => {
+    const items = answer?.items ?? [];
+    const kinds: Kind[] = [...new Set(items.map((item) => item.target.type))];
+    return kinds.map((kind) => ({
+      kind,
+      ...GROUPS[kind],
+      items: items.filter((item) => item.target.type === kind),
+    }));
+  });
+  /** Suggestions for the text before the last key: nothing in them is chosen any more. */
+  const late = $derived(typed !== "" && answer?.text !== text);
   /** Dates can also be chosen by hand, unless the text is about something else. */
   const offersRange = $derived(hasDates && (typed === "" || groups.some((g) => g.kind === "date")));
 
@@ -65,8 +68,8 @@
     void commands.suggest(asked, query).then((result) => {
       if (!current || result.status === "error") return;
       answer = { ...result.data, text: asked };
-      // The first one is chosen, so that Enter adds it at once. Groups are in order.
-      const first = groups[0]?.items[0];
+      // The first one is chosen, so that Enter adds it at once. It is the best match.
+      const first = result.data.items[0];
       chosen = first && asked.trim() ? key(first) : "";
       if (addsFirst && first) add(first);
       addsFirst = false;
@@ -196,7 +199,7 @@
     {#if open && answer}
       <!-- Pressing the mouse here must not take the focus from the input. -->
       <div
-        class={["menu", "list", { quiet: !typed && !moved }]}
+        class={["menu", "list", { quiet: late || (!typed && !moved) }]}
         onmousedown={(event) => event.preventDefault()}
         onpointermove={() => (moved = true)}
         role="presentation"

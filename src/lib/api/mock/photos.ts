@@ -205,8 +205,12 @@ export const photoAnswers: Answers = {
   },
   describeQuery: (query) =>
     ok({
-      people: query.people.map((id) => [id, PEOPLE.get(id) ?? ""]),
-      values: [],
+      people: [...PEOPLE].filter(([id]) => query.people.includes(id)),
+      values: TAGS.filter((tag) => tag.enabled).flatMap((tag) =>
+        tag.values
+          .filter(({ id }) => query.values.some((ref) => ref.value === id))
+          .map(({ id, label }): [number, string] => [id, label]),
+      ),
       places: query.places.map((id) => [id, placeName(id)]),
     }),
 
