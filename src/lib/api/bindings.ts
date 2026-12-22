@@ -316,7 +316,9 @@ export type ErrorCode =
 /**  The data changed since the caller last read it. Reload and retry. */
 "stale" | 
 /**  A trial has to finish before the full run. */
-"trialRequired" | "modelMissing" | "modelFailed" | "gpuUnavailable" | "gpuOutOfMemory" | "modelTimeout" | "downloadFailed" | "checksumMismatch" | "diskFull" | "fileMissing" | "fileInUse" | "fileReadOnly" | "fileCloudOnly" | "fileCorrupt" | "fileChanged" | "formatUnsupported" | 
+"trialRequired" | "modelMissing" | "modelFailed" | "gpuUnavailable" | "gpuOutOfMemory" | "modelTimeout" | 
+/**  The question and the photo do not fit into the model together. */
+"questionTooLong" | "downloadFailed" | "checksumMismatch" | "diskFull" | "fileMissing" | "fileInUse" | "fileReadOnly" | "fileCloudOnly" | "fileCorrupt" | "fileChanged" | "formatUnsupported" | 
 /**  What the app stored about a file or a save is damaged or from another version. */
 "recordUnreadable" | "folderDisconnected" | "databaseDamaged" | "cancelled";
 
