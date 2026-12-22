@@ -75,6 +75,9 @@ impl From<StoreError> for AppError {
     }
 }
 
+/// Readers that are kept for the next request. Each can hold 32 MB of pages.
+const MOST_IDLE: usize = 4;
+
 pub struct Store {
     path: PathBuf,
     writer: Mutex<Connection>,
@@ -136,7 +139,10 @@ impl Store {
             .transaction()
             .map_err(StoreError::from)
             .and_then(|view| work(&view));
-        lock(&self.readers).push(reader);
+        let mut readers = lock(&self.readers);
+        if readers.len() < MOST_IDLE {
+            readers.push(reader);
+        }
         result
     }
 }
