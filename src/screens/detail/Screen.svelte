@@ -1,14 +1,10 @@
 <script lang="ts">
   import AtSign from "@lucide/svelte/icons/at-sign";
   import Calendar from "@lucide/svelte/icons/calendar";
-  import Check from "@lucide/svelte/icons/check";
   import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
-  import Ellipsis from "@lucide/svelte/icons/ellipsis";
   import FileX from "@lucide/svelte/icons/file-x";
   import MapPin from "@lucide/svelte/icons/map-pin";
-  import Plus from "@lucide/svelte/icons/plus";
-  import X from "@lucide/svelte/icons/x";
   import {
     commands,
     pictureUrl,
@@ -33,7 +29,6 @@
   import { count, dateText, findValue, josa, pathInFolder, SOURCE_NAMES } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import DateSetter from "$lib/ui/DateSetter.svelte";
-  import FaceImage from "$lib/ui/FaceImage.svelte";
   import IconButton from "$lib/ui/IconButton.svelte";
   import Kbd from "$lib/ui/Kbd.svelte";
   import LinkButton from "$lib/ui/LinkButton.svelte";
@@ -41,8 +36,9 @@
   import PersonPicker from "$lib/ui/PersonPicker.svelte";
   import Select from "$lib/ui/Select.svelte";
   import StatusMark from "$lib/ui/StatusMark.svelte";
-  import { DropdownMenu } from "bits-ui";
   import { onMount } from "svelte";
+  import { nameFace, peopleIn } from "./people";
+  import People from "./People.svelte";
 
   type Props = { photos: PhotoId[]; index: number; onmove: (index: number) => void };
   let { photos, index, onmove }: Props = $props();
@@ -55,9 +51,6 @@
   /** The face the pointer is on, in the photo or in the list. */
   let near = $state<FaceId | null>(null);
   let dating = $state.raw<PhotoId[] | null>(null);
-  let changing = $state<number | null>(null);
-  /** Chosen in the menu; the picker opens once the menu has given the focus back. */
-  let changesNext: number | null = null;
   let root = $state<HTMLDivElement | null>(null);
 
   onMount(() => root?.focus());
@@ -74,6 +67,14 @@
     );
   }
   followLibrary(load, () => photo);
+  /**
+   * What is known about the photo on screen. After moving on it is empty for a moment: the
+   * side still tells about the photo before, and takes no answers.
+   */
+  const shown = $derived(detail?.id === photo ? detail : null);
+  const people = $derived(peopleIn(detail));
+  const nameOf = (person: PersonId | null | undefined) =>
+    people.find((candidate) => candidate.id === person)?.name;
 
   // The neighbours are fetched early, so that moving on shows them at once.
   $effect(() => {
@@ -96,72 +97,6 @@
     human: "앱 안에만 있어요",
   };
 
-  // People: every person, then the faces nobody has a name for.
-
-  const people = $derived(
-    detail?.people.map((person) => ({
-      ...person,
-      face: detail?.faces.find((face) => face.person === person.id)?.id ?? null,
-    })) ?? [],
-  );
-  const strangers = $derived(detail?.faces.filter((face) => typeof face.person !== "number") ?? []);
-  const nameOf = (person: PersonId | null | undefined) =>
-    people.find((candidate) => candidate.id === person)?.name;
-  const given = (name: string, particle: "이/가" | "을/를" | "으로/로") =>
-    `‘${name}’${josa.pick(name, particle)}`;
-
-  async function addPerson(person: { id: PersonId; name: string }) {
-    if (photo === undefined) return;
-    await change(
-      commands.setPerson([photo], person.id, true),
-      () => `이 사진에 ${given(person.name, "을/를")} 붙였어요`,
-    );
-  }
-
-  async function nameFace(face: FaceId, person: { id: PersonId; name: string }) {
-    await change(
-      commands.moveFaces([face], { type: "person", id: person.id }),
-      () => `이 얼굴을 ${given(person.name, "으로/로")} 정했어요`,
-    );
-  }
-
-  async function replace(
-    old: { id: PersonId; name: string; face: FaceId | null },
-    person: { id: PersonId; name: string },
-  ) {
-    changing = null;
-    if (old.face !== null) return nameFace(old.face, person);
-    if (photo === undefined) return;
-    await change(
-      commands.replacePerson([photo], old.id, person.id),
-      () => `${given(old.name, "을/를")} ${given(person.name, "으로/로")} 바꿨어요`,
-    );
-  }
-
-  async function confirmPerson(person: { id: PersonId; name: string }, right: boolean) {
-    if (photo === undefined) return;
-    await change(
-      commands.setPerson([photo], person.id, right),
-      () => `${given(person.name, "이/가")} ${right ? "맞다고" : "아니라고"} 했어요`,
-    );
-  }
-
-  async function removePerson(person: { id: PersonId; name: string }) {
-    if (photo === undefined) return;
-    await change(
-      commands.setPerson([photo], person.id, false),
-      () => `이 사진에서 ${given(person.name, "을/를")} 뺐어요`,
-    );
-  }
-
-  async function resetPerson(person: { id: PersonId; name: string }) {
-    if (photo === undefined) return;
-    await change(
-      commands.setPerson([photo], person.id, null),
-      () => `${josa(person.name, "을/를")} AI 판단으로 되돌렸어요`,
-    );
-  }
-
   // Tags
 
   const rows = $derived(
@@ -181,12 +116,12 @@
   }
 
   async function setValue(tag: Tag, value: ValueId | null) {
-    if (photo === undefined) return;
+    if (!shown) return;
     const label = value === null ? "" : (findValue(tag, value)?.label ?? "");
-    await change(commands.setTagValue([photo], tag.id, value), () =>
+    await change(commands.setTagValue([shown.id], tag.id, value), () =>
       value === null
         ? `${josa(tag.name, "을/를")} AI 판단으로 되돌렸어요`
-        : `${josa(tag.name, "을/를")} ${given(label, "으로/로")} 바꿨어요`,
+        : `${josa(tag.name, "을/를")} ‘${label}’${josa.pick(label, "으로/로")} 바꿨어요`,
     );
   }
 
@@ -201,7 +136,7 @@
   const keywords = $derived([...new Set(detail?.files.flatMap((file) => file.originalKeywords))]);
 
   function showFile() {
-    const file = detail?.files.find((candidate) => candidate.available);
+    const file = shown?.files.find((candidate) => candidate.available);
     if (file) void attempt(commands.showInExplorer(file.id));
   }
 
@@ -240,10 +175,7 @@
     <div class="view">
       {#if photo !== undefined && broken !== photo}
         <!-- The box has the shape of the photo, so that faces fit before it is loaded. -->
-        <div
-          class="picture"
-          style:--ratio={detail && detail.id === photo ? detail.width / detail.height : 1.5}
-        >
+        <div class="picture" style:--ratio={shown ? shown.width / shown.height : 1.5}>
           {#key photo}
             <img
               src={pictureUrl("full", photo)}
@@ -251,8 +183,8 @@
               onerror={() => (broken = photo ?? null)}
             />
           {/key}
-          {#if showsFaces && detail?.id === photo}
-            {#each detail.faces as face (face.id)}
+          {#if showsFaces && shown}
+            {#each shown.faces as face (face.id)}
               <div
                 class={["face", { near: near === face.id }]}
                 style:left="{face.area.left * 100}%"
@@ -305,7 +237,7 @@
     </span>
   </div>
 
-  <aside aria-label="사진 정보">
+  <aside class={{ late: detail && !shown }} aria-label="사진 정보">
     {#if failure}
       <Notice tone="danger" title={errorWords(failure).title} />
     {:else if detail}
@@ -317,7 +249,7 @@
             variant={detail.date ? "ghost" : "secondary"}
             icon={detail.date ? undefined : Calendar}
             title="D"
-            onclick={() => detail && (dating = [detail.id])}
+            onclick={() => photo !== undefined && (dating = [photo])}
           >
             {detail.date ? "날짜 바꾸기" : "날짜 정하기"}
           </Button>
@@ -348,112 +280,7 @@
         </p>
       </section>
 
-      <section>
-        <div class="heading">
-          <h3>인물</h3>
-          <PersonPicker onpick={addPerson} without={people.map((person) => person.id)}>
-            {#snippet trigger(props)}
-              <Button {...props} size="s" variant="ghost" icon={Plus}>인물 추가</Button>
-            {/snippet}
-          </PersonPicker>
-        </div>
-        {#each people as person (person.id)}
-          <div
-            class={["person", { near: person.face !== null && near === person.face }]}
-            onpointerenter={() => (near = person.face)}
-            onpointerleave={() => (near = null)}
-            role="presentation"
-          >
-            <FaceImage face={person.face} />
-            <b class="ellipsis">{person.name}</b>
-            <StatusMark state={person.confirmed ? "human" : "auto"} />
-            <!-- The picker opens where the menu was. -->
-            <span class="more">
-              <PersonPicker
-                bind:open={
-                  () => changing === person.id, (next) => (changing = next ? person.id : null)
-                }
-                without={people.map((other) => other.id)}
-                onpick={(next) => replace(person, next)}
-              >
-                {#snippet trigger(props)}
-                  <span {...props} class="anchor" tabindex="-1" aria-hidden="true"></span>
-                {/snippet}
-              </PersonPicker>
-              <DropdownMenu.Root>
-                <DropdownMenu.Trigger
-                  class="button ghost s icon-only"
-                  aria-label="{person.name} 더 보기"
-                >
-                  <Ellipsis size={16} strokeWidth={1.75} />
-                </DropdownMenu.Trigger>
-                <DropdownMenu.Portal>
-                  <DropdownMenu.Content
-                    class="menu"
-                    sideOffset={4}
-                    align="end"
-                    onCloseAutoFocus={(event) => {
-                      if (changesNext === null) return;
-                      event.preventDefault();
-                      changing = changesNext;
-                      changesNext = null;
-                    }}
-                  >
-                    <DropdownMenu.Item class="menu-item" onSelect={() => (changesNext = person.id)}>
-                      다른 사람으로 바꾸기
-                    </DropdownMenu.Item>
-                    <DropdownMenu.Item class="menu-item" onSelect={() => removePerson(person)}>
-                      이 사진에서 빼기
-                    </DropdownMenu.Item>
-                    {#if person.confirmed}
-                      <DropdownMenu.Item class="menu-item" onSelect={() => resetPerson(person)}>
-                        AI 판단으로 되돌리기
-                      </DropdownMenu.Item>
-                    {/if}
-                  </DropdownMenu.Content>
-                </DropdownMenu.Portal>
-              </DropdownMenu.Root>
-            </span>
-          </div>
-        {/each}
-        {#each detail.unsurePeople as person (person.id)}
-          <div class="person">
-            <FaceImage face={null} />
-            <b class="ellipsis">아마 {person.name}</b>
-            <StatusMark state="unsure" />
-            <span class="confirm">
-              <IconButton
-                icon={Check}
-                label="{josa(person.name, '이/가')} 맞아요"
-                onclick={() => confirmPerson(person, true)}
-              />
-              <IconButton
-                icon={X}
-                label="{josa(person.name, '이/가')} 아니에요"
-                onclick={() => confirmPerson(person, false)}
-              />
-            </span>
-          </div>
-        {/each}
-        {#each strangers as face (face.id)}
-          <div
-            class={["person", { near: near === face.id }]}
-            onpointerenter={() => (near = face.id)}
-            onpointerleave={() => (near = null)}
-            role="presentation"
-          >
-            <FaceImage face={face.id} />
-            <PersonPicker onpick={(person) => nameFace(face.id, person)}>
-              {#snippet trigger(props)}
-                <LinkButton {...props}>누구인가요?</LinkButton>
-              {/snippet}
-            </PersonPicker>
-          </div>
-        {/each}
-        {#if people.length + strangers.length + detail.unsurePeople.length === 0}
-          <p class="meta">이 사진에서 찾은 사람이 없어요</p>
-        {/if}
-      </section>
+      <People {detail} {shown} bind:near />
 
       <section>
         <div class="heading"><h3>태그</h3></div>
@@ -639,6 +466,12 @@
     scrollbar-width: thin;
   }
 
+  /* Only when it takes long enough to notice. */
+  .late {
+    opacity: 0.5;
+    transition: opacity var(--t-fast) var(--ease) 200ms;
+  }
+
   .heading {
     display: flex;
     align-items: center;
@@ -660,44 +493,6 @@
     display: flex;
     align-items: center;
     gap: var(--sp-2);
-  }
-
-  .person {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-3);
-    min-height: 48px;
-    margin: 0 calc(-1 * var(--sp-2));
-    padding: 0 var(--sp-2);
-    border-radius: var(--r-m);
-  }
-
-  .person.near {
-    background: var(--surface-2);
-  }
-
-  .person b {
-    flex: 1;
-  }
-
-  .confirm {
-    display: flex;
-    gap: var(--sp-1);
-  }
-
-  .more {
-    position: relative;
-  }
-
-  .anchor {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-  }
-
-  .more :global(.icon-only) {
-    width: var(--h-s);
-    padding: 0;
   }
 
   .tag {

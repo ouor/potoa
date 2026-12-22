@@ -17,7 +17,12 @@
   import { search } from "$lib/app/search.svelte";
 
   /** "바다" and "아님" over an unsure photo. Empty when more than one condition is unsure. */
-  type Props = { photo: PhotoId; doubts: Doubt[]; onanswer: () => void };
+  type Props = {
+    photo: PhotoId;
+    doubts: Doubt[];
+    /** Called at once; the promise tells whether the answer was recorded. */
+    onanswer: (done: Promise<boolean>) => void;
+  };
   let { photo, doubts, onanswer }: Props = $props();
 
   type Asked = { type: "person"; id: PersonId } | { type: "value"; tag: Tag; value: TagValue };
@@ -54,19 +59,20 @@
         : "",
   );
 
-  async function answer(outcome: ReturnType<typeof commands.setTagValue>, text: string) {
-    onanswer();
-    await change(outcome, () => text);
+  /** Chosen in the menu; answered once it has closed, so that the next photo gets the focus. */
+  let picked: ValueId | null = null;
+  function answer(outcome: ReturnType<typeof commands.setTagValue>, text: string) {
+    onanswer(change(outcome, () => text));
   }
 
   function yes() {
     if (asked?.type === "person") {
-      void answer(
+      answer(
         commands.setPerson([photo], asked.id, true),
         `‘${name}’${josa.pick(name, "이/가")} 맞다고 했어요`,
       );
     } else if (asked) {
-      void setValue(asked.value.id);
+      setValue(asked.value.id);
     }
   }
 
@@ -76,7 +82,7 @@
     const value = tag.values.find((candidate) => candidate.id === id);
     if (!value) return;
     const label = value.label;
-    return answer(
+    answer(
       commands.setTagValue([photo], tag.id, id),
       `${josa(tag.name, "을/를")} ‘${label}’${josa.pick(label, "으로/로")} 정했어요`,
     );
@@ -84,14 +90,14 @@
 
   function no() {
     if (asked?.type === "person") {
-      void answer(
+      answer(
         commands.setPerson([photo], asked.id, false),
         `‘${name}’${josa.pick(name, "이/가")} 아니라고 했어요`,
       );
     } else if (asked?.tag.kind === "yesNo") {
       const { value } = asked;
       const other = asked.tag.values.find((candidate) => candidate.id !== value.id);
-      if (other) void setValue(other.id);
+      if (other) setValue(other.id);
     }
   }
 </script>
@@ -107,10 +113,19 @@
         <X size={16} strokeWidth={1.75} />아님
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content class="menu" sideOffset={4}>
+        <DropdownMenu.Content
+          class="menu"
+          sideOffset={4}
+          onCloseAutoFocus={(event) => {
+            if (picked === null) return;
+            event.preventDefault();
+            setValue(picked);
+            picked = null;
+          }}
+        >
           <p class="menu-title">{josa(tag.name, "은/는")} 무엇인가요?</p>
           {#each tag.values.filter((other) => other.id !== value.id) as other (other.id)}
-            <DropdownMenu.Item class="menu-item" onSelect={() => void setValue(other.id)}>
+            <DropdownMenu.Item class="menu-item" onSelect={() => (picked = other.id)}>
               {other.label}
             </DropdownMenu.Item>
           {/each}

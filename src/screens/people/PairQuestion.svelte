@@ -1,8 +1,9 @@
 <script lang="ts">
   import { commands, type PairAnswer, type PairQuestion, type PairSide } from "$lib/api";
+  import { Answers } from "$lib/app/answers.svelte";
   import { change } from "$lib/app/changes";
-  import { isTyping } from "$lib/app/keys";
-  import { followLibrary } from "$lib/app/library.svelte";
+  import { answerKey, isTyping } from "$lib/app/keys";
+  import { followLibrary, library } from "$lib/app/library.svelte";
   import { navigation } from "$lib/app/navigation.svelte";
   import { count, photoCount, rangeText, SOURCE_NAMES } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
@@ -18,12 +19,18 @@
   $effect.pre(() => {
     if (questions > total) total = questions;
   });
-  let working = $state(false);
+  const answers = new Answers<"pair">();
+  /** What `library.made` was when `question` was asked for. */
+  let asOf = $state(0);
+  const open = $derived(answers.isOpen("pair", asOf));
   let wide = $state(0);
 
   followLibrary(async (isCurrent) => {
+    const asked = library.made;
     const next = await commands.nextPairQuestion();
-    if (isCurrent() && next.status === "ok") question = next.data;
+    if (!isCurrent()) return;
+    question = next.status === "ok" ? next.data : null;
+    asOf = asked;
   });
 
   const ANSWERS: { value: PairAnswer; label: string; toast: string }[] = [
@@ -33,22 +40,20 @@
   ];
 
   async function answer(chosen: (typeof ANSWERS)[number]) {
-    if (!question || working) return;
-    working = true;
+    if (!question || !open) return;
     const [a, b] = question.sides;
-    await change(
-      commands.answerPairQuestion([a.cluster, b.cluster], chosen.value),
-      () => chosen.toast,
+    const recorded = await answers.give(
+      "pair",
+      change(commands.answerPairQuestion([a.cluster, b.cluster], chosen.value), () => chosen.toast),
     );
-    working = false;
+    // The groups may have changed meanwhile: ask what there is now.
+    if (!recorded) library.changed(false);
   }
 
   function keydown(event: KeyboardEvent) {
-    if (isTyping(event) || event.ctrlKey || event.altKey || event.repeat || navigation.viewer)
-      return;
-    const key = /^(?:Digit|Numpad)([123])$/.exec(event.code)?.[1];
-    const chosen = ANSWERS[Number(key) - 1];
-    if (!key || !chosen) return;
+    if (isTyping(event) || navigation.viewer) return;
+    const chosen = ANSWERS[(answerKey(event) ?? 0) - 1];
+    if (!chosen) return;
     event.preventDefault();
     void answer(chosen);
   }
@@ -84,7 +89,7 @@
       {#each ANSWERS as choice, index (choice.value)}
         <Button
           variant={choice.value === "same" ? "primary" : "secondary"}
-          disabled={working}
+          disabled={!open}
           onclick={() => answer(choice)}
         >
           <span>{choice.label}</span><Kbd>{index + 1}</Kbd>

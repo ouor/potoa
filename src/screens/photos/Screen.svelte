@@ -19,8 +19,10 @@
     type TagValue,
     type UnsureMode,
   } from "$lib/api";
+  import { Answers } from "$lib/app/answers.svelte";
   import { change } from "$lib/app/changes";
   import { errorWords } from "$lib/app/errors";
+  import { addFolder } from "$lib/app/folders";
   import { isTyping, letter } from "$lib/app/keys";
   import EditQuestions from "$lib/app/EditQuestions.svelte";
   import { attempt, followLibrary, library } from "$lib/app/library.svelte";
@@ -42,6 +44,7 @@
   import Switch from "$lib/ui/Switch.svelte";
   import TagValueMenu from "$lib/ui/TagValueMenu.svelte";
   import { DropdownMenu } from "bits-ui";
+  import { tick, untrack } from "svelte";
   import NoResults from "./NoResults.svelte";
   import ResumeLine from "../setup/ResumeLine.svelte";
   import QuickAnswer from "./QuickAnswer.svelte";
@@ -64,7 +67,7 @@
   const results = $derived(search.active && search.shown === search.query);
   const summary = $derived(library.summary);
 
-  followLibrary((_, own) => search.reload(own));
+  followLibrary(() => search.reload());
 
   // A new search is a new list: what was chosen in the old one would be out of sight.
   $effect(() => {
@@ -257,27 +260,49 @@
     if (event.key === "Escape" && selecting) stopSelecting();
     else if (letter(event) === "D" && selected.size > 0) setDates(chosen);
     else if (letter(event) === "Y" || letter(event) === "N") {
+      // A key held down would answer photo after photo.
+      if (event.repeat) return;
       const answer = letter(event) === "Y" ? "yes" : "no";
       const button = document.activeElement
         ?.closest(".tile")
         ?.querySelector<HTMLElement>(`[data-answer=${answer}]`);
       if (!button) return;
-      // The menu of other values opens on the press, a plain button on the click.
-      button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
       button.click();
     } else return;
     event.preventDefault();
   }
 
-  /** After an answer the photo may leave the list: go on with the next one. */
-  function answered(photo: PhotoId) {
-    const at = result?.photos.indexOf(photo) ?? -1;
-    const next = result?.photos[at + 1] ?? result?.photos[at - 1];
-    const stays = search.query.unsure === "include";
-    if (!screen?.contains(document.activeElement)) return;
-    active = (stays ? photo : next) ?? null;
-    focusAfter = active;
+  /** Quick answers. An answered photo keeps its place until the next result comes. */
+  const answers = new Answers<PhotoId>();
+  const asks = (photo: PhotoId) => unsure.has(photo) && answers.isOpen(photo, search.asOf);
+
+  /** Goes on with the next unsure photo at once: the next key is meant for that one. */
+  function answered(photo: PhotoId, done: Promise<boolean>) {
+    void answers.give(photo, done);
+    const left = result?.photos.filter((other) => other === photo || asks(other)) ?? [];
+    const at = left.indexOf(photo);
+    void grid?.focusPhoto(left[at + 1] ?? left[at - 1] ?? photo);
   }
+
+  // A new result may draw the photo with the focus anew.
+  let focused: PhotoId | null = null;
+  $effect.pre(() => {
+    void result;
+    const element = untrack(() => screen)?.querySelector("[data-photo]:focus");
+    focused = element ? untrack(() => active) : null;
+  });
+  $effect(() => {
+    if (!result || focused === null || focusAfter !== null) return;
+    const photo = focused;
+    // Once for the sections, once for the rows the virtualizer draws after them.
+    void tick()
+      .then(tick)
+      .then(async () => {
+        if (document.activeElement === document.body) await grid?.focusPhoto(photo);
+      });
+  });
+
+  /** The photo to go on with in the next result. */
   let focusAfter: PhotoId | null = null;
   $effect(() => {
     if (!result || focusAfter === null) return;
@@ -290,7 +315,6 @@
   const disconnected = $derived(library.folders?.filter((folder) => !folder.connected) ?? []);
   const noFolder = $derived(library.folders?.length === 0);
   const reading = $derived(library.jobs?.jobs.some((job) => job.kind === "import") ?? false);
-  const choosesFolder = () => attempt(commands.chooseFolder());
   const skipped = $derived(
     (library.folders ?? [])
       .flatMap((folder) => folder.skipped)
@@ -329,7 +353,7 @@
       text="고른 폴더의 사진을 여기서 한눈에 볼 수 있어요"
     >
       {#snippet actions()}
-        <Button variant="primary" size="l" onclick={choosesFolder}>폴더 고르기</Button>
+        <Button variant="primary" size="l" onclick={addFolder}>폴더 고르기</Button>
       {/snippet}
       {#snippet note()}
         <Lock size={16} strokeWidth={1.75} />사진은 이 PC 밖으로 나가지 않아요
@@ -517,7 +541,7 @@
         <div class="center">
           <EmptyState icon={ImageOff} {...errorText()}>
             {#snippet actions()}
-              <Button onclick={() => search.reload(true)}>다시 시도</Button>
+              <Button onclick={() => search.reload()}>다시 시도</Button>
             {/snippet}
           </EmptyState>
         </div>
@@ -643,7 +667,7 @@
               text={skipped ? `${josa(skipped, "을/를")} 찾았어요` : undefined}
             >
               {#snippet actions()}
-                <Button variant="primary" onclick={choosesFolder}>다른 폴더 고르기</Button>
+                <Button variant="primary" onclick={addFolder}>다른 폴더 고르기</Button>
               {/snippet}
             </EmptyState>
           {/if}
@@ -669,7 +693,13 @@
 {/if}
 
 {#snippet quickAnswer(photo: PhotoId)}
-  <QuickAnswer {photo} doubts={doubts.get(photo) ?? []} onanswer={() => answered(photo)} />
+  {#if asks(photo)}
+    <QuickAnswer
+      {photo}
+      doubts={doubts.get(photo) ?? []}
+      onanswer={(done) => answered(photo, done)}
+    />
+  {/if}
 {/snippet}
 
 <EditQuestions open={editing} onclose={() => (editing = false)} />

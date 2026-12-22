@@ -24,7 +24,7 @@
   import Notice from "$lib/ui/Notice.svelte";
   import ReviewGrid from "$lib/ui/ReviewGrid.svelte";
   import ValuePicker from "$lib/ui/ValuePicker.svelte";
-  import { tick, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { byTag } from "./groups";
 
   type Props = {
@@ -49,11 +49,19 @@
   let marks = $state.raw<ReadonlyMap<PhotoId, ValueId | null>>(new Map());
   let active = $state<PhotoId | null>(null);
   let capacity = $state(0);
-  let loading = $state(true);
-  let working = $state(false);
+  /** Photos take marks and an answer only while they are asked about. */
+  let stage = $state<"asking" | "sending" | "loading">("loading");
+  /** Counts what was asked for: only the newest page is shown. */
+  let turn = 0;
+  /** Ctrl+Z came while the answer was still being recorded. */
+  let undoes = false;
   /** What was asked and answered here, for the last page and one step back. */
   let answered = $state.raw({ shown: 0, right: 0 });
-  let before = $state.raw<{ at: number; answered: { shown: number; right: number } } | null>(null);
+  let before = $state.raw<{
+    at: number;
+    answered: { shown: number; right: number };
+    remaining: number;
+  } | null>(null);
   let done = $state.raw<{ sample: SampleResult | null; next: ReviewGroup[] | null } | null>(null);
   let leaving = $state.raw<(() => void) | null>(null);
   let grid = $state<ReviewGrid | null>(null);
@@ -68,19 +76,20 @@
 
   async function load(): Promise<void> {
     if (!group) return;
-    loading = true;
+    stage = "loading";
+    const mine = ++turn;
     try {
       const size = capacity + passed.size;
       const page = await unwrap(commands.getReviewPage(list, group.tag, group.value, size));
+      if (mine !== turn) return;
       const fresh = page.photos.filter((photo) => !passed.has(photo)).slice(0, capacity);
       remaining = page.remaining - passed.size;
       if (fresh.length === 0) return await finish(null);
       await show(fresh, new Map());
     } catch (error) {
+      if (mine !== turn) return;
       sayError(error);
       onleave();
-    } finally {
-      loading = false;
     }
   }
 
@@ -89,6 +98,7 @@
     marks = wrong;
     active = next[0] ?? null;
     done = null;
+    stage = "asking";
     shownAt = performance.now();
     await tick();
     void grid?.focus();
@@ -97,11 +107,14 @@
   /** The end of a question: the next one of the tag, or what comes after. */
   async function finish(sample: SampleResult | null): Promise<void> {
     if (at + 1 < groups.length) {
+      [photos, marks] = [[], new Map()];
       at += 1;
-      photos = [];
       return load();
     }
+    stage = "loading";
+    const mine = ++turn;
     const all = await commands.listReviewGroups();
+    if (mine !== turn) return;
     const others = all.status === "ok" ? all.data.filter((other) => other.list === list) : [];
     const here = groups.map((asked) => asked.value);
     const tags = byTag(
@@ -109,9 +122,9 @@
       (id) => library.tag(id),
     );
     const next = list === "sample" ? tags[0]?.groups : tags[0]?.groups.slice(0, 1);
-    photos = [];
-    marks = new Map();
+    [photos, marks] = [[], new Map()];
     done = { sample, next: next ?? null };
+    stage = "asking";
   }
 
   // Marks
@@ -130,9 +143,11 @@
     ),
   );
   function mark(photo: PhotoId, id: ValueId | null) {
+    if (stage !== "asking") return;
     marks = new Map(marks).set(photo, id);
   }
   function toggle(photo: PhotoId) {
+    if (stage !== "asking") return;
     active = photo;
     if (holds) return;
     if (marks.has(photo)) {
@@ -174,9 +189,12 @@
 
   async function confirm() {
     // Two pages must not go by with one press.
-    if (!group || working || loading || photos.length === 0) return;
+    if (!group || stage !== "asking" || photos.length === 0) return;
     if (performance.now() - shownAt < 300) return;
-    working = true;
+    stage = "sending";
+    undoes = false;
+    const now = { at, answered, remaining };
+    const total = { shown: answered.shown + photos.length, right: answered.right + right };
     // On the list of photos on hold these are the answered ones, and the rest stays.
     const wrong = [...marks].map(([photo, id]) => ({ photo, value: id }));
     const outcome = await attempt(
@@ -188,35 +206,36 @@
         wrong,
       }),
     );
-    working = false;
-    if (!outcome) return;
-    before = { at, answered };
-    answered = { shown: answered.shown + photos.length, right: answered.right + right };
+    if (!outcome) return void (stage = "asking");
+    [before, answered] = [now, total];
     if (holds) passed = new Set([...passed, ...photos.filter((photo) => !marks.has(photo))]);
-    marks = new Map();
     library.changed(true);
+    if (undoes) return back();
     if (outcome.sample || outcome.remaining - passed.size <= 0)
       await finish(outcome.sample ?? null);
     else await load();
   }
 
   async function back() {
-    if (!before || working) return;
-    working = true;
+    if (!before) return;
+    // The page on its way would come over the one that comes back.
+    const interrupts = stage === "loading" || undoes;
+    turn++;
+    undoes = false;
+    stage = "sending";
     const last = await attempt(commands.undoReview());
-    working = false;
-    if (!last) return;
-    ({ at, answered } = before);
+    if (!last) return interrupts ? load() : void (stage = "asking");
+    ({ at, answered, remaining } = before);
     before = null;
     passed = new Set([...passed].filter((photo) => !last.shown.includes(photo)));
-    remaining = remaining + last.shown.length;
     library.changed(true);
     await show(last.shown, new Map(last.wrong.map((entry) => [entry.photo, entry.value ?? null])));
   }
 
   // Leaving
 
-  const unfinished = $derived(marks.size > 0);
+  const unfinished = $derived(stage === "asking" && marks.size > 0);
+  onDestroy(() => turn++);
   $effect(() => {
     navigation.asksBeforeLeaving = unfinished ? (go) => (leaving = go) : null;
     return () => (navigation.asksBeforeLeaving = null);
@@ -228,8 +247,11 @@
     const target = event.target as HTMLElement;
     const onPhoto = target.hasAttribute("data-photo");
     if (event.key === "Escape") leave();
-    else if (event.ctrlKey && event.code === "KeyZ") void back();
-    else if (event.key === "Enter" && !done && (onPhoto || !target.closest("button, a"))) {
+    else if (event.ctrlKey && event.code === "KeyZ") {
+      if (event.repeat) return;
+      if (stage === "sending") undoes = true;
+      else void back();
+    } else if (event.key === "Enter" && !done && (onPhoto || !target.closest("button, a"))) {
       if (!event.repeat) void confirm();
     } else return;
     // Before the photo or the app takes the key for something else.
@@ -339,7 +361,7 @@
         {#if list !== "sample"}<span class="sub">{photoCount(remaining)} 남음</span>{/if}
         <Button onclick={leave}>그만하기 <Kbd>Esc</Kbd></Button>
       </header>
-      <div class="photos" aria-busy={loading}>
+      <div class="photos" aria-busy={stage !== "asking"}>
         <ReviewGrid
           bind:this={grid}
           bind:capacity
@@ -372,15 +394,20 @@
         </div>
       {/if}
       <footer>
-        <Button variant="ghost" icon={Undo} disabled={!before || working} onclick={back}>
+        <Button
+          variant="ghost"
+          icon={Undo}
+          disabled={!before || stage === "sending"}
+          onclick={back}
+        >
           직전 확인 취소 <Kbd>Ctrl Z</Kbd>
         </Button>
         <span class="sub end">{result}</span>
         <Button
           variant="primary"
           size="l"
-          disabled={loading || photos.length === 0}
-          busy={working && "확인하는 중"}
+          disabled={stage === "loading" || photos.length === 0}
+          busy={stage === "sending" && "확인하는 중"}
           onclick={confirm}
         >
           {photoCount(photos.length)} 확인 <Kbd>Enter</Kbd>

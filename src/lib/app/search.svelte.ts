@@ -19,6 +19,9 @@ class Search {
   error = $state.raw<unknown>(null);
   /** A newer result that would move what the user is looking at. */
   waiting = $state.raw<SearchResult | null>(null);
+  /** What `library.made` was when `result` was asked for: later changes are not in it. */
+  asOf = $state(0);
+  #waitingAsOf = 0;
 
   people = $state.raw(new Map<PersonId, string>());
   places = $state.raw(new Map<PlaceId, string>());
@@ -47,7 +50,7 @@ class Search {
     const known =
       query.people.every((id) => this.people.has(id)) &&
       query.places.every((id) => this.places.has(id));
-    await Promise.all([this.#load(true), known || this.#loadNames()]);
+    await Promise.all([this.#load(), known || this.#loadNames()]);
   }
 
   async add(target: SuggestionTarget, label: string) {
@@ -56,35 +59,41 @@ class Search {
     await this.open(addTarget(this.query, target));
   }
 
-  /** After a change in the library. Only `own` changes may move what is on screen. */
-  async reload(own: boolean) {
-    const { query } = this;
+  /** After a change in the library, or an error. */
+  async reload() {
     if (this.active) await this.#loadNames();
-    // Without a condition that is gone these are other photos.
-    await this.#load(own || query !== this.query);
+    await this.#load();
   }
 
   showWaiting() {
-    if (this.waiting) this.result = this.waiting;
-    this.waiting = null;
+    if (!this.waiting) return;
+    [this.result, this.asOf, this.waiting] = [this.waiting, this.#waitingAsOf, null];
   }
 
-  async #load(show: boolean) {
+  /**
+   * Only what the user did may move what is on screen: another query, or a change that the
+   * result does not show yet. That holds until it does, also when an analysis asks again.
+   */
+  async #load() {
     const request = ++this.#request;
+    const asOf = library.made;
     const { query } = this;
     try {
       const result = await unwrap(commands.searchPhotos(query));
       if (request !== this.#request) return;
+      const asked = query !== this.shown || library.ownMade > this.asOf || this.error !== null;
       this.error = null;
       const same =
         this.result?.photos.length === result.photos.length &&
         result.photos.every((photo, i) => photo === this.result?.photos[i]);
-      if (show || same || query !== this.shown || !this.result?.photos.length) {
+      if (asked || same || !this.result?.photos.length) {
         this.result = result;
         this.shown = query;
+        this.asOf = asOf;
         this.waiting = null;
       } else {
         this.waiting = result;
+        this.#waitingAsOf = asOf;
       }
     } catch (error) {
       if (request === this.#request) this.error = error;
