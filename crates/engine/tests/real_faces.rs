@@ -168,7 +168,7 @@ fn a_big_library_stays_usable() {
     let friends: Vec<_> = (0..200).map(|_| crowd.person()).collect();
     let setup = analysis::Setup {
         purpose: "faces",
-        model: String::new(),
+        model: "fake".to_owned(),
         runtime: String::new(),
         image_side: 0,
         prompt_version: 0,
