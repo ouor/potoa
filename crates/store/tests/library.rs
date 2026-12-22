@@ -1,5 +1,7 @@
 //! Files come, go, move and change; photos and decisions stay.
 
+#![allow(clippy::unwrap_used)] // Helpers outside #[test] functions.
+
 mod common;
 
 use common::{Library, NOW, file, names, open, value};

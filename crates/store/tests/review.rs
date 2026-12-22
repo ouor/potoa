@@ -1,5 +1,7 @@
 //! The review box and its undo.
 
+#![allow(clippy::unwrap_used)] // Helpers outside #[test] functions.
+
 mod common;
 
 use common::{Library, open, value};

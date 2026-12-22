@@ -1,5 +1,7 @@
 //! Tag states follow answers, questions, strictness and the photo kind.
 
+#![allow(clippy::unwrap_used)] // Helpers outside #[test] functions.
+
 mod common;
 
 use common::{Library, choice, open, value};
