@@ -1,5 +1,6 @@
 /docs/dev/
 /external/
+/release/
 /.local/
 node_modules/
 target/
