@@ -2,7 +2,7 @@
 
 use std::{
     cmp::Reverse,
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
 };
 
 use crate::ids::{ClusterId, FaceId, PersonId, PhotoId};
@@ -92,6 +92,51 @@ impl Default for GroupingScores {
 /// of its parts were. It needs no table of all pairs.
 pub fn group(mut faces: Vec<(FaceId, Embedding)>, apart: &[(FaceId, FaceId)], join: f32) -> Vec<Vec<FaceId>> {
     faces.sort_unstable_by_key(|(face, _)| *face);
+    let mut finished: Vec<_> = neighbourhoods(faces, join)
+        .into_iter()
+        .flat_map(|faces| group_neighbours(faces, apart, join))
+        .collect();
+    finished.sort_unstable();
+    finished
+}
+
+/// Splits the faces so that no group can reach over two parts. An average of similarities
+/// is never above the highest one, so two groups join only if two of their faces are that
+/// similar. Most faces have few such neighbours, and looking at every pair once here is
+/// much less work than looking at all groups again for each one that grows.
+fn neighbourhoods(faces: Vec<(FaceId, Embedding)>, join: f32) -> Vec<Vec<(FaceId, Embedding)>> {
+    /// For what rounding does to averages.
+    const SLACK: f32 = 0.001;
+    let vectors: Vec<[f32; DIMENSIONS]> = faces.iter().map(|(_, vector)| *vector.0).collect();
+    // Each points to an earlier face of its part, the first one to itself.
+    let mut parts: Vec<usize> = (0..faces.len()).collect();
+    let first = |parts: &mut [usize], mut face: usize| {
+        while parts[face] != face {
+            parts[face] = parts[parts[face]];
+            face = parts[face];
+        }
+        face
+    };
+    for (a, vector) in vectors.iter().enumerate() {
+        for (b, other) in vectors[..a].iter().enumerate() {
+            if product(vector, other) >= join - SLACK {
+                let (a, b) = (first(&mut parts, a), first(&mut parts, b));
+                parts[a.max(b)] = a.min(b);
+            }
+        }
+    }
+    let mut split: BTreeMap<usize, Vec<_>> = BTreeMap::new();
+    for (index, face) in faces.into_iter().enumerate() {
+        split.entry(first(&mut parts, index)).or_default().push(face);
+    }
+    split.into_values().collect()
+}
+
+fn group_neighbours(
+    faces: Vec<(FaceId, Embedding)>,
+    apart: &[(FaceId, FaceId)],
+    join: f32,
+) -> Vec<Vec<FaceId>> {
     let mut open = OpenGroups::new(faces, apart);
     let mut finished = Vec::new();
     while !open.faces.is_empty() {
@@ -119,7 +164,6 @@ pub fn group(mut faces: Vec<(FaceId, Embedding)>, apart: &[(FaceId, FaceId)], jo
     for faces in &mut finished {
         faces.sort_unstable();
     }
-    finished.sort_unstable();
     finished
 }
 
@@ -446,6 +490,21 @@ mod tests {
             .collect();
         slow.sort_unstable();
         assert_eq!(group(faces, &apart, 0.4), slow);
+    }
+
+    #[test]
+    fn splitting_the_faces_first_changes_nothing() {
+        let faces = crowd(60, 8);
+        let apart: Vec<_> = faces
+            .chunks_exact(5)
+            .map(|photo| (photo[0].0, photo[4].0))
+            .collect();
+        for join in [0.3, 0.5, 0.6, 0.7] {
+            assert!(neighbourhoods(faces.clone(), join).len() > 1);
+            let mut whole = group_neighbours(faces.clone(), &apart, join);
+            whole.sort_unstable();
+            assert_eq!(group(faces.clone(), &apart, join), whole, "{join}");
+        }
     }
 
     #[test]
