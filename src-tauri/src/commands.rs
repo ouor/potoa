@@ -116,8 +116,8 @@ commands! {
     update_tag(tag: TagId, definition: TagDefinition) -> Tag;
     reset_tag(tag: TagId) -> Change;
     estimate_apply(tag: TagId, target: ApplyTarget) -> ApplyEstimate;
-    apply_tag(tag: TagId, target: ApplyTarget) -> JobId;
-    confirm_tag(tag: TagId) -> ();
+    apply_tags(tags: Vec<TagId>, target: ApplyTarget) -> ();
+    confirm_tags(tags: Vec<TagId>) -> ();
     draft_tag(request: String, insist: bool) -> DraftOutcome;
     get_unfinished_tag() -> Option<UnfinishedTag>;
     keep_unfinished_tag(tag: Option<UnfinishedTag>) -> ();

@@ -66,7 +66,7 @@
   let starting = $state(false);
   async function applyRest() {
     starting = true;
-    const job = await attempt(commands.applyTag(tag.id, { type: "everything" }));
+    const job = await attempt(commands.applyTags([tag.id], { type: "everything" }));
     starting = false;
     if (job === undefined) return;
     await library.loadJobs();

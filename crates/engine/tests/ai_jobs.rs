@@ -296,7 +296,10 @@ fn a_tag_is_made_tried_improved_and_applied() {
     };
     let tag = app.create_tag(definition);
     assert_eq!(
-        engine.apply_tag(tag, ApplyTarget::Everything).unwrap_err().code,
+        engine
+            .apply_tags(vec![tag], ApplyTarget::Everything)
+            .unwrap_err()
+            .code,
         ErrorCode::TrialRequired
     );
 
@@ -355,7 +358,7 @@ fn a_tag_is_made_tried_improved_and_applied() {
     // Trying is no decision, applying is one for good.
     let last = engine.get_last_change().unwrap();
     assert_eq!(last.unwrap().kind, ChangeKind::Question);
-    engine.apply_tag(tag, ApplyTarget::Everything).unwrap();
+    engine.apply_tags(vec![tag], ApplyTarget::Everything).unwrap();
     assert_eq!(engine.get_last_change().unwrap(), None);
     app.wait_until_idle();
     assert_eq!(
@@ -429,7 +432,7 @@ fn a_tag_for_a_search_covers_only_the_photos_found_now() {
     };
     assert_eq!(applied(), (Applied::Later, vec![]));
     assert_eq!(engine.estimate_apply(tag, target.clone()).unwrap().photos, 30);
-    engine.apply_tag(tag, target).unwrap();
+    engine.apply_tags(vec![tag], target).unwrap();
     app.wait_until_idle();
     assert_eq!(applied(), (Applied::Selection, vec![query]));
     add_photos(&app.store, 1000, 3);
@@ -439,6 +442,45 @@ fn a_tag_for_a_search_covers_only_the_photos_found_now() {
         app.count("SELECT count(*) FROM ai_answer WHERE photo_id >= 1000"),
         27
     );
+}
+
+#[test]
+fn several_tags_are_applied_together_or_not_at_all() {
+    let app = App::new(230, FakeModels::default());
+    app.finish_trial();
+    let engine = app.engine();
+    let tags = ["하나", "둘", "셋"].map(|name| {
+        app.create_tag(TagDefinition {
+            name: name.into(),
+            ..bicycle()
+        })
+    });
+    for tag in &tags[..2] {
+        engine.start_trial(Some(*tag)).unwrap();
+        app.wait_until_idle();
+    }
+    let drafts = || engine.list_tags().unwrap().iter().filter(|tag| tag.draft).count();
+    let query = SearchQuery::default();
+    for target in [ApplyTarget::Everything, ApplyTarget::Search { query }] {
+        let error = engine.apply_tags(tags.to_vec(), target).unwrap_err();
+        assert_eq!(error.code, ErrorCode::TrialRequired);
+    }
+    // A built-in tag with its own wording.
+    let error = engine.confirm_tags(vec![tags[0], TagId(1)]).unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidInput);
+    assert_eq!((drafts(), app.jobs().len()), (3, 0));
+
+    engine
+        .apply_tags(vec![tags[0], tags[1], tags[0]], ApplyTarget::Everything)
+        .unwrap();
+    assert_eq!(app.count("SELECT count(*) FROM job WHERE kind = 'tags'"), 2);
+    app.wait_until_idle();
+    for tag in &tags[..2] {
+        let left = engine.estimate_apply(*tag, ApplyTarget::Everything).unwrap();
+        assert_eq!(left.photos, 0);
+    }
+    engine.confirm_tags(vec![tags[2]]).unwrap();
+    assert_eq!(drafts(), 0);
 }
 
 #[test]

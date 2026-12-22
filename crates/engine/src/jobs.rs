@@ -197,9 +197,6 @@ pub enum ResumeMode {
     WithoutGpu,
 }
 
-/// The scope `()` as JSON.
-const NO_SCOPE: &str = "null";
-
 impl Context {
     /// Whether there is something to do for a face job and the user wants it.
     pub(crate) fn lacks_faces(&self) -> AppResult<bool> {
@@ -235,6 +232,20 @@ impl Context {
     }
 }
 
+pub(crate) struct NewJob {
+    scope: String,
+    /// Only these, whatever comes in later.
+    photos: Option<Vec<PhotoId>>,
+}
+
+impl NewJob {
+    pub fn new(scope: &impl Serialize, photos: Option<Vec<PhotoId>>) -> AppResult<Self> {
+        let scope =
+            serde_json::to_string(scope).map_err(|_| AppError::new(ErrorCode::Internal, "job scope"))?;
+        Ok(Self { scope, photos })
+    }
+}
+
 impl Engine {
     /// Queues a job. While the same kind with the same scope is open, that job goes on
     /// instead. `photos` fixes the set of photos in `job_photo`. Writes to the database, so
@@ -245,9 +256,9 @@ impl Engine {
         scope: &impl Serialize,
         photos: Option<&[PhotoId]>,
     ) -> AppResult<JobId> {
-        let scope =
-            serde_json::to_string(scope).map_err(|_| AppError::new(ErrorCode::Internal, "job scope"))?;
-        self.jobs.start(kind, scope, photos)
+        let job = NewJob::new(scope, photos.map(<[_]>::to_vec))?;
+        let ids = self.jobs.start_with(kind, vec![job], |_| Ok(()))?;
+        Ok(ids[0])
     }
 
     pub fn get_jobs(&self) -> AppResult<JobsOverview> {

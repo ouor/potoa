@@ -210,7 +210,7 @@ impl Engine {
         Ok(store.write(|db| settings::set(db, UNFINISHED_TAG, &tag))?)
     }
 
-    /// As a draft. The trial and `apply_tag` or `confirm_tag` come next.
+    /// As a draft. The trial and `apply_tags` or `confirm_tags` come next.
     pub fn create_tag(&self, definition: TagDefinition) -> AppResult<Tag> {
         self.change_for_good(|db| {
             let definition = criteria::validate(definition, &tags::taken_words(db, None)?)?;

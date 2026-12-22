@@ -135,8 +135,8 @@
     for (const { id } of tags) {
       const outcome: Promise<unknown> =
         scope === "later"
-          ? attempt(commands.confirmTag(id))
-          : attempt(commands.applyTag(id, target));
+          ? attempt(commands.confirmTags([id]))
+          : attempt(commands.applyTags([id], target));
       if ((await outcome) === undefined) {
         done = false;
         break;

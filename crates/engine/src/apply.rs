@@ -2,11 +2,9 @@
 
 use std::collections::HashSet;
 
-use potoa_core::{
-    AppError, AppResult, ErrorCode,
-    ids::{JobId, TagId},
-};
+use potoa_core::{AppError, AppResult, ErrorCode, ids::TagId};
 use potoa_store::{
+    StoreResult, Transaction,
     analysis::{self as rows, Range},
     search,
     tags::{self, TagRow},
@@ -16,7 +14,7 @@ use potoa_store::{
 use crate::{
     Engine,
     jobs::{
-        JobKind,
+        JobKind, NewJob,
         plan::{Plan, QuestionSet, Questions, Scope},
     },
     tags::{ApplyEstimate, ApplyTarget},
@@ -30,56 +28,70 @@ impl Engine {
         self.estimate(&plan)
     }
 
-    /// For tags that are asked separately. Also turns a draft into a real tag.
-    pub fn apply_tag(&self, tag: TagId, target: ApplyTarget) -> AppResult<JobId> {
-        let tag = self.separate_tag(tag)?;
-        let store = &self.context.store;
-        if !store.read(|db| trial::is_finished(db, tag.revision))? {
+    /// For tags that are asked separately. Also turns drafts into real tags. All of them or,
+    /// after an error, none.
+    pub fn apply_tags(&self, tags: Vec<TagId>, target: ApplyTarget) -> AppResult<()> {
+        let tags = self.separate_tags(tags)?;
+        let tried = |db: &Transaction<'_>| {
+            let revisions = tags.iter().map(|tag| trial::is_finished(db, tag.revision));
+            revisions.collect::<StoreResult<Vec<_>>>()
+        };
+        if self.context.store.read(tried)?.contains(&false) {
             return Err(AppError::new(
                 ErrorCode::TrialRequired,
                 "this question was not tried",
             ));
         }
-        let fixed = match &target {
+        let search = match &target {
             ApplyTarget::Everything => None,
-            ApplyTarget::Search { .. } => Some(self.plan_apply(&tag, &target)?.photo_ids()),
+            ApplyTarget::Search { query } => Some(query),
         };
-        store.write(|db| {
-            rows::confirm(db, tag.id)?;
-            if fixed.is_none() {
-                rows::apply_to_everything(db, tag.revision)?;
+        let mut jobs = Vec::new();
+        for tag in &tags {
+            let scope = Scope {
+                questions: Questions::Tag {
+                    tag: tag.id,
+                    revision: tag.revision,
+                },
+                fixed: search.is_some(),
+                search: search.cloned(),
+            };
+            let plan = search.map(|_| self.plan_apply(tag, &target)).transpose()?;
+            jobs.push(NewJob::new(&scope, plan.map(|plan| plan.photo_ids()))?);
+        }
+        self.jobs.start_with(JobKind::Tags, jobs, |db| {
+            for tag in &tags {
+                rows::confirm(db, tag.id)?;
+                if search.is_none() {
+                    rows::apply_to_everything(db, tag.revision)?;
+                }
             }
             undo::forget(db)
         })?;
-        let scope = Scope {
-            questions: Questions::Tag {
-                tag: tag.id,
-                revision: tag.revision,
-            },
-            fixed: fixed.is_some(),
-            search: match target {
-                ApplyTarget::Everything => None,
-                ApplyTarget::Search { query } => Some(query),
-            },
-        };
-        self.start_job(JobKind::Tags, &scope, fixed.as_deref())
+        Ok(())
     }
 
-    /// Keeps the tag for the trial photos, to be applied later.
-    pub fn confirm_tag(&self, tag: TagId) -> AppResult<()> {
-        let tag = self.separate_tag(tag)?;
+    /// Keeps the tags for the trial photos, to be applied later. All or none, as above.
+    pub fn confirm_tags(&self, tags: Vec<TagId>) -> AppResult<()> {
+        let tags = self.separate_tags(tags)?;
         Ok(self.context.store.write(|db| {
-            rows::confirm(db, tag.id)?;
+            for tag in &tags {
+                rows::confirm(db, tag.id)?;
+            }
             undo::forget(db)
         })?)
     }
 
     /// The built-in questions are asked about every photo anyway, so they cannot be applied.
-    pub(crate) fn separate_tag(&self, tag: TagId) -> AppResult<TagRow> {
-        let tags = self.context.store.read(rows::separate_tags)?;
-        tags.into_iter()
-            .find(|found| found.id == tag)
-            .ok_or_else(|| AppError::invalid("tag", "not a tag that is asked alone"))
+    fn separate_tags(&self, mut wanted: Vec<TagId>) -> AppResult<Vec<TagRow>> {
+        wanted.sort_unstable();
+        wanted.dedup();
+        let mut tags = self.context.store.read(rows::separate_tags)?;
+        tags.retain(|tag| wanted.contains(&tag.id));
+        if tags.len() < wanted.len() {
+            return Err(AppError::invalid("tags", "not a tag that is asked alone"));
+        }
+        Ok(tags)
     }
 
     /// Without the photos that have an answer already.

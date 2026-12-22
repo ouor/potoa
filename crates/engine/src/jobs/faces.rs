@@ -26,7 +26,6 @@ use crate::Context;
 
 /// Long side of the photo in which faces are searched.
 const IMAGE_SIDE: u32 = 1280;
-/// Names the models and the numbers around them in `potoa-faces`.
 /// Most of the time goes into decoding, and each big photo needs over 100 MB meanwhile.
 const PHOTOS_AT_ONCE: usize = 3;
 /// So many failures in a row are not the photos' fault.

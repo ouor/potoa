@@ -388,27 +388,34 @@ export const tagAnswers: Answers = {
     const left = isSeparate(tag) ? open(tag, query).length : all.length;
     return ok({ photos: left, seconds: trials.size > 0 ? Math.round(left * ALONE) : null });
   },
-  applyTag: (id, target) => {
-    const tag = findTag(id);
-    if (!tag || !isSeparate(tag)) return fail("invalidInput", "tag");
-    if (!tried(tag)) return fail("trialRequired");
-    const left = open(tag, target.type === "search" ? target.query : undefined);
-    tag.draft = false;
-    tag.applied = target.type === "everything" ? "everything" : "selection";
-    tag.appliedTo = target.type === "search" ? [target.query, ...tag.appliedTo] : [];
+  applyTags: (ids, target) => {
+    const chosen = ids.map(findTag);
+    if (!chosen.every((tag) => tag && isSeparate(tag))) return fail("invalidInput", "tags");
+    const real = chosen.filter((tag) => tag !== undefined);
+    if (!real.every(tried)) return fail("trialRequired");
+    const query = target.type === "search" ? target.query : undefined;
+    const left = real.map((tag) => ({ tag, photos: open(tag, query) }));
+    for (const tag of real) {
+      tag.draft = false;
+      tag.applied = query ? "selection" : "everything";
+      tag.appliedTo = query ? [query, ...tag.appliedTo] : [];
+    }
     emit({ type: "libraryChanged" });
-    // The real app puts it behind the running analysis; here it is just left out.
-    if (running("tags") || left.length === 0) return ok(99);
-    const done = () => {
-      ask(tag, left);
-      show();
-    };
-    return startJob("tags", left.length, { done });
+    const count = left.reduce((sum, { photos }) => sum + photos.length, 0);
+    // The real app puts them behind the running analysis; here they are just left out.
+    if (!running("tags") && count > 0) {
+      const done = () => {
+        for (const { tag, photos } of left) ask(tag, photos);
+        show();
+      };
+      void startJob("tags", count, { done });
+    }
+    return ok(null);
   },
-  confirmTag: (id) => {
-    const tag = findTag(id);
-    if (!tag) return fail("notFound");
-    tag.draft = false;
+  confirmTags: (ids) => {
+    const chosen = ids.map(findTag);
+    if (!chosen.every((tag) => tag && isSeparate(tag))) return fail("invalidInput", "tags");
+    for (const tag of chosen) if (tag) tag.draft = false;
     emit({ type: "libraryChanged" });
     return ok(null);
   },

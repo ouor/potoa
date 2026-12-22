@@ -8,13 +8,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use potoa_core::{
-    AppError, AppResult, DiskShortage, ErrorCode,
-    ids::{JobId, PhotoId},
-};
-use potoa_store::jobs as rows;
+use potoa_core::{AppError, AppResult, DiskShortage, ErrorCode, ids::JobId};
+use potoa_store::{StoreResult, Transaction, jobs as rows};
 
-use super::{Job, JobKind, JobStatus, Progress, ResumeMode, Step, Work, open};
+use super::{Job, JobKind, JobStatus, NewJob, Progress, ResumeMode, Step, Work, open};
 use crate::{Context, Event};
 
 const JOBS_EVENT_EVERY: Duration = Duration::from_millis(250);
@@ -76,6 +73,16 @@ struct Entry {
     progress: Progress,
     problem: Option<ErrorCode>,
     shortage: Option<DiskShortage>,
+}
+
+impl Entry {
+    fn go_on(&mut self, mode: ResumeMode) {
+        self.wish = Wish::Run;
+        self.mode = mode;
+        self.started = false;
+        self.problem = None;
+        self.shortage = None;
+    }
 }
 
 /// What a lane has open. It stays open between steps.
@@ -143,8 +150,15 @@ impl Scheduler {
     }
 
     /// While the same job is open, it goes on instead of a second one.
-    pub fn start(&self, kind: JobKind, scope: String, photos: Option<&[PhotoId]>) -> AppResult<JobId> {
-        self.shared.start(kind, scope, photos)
+    /// Starts the jobs and makes `change` together, or neither. A job that is open for the
+    /// same scope goes on instead of a second one.
+    pub fn start_with(
+        &self,
+        kind: JobKind,
+        jobs: Vec<NewJob>,
+        change: impl FnOnce(&Transaction<'_>) -> StoreResult<()>,
+    ) -> AppResult<Vec<JobId>> {
+        self.shared.start_with(kind, jobs, change)
     }
 
     pub fn pause(&self, job: JobId) -> AppResult<()> {
@@ -441,31 +455,52 @@ impl Shared {
         Ok(stored?)
     }
 
-    fn start(&self, kind: JobKind, scope: String, photos: Option<&[PhotoId]>) -> AppResult<JobId> {
+    fn start_with(
+        &self,
+        kind: JobKind,
+        jobs: Vec<NewJob>,
+        change: impl FnOnce(&Transaction<'_>) -> StoreResult<()>,
+    ) -> AppResult<Vec<JobId>> {
         let mut state = self.lock();
-        let same = |job: &&Entry| photos.is_none() && job.kind == kind && job.scope == scope;
-        if let Some(id) = state.jobs.iter().find(same).map(|job| job.id) {
-            drop(state);
-            self.resume(id, ResumeMode::Normal)?;
-            return Ok(id);
+        let ids = self.context.store.write(|db| {
+            change(db)?;
+            let mut ids = Vec::new();
+            for job in &jobs {
+                let same =
+                    |open: &&Entry| job.photos.is_none() && open.kind == kind && open.scope == job.scope;
+                ids.push(match state.jobs.iter().find(same) {
+                    Some(open) => {
+                        if open.wish != Wish::Run {
+                            rows::set_status(db, open.id, "queued", None)?;
+                        }
+                        open.id
+                    }
+                    None => rows::insert(db, kind.name(), &job.scope, job.photos.as_deref())?,
+                });
+            }
+            Ok(ids)
+        })?;
+        for (job, &id) in jobs.into_iter().zip(&ids) {
+            match state.entry(id) {
+                Some(open) if open.wish != Wish::Run => open.go_on(ResumeMode::Normal),
+                Some(_) => {}
+                None => state.jobs.push(Entry {
+                    id,
+                    kind,
+                    scope: job.scope,
+                    wish: Wish::Run,
+                    mode: ResumeMode::Normal,
+                    started: false,
+                    total: None,
+                    progress: Progress::default(),
+                    problem: None,
+                    shortage: None,
+                }),
+            }
         }
-        let store = &self.context.store;
-        let id = store.write(|db| rows::insert(db, kind.name(), &scope, photos))?;
-        state.jobs.push(Entry {
-            id,
-            kind,
-            scope,
-            wish: Wish::Run,
-            mode: ResumeMode::Normal,
-            started: false,
-            total: None,
-            progress: Progress::default(),
-            problem: None,
-            shortage: None,
-        });
         drop(state);
         self.announce_jobs(true);
-        Ok(id)
+        Ok(ids)
     }
 
     fn resume(&self, job: JobId, mode: ResumeMode) -> AppResult<()> {
@@ -475,11 +510,7 @@ impl Shared {
             self.context
                 .store
                 .write(|db| rows::set_status(db, job, "queued", None))?;
-            entry.wish = Wish::Run;
-            entry.mode = mode;
-            entry.started = false;
-            entry.problem = None;
-            entry.shortage = None;
+            entry.go_on(mode);
         }
         drop(state);
         self.announce_jobs(true);
@@ -509,7 +540,7 @@ impl Shared {
         let has_faces = state.jobs.iter().any(|job| job.kind == JobKind::Faces);
         drop(state);
         if is_open && !has_faces {
-            self.start(JobKind::Faces, super::NO_SCOPE.to_owned(), None)?;
+            self.start_with(JobKind::Faces, vec![NewJob::new(&(), None)?], |_| Ok(()))?;
         }
         Ok(())
     }
