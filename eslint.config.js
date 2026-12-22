@@ -25,6 +25,9 @@ export default ts.config(
   {
     files: ["**/*.svelte", "**/*.svelte.ts"],
     languageOptions: { parserOptions: { parser: ts.parser, svelteConfig } },
+    // Sets and maps here are replaced and never changed: thousands of photos in one
+    // signal instead of a signal each.
+    rules: { "svelte/prefer-svelte-reactivity": "off" },
   },
   {
     files: ["src/**"],

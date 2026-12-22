@@ -12,14 +12,17 @@
     "check": "svelte-check --workspace src --tsconfig ../tsconfig.json --config ../svelte.config.js --fail-on-warnings",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write . && cargo fmt --all",
-    "test": "vitest run",
+    "test": "vitest run --mode mock",
     "bindings": "node tools/update-bindings.mjs"
   },
   "dependencies": {
     "@lucide/svelte": "1.94.0",
+    "@tanstack/svelte-virtual": "3.14.4",
     "@tauri-apps/api": "2.13.0",
     "bits-ui": "2.24.3",
-    "pretendard": "1.3.9"
+    "es-hangul": "2.4.0",
+    "pretendard": "1.3.9",
+    "svelte-sonner": "1.2.3"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

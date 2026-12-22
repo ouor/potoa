@@ -8,7 +8,9 @@ export type * from "./bindings";
 
 const mocked = import.meta.env.MODE === "mock";
 
-export const commands: typeof real = mocked ? (await import("./mock")).mockCommands : real;
+const mock = mocked ? await import("./mock") : null;
+
+export const commands: typeof real = mock?.mockCommands ?? real;
 
 /** Thrown by {@link unwrap}. Choose the words by `error.code`; `detail` is for the log. */
 export class CommandError extends Error {
@@ -17,7 +19,7 @@ export class CommandError extends Error {
   }
 }
 
-type Outcome<T> = { status: "ok"; data: T } | { status: "error"; error: AppError };
+export type Outcome<T> = { status: "ok"; data: T } | { status: "error"; error: AppError };
 
 /** Tauri itself refuses arguments it cannot read, such as "2023-13", with plain text. */
 function toAppError(error: AppError | string): AppError {
@@ -34,12 +36,12 @@ export async function unwrap<T>(outcome: Promise<Outcome<T>>): Promise<T> {
 
 /** Calls `listener` until the returned function is called. */
 export function onAppEvent(listener: (event: AppEvent) => void): () => void {
-  if (mocked) return () => undefined;
+  if (mock) return mock.onMockEvent(listener);
   const stop = events.appEvent.listen(({ payload }) => listener(payload));
   return () => void stop.then((unlisten) => unlisten());
 }
 
 /** Address for `<img>`. Pictures come by id only; the UI never handles their bytes. */
 export function pictureUrl(kind: "tile" | "full" | "face", id: number): string {
-  return `http://photo.localhost/${kind}/${id}`;
+  return mock?.mockPictureUrl(kind, id) ?? `http://photo.localhost/${kind}/${id}`;
 }

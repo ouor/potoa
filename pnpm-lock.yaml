@@ -11,15 +11,24 @@ importers:
       '@lucide/svelte':
         specifier: 1.94.0
         version: 1.94.0(svelte@5.63.0(@typescript-eslint/types@8.76.0))
+      '@tanstack/svelte-virtual':
+        specifier: 3.14.4
+        version: 3.14.4(svelte@5.63.0(@typescript-eslint/types@8.76.0))
       '@tauri-apps/api':
         specifier: 2.13.0
         version: 2.13.0
       bits-ui:
         specifier: 2.24.3
         version: 2.24.3(@internationalized/date@3.12.4)(svelte@5.63.0(@typescript-eslint/types@8.76.0))
+      es-hangul:
+        specifier: 2.4.0
+        version: 2.4.0
       pretendard:
         specifier: 1.3.9
         version: 1.3.9
+      svelte-sonner:
+        specifier: 1.2.3
+        version: 1.2.3(svelte@5.63.0(@typescript-eslint/types@8.76.0))
     devDependencies:
       '@eslint/js':
         specifier: 10.0.1
@@ -331,6 +340,14 @@ packages:
 
   '@swc/helpers@0.5.24':
     resolution: {integrity: sha512-6tcXo4kA8HgGO7AVmawB57RYi/piBPYVHVcO6dXjX+SZw8GoHmi262sp4v2Ha2kNP9Cx84qei27yT+fjS1lxgg==}
+
+  '@tanstack/svelte-virtual@3.14.4':
+    resolution: {integrity: sha512-xlD/skrQiSUOZzn8XyrjWTmqbYNkh8Q/5pEG3Azkp25VGBzEMR60d3Rj8GmKArCZDXSQVpZMokiAmcZhx0PugA==}
+    peerDependencies:
+      svelte: ^3.48.0 || ^4.0.0 || ^5.0.0
+
+  '@tanstack/virtual-core@3.22.2':
+    resolution: {integrity: sha512-z/4l0ofpCPSTQPOlKp7BEzCr0ojvKwjJ1RYadtgILUqhTM15hsRPJ5nCKCWRiphZzqT9tBJjBD+Ol81FgK+PCg==}
 
   '@tauri-apps/api@2.13.0':
     resolution: {integrity: sha512-O0uLpOZcFxbHMtkSv8sE6WNTuoUu4pOHtKQn0R6GPAFNJaOgaFa+LrR3emw1jRWA9ebVC8PZUS3Q2p881yFNrA==}
@@ -648,6 +665,9 @@ packages:
   entities@9.0.0:
     resolution: {integrity: sha512-oJFNDJg3kTPwAD1cNn2+WmUq4wFoo09npc3Ydf1D7ED4smRiWrsKnaLxykrTWgyGEcusc87P5dxlAleol9kpkg==}
     engines: {node: '>=20.19.0'}
+
+  es-hangul@2.4.0:
+    resolution: {integrity: sha512-9ouVct+rsUw7d5+JeyEV+Lf4PAytSK4cWnLGHM4FJDyG9BS5d3iSPnEmH/rVgmSyxyps5cWZ+NeDAlJyq8eKaw==}
 
   es-module-lexer@2.3.2:
     resolution: {integrity: sha512-poHGpORABojJJucnV9KbOavETW8lBVnphkW77ER5/BQ5Fz7oXSoCNek7IH3vR5nRjdsEz926ibFYX8KtLQmdyw==}
@@ -1167,6 +1187,11 @@ packages:
       svelte:
         optional: true
 
+  svelte-sonner@1.2.3:
+    resolution: {integrity: sha512-SjQaDI/k6L/ordD2w84XOkGv3kaZwyGRsJzR+lHW097/aJCaydvp63VblMTFsrakm58BxRjUSySK/BWH9jdY1Q==}
+    peerDependencies:
+      svelte: ^5.0.0
+
   svelte-toolbelt@0.10.7:
     resolution: {integrity: sha512-gjuUVEEpo38UJCeI1ssE3NxG31tYENczPTcTGTXf4338qAQNdR9I1oAEbQY0KQFmbdUojNIhHuRNix7ThwFNxQ==}
     engines: {node: '>=18', pnpm: '>=8.7.0'}
@@ -1572,6 +1597,13 @@ snapshots:
 
   '@swc/helpers@0.5.24': {}
 
+  '@tanstack/svelte-virtual@3.14.4(svelte@5.63.0(@typescript-eslint/types@8.76.0))':
+    dependencies:
+      '@tanstack/virtual-core': 3.22.2
+      svelte: 5.63.0(@typescript-eslint/types@8.76.0)
+
+  '@tanstack/virtual-core@3.22.2': {}
+
   '@tauri-apps/api@2.13.0': {}
 
   '@tauri-apps/cli-darwin-arm64@2.13.1':
@@ -1872,6 +1904,8 @@ snapshots:
   dom-accessibility-api@0.5.16: {}
 
   entities@9.0.0: {}
+
+  es-hangul@2.4.0: {}
 
   es-module-lexer@2.3.2: {}
 
@@ -2360,6 +2394,10 @@ snapshots:
       postcss-selector-parser: 7.2.1
       semver: 7.8.6
     optionalDependencies:
+      svelte: 5.63.0(@typescript-eslint/types@8.76.0)
+
+  svelte-sonner@1.2.3(svelte@5.63.0(@typescript-eslint/types@8.76.0)):
+    dependencies:
       svelte: 5.63.0(@typescript-eslint/types@8.76.0)
 
   svelte-toolbelt@0.10.7(svelte@5.63.0(@typescript-eslint/types@8.76.0)):
