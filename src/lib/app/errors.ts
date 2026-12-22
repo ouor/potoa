@@ -45,6 +45,10 @@ export const ERROR_WORDS: Record<ErrorCode, Words> = {
   fileChanged: { title: "다른 프로그램이 바꾼 파일이에요" },
   fileTimeout: { title: "파일을 읽는 데 너무 오래 걸렸어요", help: "다음 확인 때 다시 읽어요" },
   formatUnsupported: { title: "아직 볼 수 없는 형식이에요" },
+  originalLeft: {
+    title: "저장하다 만 원본이 따로 남아 있어요",
+    help: "두 파일을 비교하고 필요한 것을 남겨 주세요",
+  },
   recordUnreadable: { title: "저장 기록을 읽을 수 없어요", help: "파일은 바꾸지 않았어요" },
   folderDisconnected: {
     title: "폴더가 연결되지 않았어요",

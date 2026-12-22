@@ -95,8 +95,11 @@ impl FileSystem for FakeDisk {
         unused()
     }
 
-    fn move_new(&self, _: &Path, _: &Path) -> AppResult<()> {
-        unused()
+    fn move_new(&self, from: &Path, to: &Path) -> AppResult<()> {
+        if to.exists() {
+            return Err(AppError::new(ErrorCode::Internal, "there is a file already"));
+        }
+        fs::rename(from, to).map_err(|e| AppError::io(&e))
     }
 
     fn flush(&self, _: &Path) -> AppResult<()> {

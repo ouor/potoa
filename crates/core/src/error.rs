@@ -43,6 +43,8 @@ pub enum ErrorCode {
     /// A program gave up on it. The disk may be slow or far away.
     FileTimeout,
     FormatUnsupported,
+    /// A save that never ended left the original beside the photo, under another name.
+    OriginalLeft,
     /// What the app stored about a file or a save is damaged or from another version.
     RecordUnreadable,
     FolderDisconnected,

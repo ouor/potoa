@@ -18,7 +18,7 @@ use potoa_core::{
     AppError, AppResult, DiskShortage, ErrorCode,
     ids::{FileId, SaveRunId},
     photo::PhotoFormat,
-    save::{JpegBlocks, SaveInput, SaveOptions, WritableFields, plan, work_name},
+    save::{JpegBlocks, SaveInput, SaveOptions, WritableFields, backup_name, plan, work_name},
 };
 use potoa_store::{
     backup,
@@ -575,7 +575,8 @@ fn settle(context: &Context, item: &mut Item) -> AppResult<()> {
         item.step = back;
         item.code = None;
     } else {
-        // Someone else changed it. A backup, if any, stays: it is the user's photo.
+        // Someone else changed it. A backup, if any, stays: it is the user's photo. The next
+        // import tells of it.
         item.step = if back == Step::Planned {
             Step::Failed
         } else {
@@ -624,7 +625,9 @@ fn work_path(item: &Item, what: &str) -> PathBuf {
 }
 
 fn backup_path(item: &Item) -> PathBuf {
-    Path::new(&item.path).with_file_name(work_name(item.run, item.file, "bak"))
+    let path = Path::new(&item.path);
+    let original = path.file_name().unwrap_or_default().to_string_lossy();
+    path.with_file_name(backup_name(item.run, item.file, &original))
 }
 
 /// ExifTool has a temporary file of its own while it writes.

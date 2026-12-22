@@ -1,6 +1,7 @@
 //! Looking through folders and reading new and changed files (PRD IMP-1 to IMP-6).
 //!
-//! Nothing here starts any AI, and files are only read.
+//! Nothing here starts any AI, and files are only read. The one exception: an original that
+//! a lost save left under its backup name gets its name back (see [`Scan::bring_back`]).
 
 use std::{
     collections::{HashMap, HashSet},
@@ -15,7 +16,7 @@ use potoa_core::{
     file_name::NameContext,
     ids::{FileId, FolderId},
     photo::PhotoFormat,
-    save::{file_of_work_name, is_work_name},
+    save::{file_of_work_name, is_work_name, read_backup_name},
 };
 use potoa_store::{
     backup,
@@ -24,6 +25,7 @@ use potoa_store::{
         self, FileStatus, KnownFile, ProblemStage, ReadFile, ReadProblemRow, SkipReason, Skipped, Stamp,
         path_key,
     },
+    save,
 };
 use serde::{Deserialize, Serialize};
 
@@ -173,7 +175,10 @@ impl Scan {
         };
         match walk.look_at(ENTRIES, self, context) {
             Walked::Partly => self.walks.push(walk),
-            Walked::Completely => self.finish(&walk, context)?,
+            Walked::Completely => {
+                self.bring_back(&mut walk, context)?;
+                self.finish(&walk, context)?;
+            }
             Walked::Disconnected => {
                 context
                     .store
@@ -181,6 +186,49 @@ impl Scan {
             }
         }
         Ok(true)
+    }
+
+    /// Going back to an older copy of the database loses the save that was under way, and the
+    /// original may exist only under its backup name. It gets its place back when that is
+    /// empty. Otherwise both are kept and the user decides.
+    fn bring_back(&mut self, walk: &mut Walk, context: &Context) -> AppResult<()> {
+        let files = &context.ports.files;
+        for path in std::mem::take(&mut walk.backups) {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let backup = read_backup_name(&name);
+            let is_needed = match &backup {
+                Some(backup) => context
+                    .store
+                    .read(|db| save::needs_backup(db, backup.run, backup.file))?,
+                None => false,
+            };
+            // A save that ended meanwhile removed it.
+            let Some(stat) = files.stat(&path).ok().filter(|_| !is_needed) else {
+                continue;
+            };
+            let place = backup
+                .and_then(|backup| backup.original)
+                .map(|original| path.with_file_name(original));
+            // Never overwrites.
+            let found = place.filter(|place| files.move_new(&path, place).is_ok());
+            let stamp = Stamp::of(&stat);
+            let Some(place) = found else {
+                walk.seen.insert(path_key(&path.to_string_lossy()));
+                let path = path.to_string_lossy();
+                context.store.write(|db| {
+                    let code = ErrorCode::OriginalLeft;
+                    library::put_problem(db, &path, stamp, None, ProblemStage::Read, code)
+                })?;
+                continue;
+            };
+            tracing::warn!("an original got its name back");
+            let extension = place.extension().unwrap_or_default().to_string_lossy();
+            if PhotoFormat::from_extension(&extension).is_some() {
+                walk.seen.insert(path_key(&place.to_string_lossy()));
+                self.to_read.push(FoundFile { path: place, stamp });
+            }
+        }
+        Ok(())
     }
 
     fn finish(&self, walk: &Walk, context: &Context) -> AppResult<()> {
@@ -277,6 +325,8 @@ struct Walk {
     /// Photos next to which a save left work files. For a moment such a photo exists only
     /// as its backup, so it does not count as gone.
     saving: HashSet<FileId>,
+    /// Photos under the name that a save gives them for a moment.
+    backups: Vec<PathBuf>,
     skipped: Skipped,
 }
 
@@ -298,6 +348,7 @@ impl Walk {
             unreadable: Vec::new(),
             back: Vec::new(),
             saving: HashSet::new(),
+            backups: Vec::new(),
             skipped: Skipped::new(),
         }
     }
@@ -356,6 +407,9 @@ impl Walk {
         let name = entry.file_name().to_string_lossy().into_owned();
         if is_work_name(&name) {
             self.saving.extend(file_of_work_name(&name));
+            if name.ends_with(".bak") {
+                self.backups.push(path);
+            }
             return;
         }
         // Links could lead in circles or show the same files twice.

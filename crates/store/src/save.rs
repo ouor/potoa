@@ -502,6 +502,18 @@ pub fn put(db: &Transaction<'_>, item: &Item) -> StoreResult<()> {
     Ok(())
 }
 
+/// Whether a save may still need the backup of a file. Not after going back to an older
+/// copy of the database, for example.
+pub fn needs_backup(db: &Transaction<'_>, run: SaveRunId, file: FileId) -> StoreResult<bool> {
+    Ok(db
+        .prepare_cached(
+            "SELECT 1 FROM save_run WHERE status IN ('running', 'restoring')
+             UNION ALL SELECT 1 FROM save_item
+             WHERE run_id = ?1 AND file_id = ?2 AND step IN ('replacing', 'restoring')",
+        )?
+        .exists([run.0, file.0])?)
+}
+
 /// Leaves the file of an unreadable record out of its run.
 pub fn give_up(db: &Transaction<'_>, item: &Unreadable) -> StoreResult<()> {
     let step = match item.step {

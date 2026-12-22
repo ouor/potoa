@@ -12,10 +12,48 @@ use crate::{
 
 const WORK_PREFIX: &str = ".potoa-";
 
-/// Name of a copy or backup that lies next to a photo while it is being saved. `ending`
-/// is "bak" or "tmp.jpg".
+/// Name of a copy that lies next to a photo while it is being saved. `ending` is like
+/// "tmp.jpg".
 pub fn work_name(run: SaveRunId, file: FileId, ending: &str) -> String {
     format!("{WORK_PREFIX}{}-{}.{ending}", run.0, file.0)
+}
+
+/// Name of the photo itself between two steps of a save. Says what it was called, for the
+/// case that the database is lost meanwhile.
+pub fn backup_name(run: SaveRunId, file: FileId, original: &str) -> String {
+    /// UTF-16 units that Windows allows.
+    const LONGEST: usize = 255;
+    let name = work_name(run, file, &format!("{original}.bak"));
+    if name.encode_utf16().count() <= LONGEST {
+        name
+    } else {
+        work_name(run, file, "bak")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupOf {
+    pub run: SaveRunId,
+    pub file: FileId,
+    /// `None`: the name was too long to be kept.
+    pub original: Option<String>,
+}
+
+/// What a [`backup_name`] says.
+pub fn read_backup_name(name: &str) -> Option<BackupOf> {
+    let (run, rest) = name
+        .strip_prefix(WORK_PREFIX)?
+        .strip_suffix(".bak")?
+        .split_once('-')?;
+    let (file, original) = match rest.split_once('.') {
+        Some((file, original)) => (file, Some(original.to_owned())),
+        None => (rest, None),
+    };
+    Some(BackupOf {
+        run: SaveRunId(run.parse().ok()?),
+        file: FileId(file.parse().ok()?),
+        original,
+    })
 }
 
 /// Such a file is never a photo of its own.
@@ -321,6 +359,26 @@ mod tests {
         assert_eq!(file_of_work_name(&name), Some(FileId(345)));
         assert_eq!(file_of_work_name(".potoa-notes.txt"), None);
         assert!(!is_work_name("potoa-12-345.jpg"));
+    }
+
+    #[test]
+    fn backups_say_what_they_were_called() {
+        let read = |original: Option<&str>| {
+            Some(BackupOf {
+                run: SaveRunId(7),
+                file: FileId(1),
+                original: original.map(str::to_owned),
+            })
+        };
+        let name = |original| backup_name(SaveRunId(7), FileId(1), original);
+        assert_eq!(name("바다 1.jpg"), ".potoa-7-1.바다 1.jpg.bak");
+        assert_eq!(read_backup_name(&name("바다 1.jpg")), read(Some("바다 1.jpg")));
+        assert_eq!(file_of_work_name(&name("바다 1.jpg")), Some(FileId(1)));
+        assert_eq!(name(&"a".repeat(250)), ".potoa-7-1.bak");
+        assert_eq!(read_backup_name(".potoa-7-1.bak"), read(None));
+        for other in [".potoa-7-1.tmp.jpg", ".potoa-notes.bak", "photo.bak"] {
+            assert_eq!(read_backup_name(other), None);
+        }
     }
 
     #[test]

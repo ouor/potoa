@@ -171,6 +171,30 @@ fn a_folder_that_cannot_be_opened_is_counted() {
 }
 
 #[test]
+fn an_original_that_a_lost_save_left_behind_is_not_forgotten() {
+    let app = App::new();
+    app.file("sub/.potoa-7-1.sea.jpg.bak", "hash=a");
+    app.file("both.jpg", "hash=new");
+    app.file(".potoa-7-2.both.jpg.bak", "hash=old");
+    app.file(".potoa-7-3.bak", "hash=nameless");
+    app.add(&app.photos());
+    assert!(app.photos().join("sub/sea.jpg").is_file());
+    app.photo_at("sub/sea.jpg");
+    assert_eq!(app.all().photos.len(), 2);
+    let problems = app.engine.list_problem_files().unwrap();
+    assert_eq!(problems.len(), 2);
+    assert!(problems.iter().all(|file| file.code == ErrorCode::OriginalLeft));
+
+    // The user looks at them: one becomes a photo again, one goes.
+    let path = |name: &str| app.photos().join(name);
+    fs::rename(path(".potoa-7-2.both.jpg.bak"), path("old.jpg")).unwrap();
+    fs::remove_file(path(".potoa-7-3.bak")).unwrap();
+    app.rescan();
+    assert_eq!(app.all().photos.len(), 3);
+    assert_eq!(app.engine.list_problem_files().unwrap(), []);
+}
+
+#[test]
 fn moved_deleted_and_unplugged_files() {
     let app = App::new();
     for index in 0..45 {
