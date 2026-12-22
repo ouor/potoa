@@ -8,6 +8,7 @@ use std::{fs, path::Path};
 
 use potoa_core::{
     AppResult, ErrorCode,
+    faces::CHILDHOOD,
     ids::{ClusterId, FaceId, PersonId, PhotoId},
     search::{PersonState, SearchQuery},
 };
@@ -115,7 +116,8 @@ impl App {
     /// Files of the app that contain the vector of the face, also as a leftover.
     fn files_with_face(&self, angle: f32) -> usize {
         let (y, x) = angle.to_radians().sin_cos();
-        let vector = [x.to_le_bytes(), y.to_le_bytes()].concat();
+        // As the model gives it.
+        let vector = [(x + CHILDHOOD[0]).to_le_bytes(), (y + CHILDHOOD[1]).to_le_bytes()].concat();
         let entries = |folder: &Path| fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path());
         let folder = self.folder.path();
         entries(folder)
@@ -205,13 +207,13 @@ fn new_faces_never_join_a_named_person() {
 #[test]
 fn a_question_that_was_answered_is_not_asked_again() {
     for answer in [PairAnswer::Different, PairAnswer::Unknown] {
-        let app = scanned(&[&[0.0], &[1.0], &[2.0], &[71.0], &[72.0]]);
+        let app = scanned(&[&[0.0], &[1.0], &[2.0], &[64.0], &[65.0]]);
         let first = app.name(1, "첫째");
         assert_eq!(app.found(first).1, [4, 5]);
         app.answer(answer);
         assert_eq!(app.questions(), 0);
         assert!(app.found(first).1.is_empty());
-        app.add_photo(6, &[71.0]);
+        app.add_photo(6, &[64.0]);
         assert_eq!(app.questions(), 0);
         assert_eq!(app.found(first).0, [1, 2, 3]);
     }
@@ -219,13 +221,22 @@ fn a_question_that_was_answered_is_not_asked_again() {
 
 #[test]
 fn different_groups_stay_apart_when_faces_come_between_them() {
-    let app = scanned(&[&[0.0], &[1.0], &[70.0], &[71.0]]);
+    let app = scanned(&[&[0.0], &[1.0], &[64.0], &[65.0]]);
     assert_eq!(app.questions(), 1);
     app.answer(PairAnswer::Different);
     for photo in 5..10 {
-        app.add_photo(photo, &[35.0]);
+        app.add_photo(photo, &[32.0]);
     }
     assert_ne!(app.group_of(1), app.group_of(3));
+    assert_eq!(app.questions(), 0);
+}
+
+#[test]
+fn siblings_in_one_photo_are_two_people() {
+    // As alike as faces can be.
+    let app = scanned(&[&[0.0, 1.0], &[0.0], &[0.0, 1.0]]);
+    assert_eq!(app.photos_in(app.group_of(2)).len(), 3);
+    assert_eq!(app.count("SELECT count(DISTINCT cluster_id) FROM face"), 2);
     assert_eq!(app.questions(), 0);
 }
 

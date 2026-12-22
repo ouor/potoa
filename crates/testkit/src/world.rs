@@ -10,7 +10,7 @@ use std::{
 
 use potoa_core::{
     AppError, AppResult, ErrorCode,
-    faces::{DIMENSIONS, Embedding},
+    faces::{CHILDHOOD, DIMENSIONS},
     photo::{Orientation, PhotoFormat},
     ports::{
         AssetId, AssetInfo, AssetStore, DetectedFace, FaceAnalyzer, FaceBox, FileMetadata, FileStat,
@@ -79,7 +79,7 @@ pub struct FakeFaces(Arc<Mutex<BTreeMap<u32, Vec<f32>>>>);
 
 impl FakeFaces {
     /// Each face is an angle in degrees, and two are as similar as the cosine between them:
-    /// up to 66 degrees is the same person, up to 75 is worth a question.
+    /// up to 60 degrees is the same person, up to 66 is worth a question.
     pub fn put(&self, photo: u32, faces: &[f32]) {
         let mut photos = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         photos.insert(photo, faces.to_vec());
@@ -98,6 +98,11 @@ impl FaceAnalyzer for FakeFaces {
         let faces = angles.map(|(index, angle)| {
             let mut vector = Box::new([0.0; DIMENSIONS]);
             (vector[1], vector[0]) = angle.to_radians().sin_cos();
+            // The other way round than `Embedding::telling`.
+            vector
+                .iter_mut()
+                .zip(CHILDHOOD)
+                .for_each(|(value, common)| *value += common);
             DetectedFace {
                 area: FaceBox {
                     left: index as f32 * 0.1,
@@ -106,7 +111,7 @@ impl FaceAnalyzer for FakeFaces {
                     height: 0.1,
                 },
                 score: 0.9,
-                embedding: Embedding(vector),
+                vector,
             }
         });
         Ok(faces.collect())

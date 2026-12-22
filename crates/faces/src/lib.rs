@@ -14,7 +14,7 @@ use std::{
 use ort::{environment::Environment, session::Session, value::TensorRef};
 use potoa_core::{
     AppError, AppResult, ErrorCode,
-    faces::{DIMENSIONS, Embedding},
+    faces::DIMENSIONS,
     ports::{DetectedFace, FaceAnalyzer, FaceBox, RgbImage},
 };
 
@@ -80,14 +80,14 @@ impl FaceAnalyzer for FaceModels {
                         height: face.height / height,
                     },
                     score: face.score,
-                    embedding: describe(&mut sessions.recognizer, &align::crop(photo, &face.points))?,
+                    vector: describe(&mut sessions.recognizer, &align::crop(photo, &face.points))?,
                 })
             })
             .collect()
     }
 }
 
-fn describe(recognizer: &mut Session, crop: &[f32]) -> AppResult<Embedding> {
+fn describe(recognizer: &mut Session, crop: &[f32]) -> AppResult<Box<[f32; DIMENSIONS]>> {
     let side = align::SIDE as i64;
     let input = TensorRef::from_array_view(([1, 3, side, side], crop)).map_err(|_| failed("face input"))?;
     let outputs = recognizer
@@ -106,7 +106,7 @@ fn describe(recognizer: &mut Session, crop: &[f32]) -> AppResult<Embedding> {
         return Err(failed("face vector"));
     }
     vector.iter_mut().for_each(|value| *value /= length);
-    Ok(Embedding(vector))
+    Ok(vector)
 }
 
 pub(crate) fn failed(what: &str) -> AppError {

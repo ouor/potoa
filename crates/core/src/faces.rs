@@ -1,16 +1,53 @@
 //! Which faces belong together, and which groups to ask about (PRD 4.4).
 
-use std::{cmp::Reverse, collections::HashMap};
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+};
 
-use crate::ids::{ClusterId, FaceId, PersonId};
+use crate::ids::{ClusterId, FaceId, PersonId, PhotoId};
 
 pub const DIMENSIONS: usize = 128;
+
+/// What all children have in common for SFace: the average vector of 352 children in COCO
+/// photos (`tools/model-bench/child_faces.py`). The model learned from adults, so to it
+/// one child looks much like any other.
+#[rustfmt::skip]
+pub const CHILDHOOD: [f32; DIMENSIONS] = [
+    -0.0537, -0.0099, 0.0635, 0.0129, 0.0436, 0.0459, -0.0292, -0.0679,
+    -0.0501, 0.0187, 0.0689, 0.0992, 0.0367, 0.0074, 0.0180, 0.0129,
+    -0.0308, -0.0149, -0.0222, 0.0021, 0.0485, -0.0277, 0.0162, -0.0485,
+    0.0271, 0.0220, -0.0328, 0.0030, 0.0129, -0.0149, 0.0295, 0.0066,
+    0.0246, 0.0071, -0.0146, -0.0185, 0.0024, 0.0173, 0.0159, -0.0186,
+    -0.0071, 0.0118, 0.0023, -0.0104, 0.0490, -0.0584, -0.0303, -0.0511,
+    0.0041, 0.0389, -0.0032, 0.0000, -0.0183, 0.0192, 0.0339, 0.0086,
+    0.0386, -0.1051, -0.0228, -0.0096, -0.0128, -0.0054, -0.0881, -0.0282,
+    0.0407, -0.0008, 0.0740, 0.0237, -0.0368, 0.0447, -0.0399, -0.0034,
+    0.0240, -0.0647, 0.0366, -0.0131, 0.0231, -0.0287, -0.0942, -0.0465,
+    -0.0233, 0.0074, -0.0501, -0.0048, -0.0381, 0.0242, 0.0249, -0.0641,
+    0.0331, -0.0160, -0.0299, 0.0630, 0.0564, 0.0732, -0.0171, -0.0490,
+    -0.0463, 0.0474, -0.0207, 0.0425, -0.0272, 0.0493, -0.0343, -0.0183,
+    -0.0304, -0.0643, -0.0061, -0.0495, 0.0385, 0.0312, 0.0814, 0.0180,
+    -0.0582, -0.0835, 0.0521, 0.0318, -0.0269, 0.0259, -0.0144, 0.0588,
+    0.0388, -0.0005, 0.0321, 0.0016, 0.0176, -0.0567, -0.0233, -0.0365,
+];
 
 /// SFace vector. Of unit length for one face, shorter for the average of a group.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Embedding(pub Box<[f32; DIMENSIONS]>);
 
 impl Embedding {
+    /// From what the model says about a face, which is also what the database keeps, to
+    /// what tells people apart. All similarities here are between these.
+    pub fn telling(mut said: Box<[f32; DIMENSIONS]>) -> Self {
+        for (value, common) in said.iter_mut().zip(CHILDHOOD) {
+            *value -= common;
+        }
+        let length = product(&said, &said).sqrt();
+        said.iter_mut().for_each(|value| *value /= length);
+        Self(said)
+    }
+
     /// The average of unit vectors. `None` without any.
     pub fn average<'a>(faces: impl IntoIterator<Item = &'a Self>) -> Option<Self> {
         let mut faces = faces.into_iter();
@@ -28,7 +65,7 @@ impl Embedding {
     }
 }
 
-/// Cosine similarities. First values from SPIKE.md; children are not measured yet.
+/// Cosine similarities, chosen with children of COCO and adults of LFW (docs/dev/core/people.md).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GroupingScores {
     pub join: f32,
@@ -38,14 +75,14 @@ pub struct GroupingScores {
 impl Default for GroupingScores {
     fn default() -> Self {
         Self {
-            join: 0.40,
-            ask_from: 0.25,
+            join: 0.50,
+            ask_from: 0.40,
         }
     }
 }
 
 /// Average linkage: joins the two most similar groups until none are as similar as `join`.
-/// `apart` are faces that people said are different. The result does not depend on the
+/// `apart` are faces of different people. The result does not depend on the
 /// order of the faces.
 ///
 /// Give it only faces that nobody has decided about: what people did never changes here.
@@ -91,7 +128,8 @@ struct OpenGroups {
     /// Next to each other in memory, because every step looks at all of them.
     averages: Vec<[f32; DIMENSIONS]>,
     faces: Vec<Vec<FaceId>>,
-    apart: Vec<(usize, usize)>,
+    /// For each group those that it must not join.
+    apart: Vec<Vec<usize>>,
     /// Each is the nearest neighbour of the one before.
     chain: Vec<usize>,
 }
@@ -103,11 +141,15 @@ impl OpenGroups {
             .enumerate()
             .map(|(i, (face, _))| (*face, i))
             .collect();
-        let apart = apart
-            .iter()
-            .filter_map(|(a, b)| Some((*index.get(a)?, *index.get(b)?)));
+        let mut others = vec![Vec::new(); faces.len()];
+        for (a, b) in apart {
+            if let (Some(&a), Some(&b)) = (index.get(a), index.get(b)) {
+                others[a].push(b);
+                others[b].push(a);
+            }
+        }
         Self {
-            apart: apart.collect(),
+            apart: others,
             averages: faces.iter().map(|(_, vector)| *vector.0).collect(),
             faces: faces.into_iter().map(|(face, _)| vec![face]).collect(),
             chain: Vec::new(),
@@ -116,19 +158,13 @@ impl OpenGroups {
 
     /// `before` wins a tie, so that a chain always ends.
     fn nearest(&self, of: usize, before: Option<usize>) -> Option<(usize, f32)> {
-        let forbidden: Vec<usize> = self
-            .apart
-            .iter()
-            .filter(|(a, b)| *a == of || *b == of)
-            .map(|(a, b)| if *a == of { *b } else { *a })
-            .collect();
         let average = &self.averages[of];
         let mut best = before.map(|other| (other, product(average, &self.averages[other])));
         for (other, other_average) in self.averages.iter().enumerate() {
             let similarity = product(average, other_average);
             if best.is_none_or(|(_, highest)| similarity > highest)
                 && other != of
-                && !forbidden.contains(&other)
+                && !self.apart[of].contains(&other)
             {
                 best = Some((other, similarity));
             }
@@ -137,11 +173,10 @@ impl OpenGroups {
     }
 
     fn join(&mut self, kept: usize, gone: usize) {
-        for (a, b) in &mut self.apart {
-            for side in [a, b] {
-                if *side == gone {
-                    *side = kept;
-                }
+        for other in self.apart[gone].clone() {
+            if !self.apart[kept].contains(&other) {
+                self.apart[kept].push(other);
+                self.apart[other].push(kept);
             }
         }
         let (average, faces) = self.remove(gone);
@@ -157,14 +192,24 @@ impl OpenGroups {
     /// The last group takes the free index.
     fn remove(&mut self, index: usize) -> ([f32; DIMENSIONS], Vec<FaceId>) {
         let last = self.faces.len() - 1;
-        self.apart.retain(|(a, b)| *a != index && *b != index);
-        let pairs = self.apart.iter_mut().flat_map(|(a, b)| [a, b]);
-        for place in pairs.chain(&mut self.chain) {
-            if *place == last {
-                *place = index;
+        for other in self.apart.swap_remove(index) {
+            // Those that moved are found at their old place, which is `last`.
+            let other = if other == last { index } else { other };
+            self.apart[other].retain(|place| *place != index);
+        }
+        if index != last {
+            for other in self.apart[index].clone() {
+                rename(&mut self.apart[other], last, index);
             }
         }
+        rename(&mut self.chain, last, index);
         (self.averages.swap_remove(index), self.faces.swap_remove(index))
+    }
+}
+
+fn rename(places: &mut [usize], from: usize, to: usize) {
+    for place in places.iter_mut().filter(|place| **place == from) {
+        *place = to;
     }
 }
 
@@ -192,7 +237,7 @@ fn mix(average: &mut [f32; DIMENSIONS], count: usize, other: &[f32; DIMENSIONS],
 pub struct Cluster {
     pub id: ClusterId,
     pub person: Option<PersonId>,
-    pub photos: u32,
+    pub photos: HashSet<PhotoId>,
     pub faces: u32,
     pub average: Embedding,
 }
@@ -214,9 +259,11 @@ enum Side {
 
 /// Single faces look like many people.
 const FACES_TO_SPEAK_FOR_A_PERSON: u32 = 3;
-const PHOTOS_TO_ASK_WITHOUT_A_NAME: u32 = 2;
+const PHOTOS_TO_ASK_WITHOUT_A_NAME: usize = 2;
 
 /// Most similar first, one for each two sides. `answered` are pairs of clusters.
+///
+/// Never asks about two that are in one photo: nobody is there twice.
 ///
 /// Also asks above [`GroupingScores::join`]: groups that people decided about do not grow
 /// by themselves (PPL-8).
@@ -234,9 +281,13 @@ pub fn questions(
 
     let mut named: HashMap<PersonId, Vec<&Cluster>> = HashMap::new();
     let mut unnamed: Vec<&Cluster> = Vec::new();
+    let mut seen: HashMap<PersonId, HashSet<PhotoId>> = HashMap::new();
     for cluster in clusters {
         match cluster.person {
-            Some(person) => named.entry(person).or_default().push(cluster),
+            Some(person) => {
+                named.entry(person).or_default().push(cluster);
+                seen.entry(person).or_default().extend(&cluster.photos);
+            }
             None => unnamed.push(cluster),
         }
     }
@@ -250,20 +301,23 @@ pub fn questions(
     let ask = |a: &Cluster, b: &Cluster| {
         let similarity = a.average.similarity(&b.average);
         let pair = (side(a), side(b));
-        (similarity >= scores.ask_from && !answered.contains(&pair) && !answered.contains(&(pair.1, pair.0)))
-            .then_some(Question {
-                clusters: [a.id, b.id],
-                similarity,
-            })
+        let is_open = || !answered.contains(&pair) && !answered.contains(&(pair.1, pair.0));
+        (similarity >= scores.ask_from && is_open() && a.photos.is_disjoint(&b.photos)).then_some(Question {
+            clusters: [a.id, b.id],
+            similarity,
+        })
     };
     let mut questions = Vec::new();
-    for person in named.values() {
+    for (person, own) in &named {
         for cluster in &unnamed {
-            let closest = person.iter().filter_map(|own| ask(own, cluster));
+            if !cluster.photos.is_disjoint(&seen[person]) {
+                continue;
+            }
+            let closest = own.iter().filter_map(|own| ask(own, cluster));
             questions.extend(closest.max_by(|a, b| a.similarity.total_cmp(&b.similarity)));
         }
     }
-    unnamed.retain(|cluster| cluster.photos >= PHOTOS_TO_ASK_WITHOUT_A_NAME);
+    unnamed.retain(|cluster| cluster.photos.len() >= PHOTOS_TO_ASK_WITHOUT_A_NAME);
     for (index, a) in unnamed.iter().enumerate() {
         questions.extend(unnamed[index + 1..].iter().filter_map(|b| ask(a, b)));
     }
@@ -352,9 +406,19 @@ mod tests {
     #[test]
     fn it_is_the_same_as_always_joining_the_best_pair() {
         let faces = crowd(12, 6);
+        // As if every four faces in a row were in one photo.
+        let photo = |index: usize| index / 4;
+        let mut apart = Vec::new();
+        for a in 0..faces.len() {
+            let same = (a + 1..faces.len()).filter(|&b| photo(a) == photo(b));
+            apart.extend(same.map(|b| (faces[a].0, faces[b].0)));
+        }
         let mut slow: Vec<Vec<usize>> = (0..faces.len()).map(|index| vec![index]).collect();
         let linkage = |a: &[usize], b: &[usize]| {
             let pairs = a.iter().flat_map(|&x| b.iter().map(move |&y| (x, y)));
+            if pairs.clone().any(|(x, y)| photo(x) == photo(y)) {
+                return -1.0;
+            }
             let sum: f32 = pairs.map(|(x, y)| faces[x].1.similarity(&faces[y].1)).sum();
             sum / (a.len() * b.len()) as f32
         };
@@ -381,7 +445,7 @@ mod tests {
             })
             .collect();
         slow.sort_unstable();
-        assert_eq!(group(faces, &[], 0.4), slow);
+        assert_eq!(group(faces, &apart, 0.4), slow);
     }
 
     #[test]
@@ -402,7 +466,8 @@ mod tests {
         Cluster {
             id: ClusterId(id),
             person: person.map(PersonId),
-            photos,
+            // No photo of another cluster.
+            photos: (0..photos).map(|photo| PhotoId(id * 100 + photo)).collect(),
             faces: photos,
             average: at(degrees),
         }
@@ -416,12 +481,28 @@ mod tests {
     #[test]
     fn single_faces_are_asked_about_people_only() {
         let person = cluster(1, Some(1), 5, 0.0);
-        let clusters = [person, cluster(2, None, 1, 70.0), cluster(3, None, 1, 71.0)];
+        let clusters = [person, cluster(2, None, 1, 64.0), cluster(3, None, 1, 65.0)];
         assert_eq!(asked(&clusters, &[]), [[1, 2], [1, 3]]);
-        let clusters = [cluster(2, None, 2, 0.0), cluster(3, None, 2, 71.0)];
+        let clusters = [cluster(2, None, 2, 0.0), cluster(3, None, 2, 65.0)];
         assert_eq!(asked(&clusters, &[]), [[2, 3]]);
         let clusters = [cluster(2, None, 2, 0.0), cluster(3, None, 2, 80.0)];
         assert!(asked(&clusters, &[]).is_empty());
+    }
+
+    #[test]
+    fn nobody_is_twice_in_a_photo() {
+        let mut child = cluster(1, Some(1), 5, 0.0);
+        let mut sibling = cluster(2, None, 3, 50.0);
+        assert_eq!(asked(&[child.clone(), sibling.clone()], &[]), [[1, 2]]);
+        let together = PhotoId(7);
+        sibling.photos.insert(together);
+        // Even if it is another cluster of the child that is in the photo.
+        let mut single = cluster(3, Some(1), 1, 80.0);
+        single.photos.insert(together);
+        assert!(asked(&[child.clone(), single, sibling.clone()], &[]).is_empty());
+        child.person = None;
+        child.photos.insert(together);
+        assert!(asked(&[child, sibling], &[]).is_empty());
     }
 
     #[test]

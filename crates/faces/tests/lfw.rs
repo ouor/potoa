@@ -1,4 +1,5 @@
-//! The same measurement as `tools/model-bench/face_bench.py`, on the same public photos.
+//! The same measurements as `tools/model-bench/face_bench.py` and `child_faces.py`, on the
+//! same public photos.
 //! `cargo test --release -p potoa-faces -- --ignored --nocapture`
 
 #![allow(clippy::unwrap_used)] // Helpers outside #[test] functions.
@@ -10,7 +11,7 @@ use std::{
 };
 
 use potoa_core::{
-    faces::group,
+    faces::{Embedding, GroupingScores, group},
     ids::FaceId,
     ports::{DetectedFace, FaceAnalyzer, RgbImage},
 };
@@ -50,18 +51,21 @@ fn from_centre(face: &DetectedFace) -> f32 {
     (area.left + area.width / 2.0 - 0.5).hypot(area.top + area.height / 2.0 - 0.5)
 }
 
-#[test]
-#[ignore = "needs .local"]
-fn groups_are_as_good_as_with_opencv() {
+fn models() -> FaceModels {
     let faces = assets().join("faces");
-    let models = FaceModels::load(
+    FaceModels::load(
         &assets().join("bin/onnxruntime/onnxruntime.dll"),
         &faces.join("yunet-2026may.onnx"),
         &faces.join("sface.onnx"),
     )
-    .unwrap();
+    .unwrap()
+}
 
-    let mut people: Vec<Vec<PathBuf>> = sorted(&faces.join("lfw/lfw_funneled"))
+#[test]
+#[ignore = "needs .local"]
+fn groups_are_as_good_as_with_opencv() {
+    let models = models();
+    let mut people: Vec<Vec<PathBuf>> = sorted(&assets().join("faces/lfw/lfw_funneled"))
         .iter()
         .filter(|path| path.is_dir())
         .map(|path| sorted(path))
@@ -82,7 +86,7 @@ fn groups_are_as_good_as_with_opencv() {
                 missed += 1;
                 continue;
             };
-            found.push((FaceId(found.len() as u32), face.embedding));
+            found.push((FaceId(found.len() as u32), Embedding::telling(face.vector)));
             person_of.push(person);
         }
     }
@@ -98,7 +102,8 @@ fn groups_are_as_good_as_with_opencv() {
     let same: usize = (0..people.len())
         .map(|person| pairs(size_of(person).max(1)))
         .sum();
-    for join in [0.35, 0.40, 0.45] {
+    let chosen = GroupingScores::default().join;
+    for join in [chosen - 0.05, chosen, chosen + 0.05] {
         let groups = group(found.clone(), &[], join);
         let (mut joined, mut right) = (0, 0);
         for group in &groups {
@@ -116,8 +121,33 @@ fn groups_are_as_good_as_with_opencv() {
             "{join}: {} groups, precision {precision:.4}, recall {recall:.4}",
             groups.len()
         );
-        if join == 0.40 {
-            assert!(precision > 0.99 && recall > 0.97);
+        if join == chosen {
+            assert!(precision > 0.99 && recall > 0.94);
         }
     }
+}
+
+/// Nearly every photo shows another child; some 40 faces are of one that was seen before.
+#[test]
+#[ignore = "needs .local"]
+fn children_are_not_mixed_up() {
+    let models = models();
+    let photos = sorted(&assets().join("photos/coco-kids"));
+    let (mut found, mut apart) = (Vec::new(), Vec::new());
+    for photo in photos
+        .iter()
+        .filter(|path| path.extension().is_some_and(|ext| ext == "jpg"))
+    {
+        let first = found.len() as u32;
+        for face in models.analyze(&open(photo)).unwrap() {
+            let id = found.len() as u32;
+            apart.extend((first..id).map(|other| (FaceId(other), FaceId(id))));
+            found.push((FaceId(id), Embedding::telling(face.vector)));
+        }
+    }
+    let faces = found.len();
+    let groups = group(found, &apart, GroupingScores::default().join);
+    let biggest = groups.iter().map(Vec::len).max().unwrap();
+    eprintln!("{faces} faces in {} groups, up to {biggest} in one", groups.len());
+    assert!(faces > 800 && faces - groups.len() < faces / 10 && biggest < 8);
 }

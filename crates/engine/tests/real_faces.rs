@@ -13,7 +13,7 @@ use std::{
 };
 
 use potoa_core::{
-    faces::{DIMENSIONS, Embedding},
+    faces::DIMENSIONS,
     ids::PhotoId,
     ports::{DetectedFace, FaceBox},
 };
@@ -146,7 +146,7 @@ impl Crowd {
                 height: 0.1,
             },
             score: 0.9,
-            embedding: Embedding(vector),
+            vector,
         }
     }
 }

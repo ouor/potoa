@@ -2,7 +2,7 @@ use std::path::Path;
 
 use crate::{
     AppResult,
-    faces::Embedding,
+    faces::DIMENSIONS,
     photo::{Orientation, PhotoFormat},
 };
 
@@ -40,7 +40,8 @@ pub struct FaceBox {
 pub struct DetectedFace {
     pub area: FaceBox,
     pub score: f32,
-    pub embedding: Embedding,
+    /// As the model gives it, of unit length. [`crate::faces::Embedding::telling`] makes it comparable.
+    pub vector: Box<[f32; DIMENSIONS]>,
 }
 
 pub trait FaceAnalyzer: Send + Sync {

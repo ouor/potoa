@@ -63,7 +63,7 @@ pub fn store_scan(
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
     )?;
     for face in faces {
-        let bytes: Vec<u8> = face.embedding.0.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let bytes: Vec<u8> = face.vector.iter().flat_map(|v| v.to_le_bytes()).collect();
         let area = face.area;
         insert.execute(params![
             photo.0,
@@ -79,13 +79,15 @@ pub fn store_scan(
     Ok(true)
 }
 
+/// The database keeps the vectors as the model gave them, so that other ways to compare
+/// them need no new scan.
 fn read_embedding(row: &Row<'_>, column: usize) -> rusqlite::Result<Embedding> {
     let bytes = row.get_ref(column)?.as_blob()?;
     let mut vector = Box::new([0.0; DIMENSIONS]);
     for (value, bytes) in vector.iter_mut().zip(bytes.as_chunks::<4>().0) {
         *value = f32::from_le_bytes(*bytes);
     }
-    Ok(Embedding(vector))
+    Ok(Embedding::telling(vector))
 }
 
 /// Faces that nobody decided about, and what limits how they are grouped.
@@ -93,7 +95,7 @@ fn read_embedding(row: &Row<'_>, column: usize) -> rusqlite::Result<Embedding> {
 pub struct FreeFaces {
     pub faces: Vec<(FaceId, Embedding)>,
     clusters: Vec<Option<ClusterId>>,
-    /// "다름"
+    /// "다름", and faces of one photo.
     pub apart: Vec<(FaceId, FaceId)>,
 }
 
@@ -109,7 +111,10 @@ pub fn free_faces(db: &Transaction<'_>) -> StoreResult<FreeFaces> {
     let rows = statement.query_map([], read)?;
     let (faces, clusters) = rows.collect::<Result<Vec<_>, _>>()?.into_iter().unzip();
     let apart = db
-        .prepare_cached("SELECT face_a, face_b FROM face_pair_answer WHERE answer = 'different'")?
+        .prepare_cached(
+            "SELECT face_a, face_b FROM face_pair_answer WHERE answer = 'different'
+             UNION SELECT a.id, b.id FROM face a JOIN face b ON b.photo_id = a.photo_id AND b.id > a.id",
+        )?
         .query_map([], |row| Ok((FaceId(row.get(0)?), FaceId(row.get(1)?))))?
         .collect::<Result<_, _>>()?;
     Ok(FreeFaces {
@@ -232,7 +237,7 @@ fn clusters(db: &Transaction<'_>) -> StoreResult<Vec<Cluster>> {
         Ok((
             ClusterId(row.get(0)?),
             row.get::<_, Option<u32>>(1)?.map(PersonId),
-            row.get::<_, u32>(2)?,
+            row.get(2).map(PhotoId)?,
             read_embedding(row, 3)?,
         ))
     };
@@ -241,7 +246,7 @@ fn clusters(db: &Transaction<'_>) -> StoreResult<Vec<Cluster>> {
         Some(Cluster {
             id: faces[0].0,
             person: faces[0].1,
-            photos: faces.chunk_by(|a, b| a.2 == b.2).count() as u32,
+            photos: faces.iter().map(|face| face.2).collect(),
             faces: faces.len() as u32,
             average: Embedding::average(faces.iter().map(|face| &face.3))?,
         })
