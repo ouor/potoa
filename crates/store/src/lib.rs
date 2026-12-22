@@ -3,8 +3,10 @@
 //! One connection writes, several read (WAL). Writes go through [`Store::write`], so a
 //! change and everything derived from it land in one transaction.
 
+pub mod analysis;
 pub mod backup;
 mod convert;
+pub mod jobs;
 pub mod library;
 mod migrate;
 pub mod people;
@@ -13,6 +15,7 @@ pub mod review;
 pub mod search;
 pub mod settings;
 pub mod tags;
+pub mod trial;
 pub mod undo;
 
 use std::path::{Path, PathBuf};
