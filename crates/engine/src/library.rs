@@ -159,8 +159,7 @@ impl Engine {
     pub fn look_for_changes(&self) -> AppResult<()> {
         let has_folders = !self.read(library::folders)?.is_empty();
         // One that the last run left open looks through the folders again anyway.
-        let is_looking = self.jobs.has(JobKind::Import);
-        if has_folders && !is_looking {
+        if has_folders && !self.jobs.looks_everywhere() {
             let scope = ImportScope {
                 folder: None,
                 quiet: true,

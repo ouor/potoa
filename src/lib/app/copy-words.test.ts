@@ -11,6 +11,7 @@ const run: CopyRun = {
   folder: "C:\\Users\\me\\Desktop\\바다 2019년",
   photos: 15,
   copied: 15,
+  undated: 0,
   failed: [],
   retryable: 0,
 };
@@ -23,6 +24,7 @@ test("the result tells what was copied, what could not be and what was not reach
   ];
   expect(copyResult({ ...run, copied: 13, failed }).text).toBe("2장은 복사하지 못했어요");
   expect(copyResult({ ...run, copied: 4 }).text).toBe("11장은 복사하기 전에 멈췄어요");
+  expect(copyResult({ ...run, undated: 2 }).text).toMatch(/^2장은 파일의 만든 날짜나/);
   expect(copyResult({ ...run, copied: 0 }).title).toBe("복사하기 전에 멈췄어요");
   // The list needs a different name for each, also for photos without a file.
   expect(uncopied({ ...run, failed }).map(({ path }) => path)).toEqual([

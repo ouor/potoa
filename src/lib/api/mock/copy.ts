@@ -96,6 +96,7 @@ export const copyAnswers: Answers = {
       folder: shown.folder,
       photos: shown.photos.length,
       copied: 0,
+      undated: 0,
       failed: [],
       retryable: 0,
     };
@@ -122,6 +123,7 @@ if (job?.kind === "copy") {
     folder: `${DESKTOP}\\바다 2019년`,
     photos: job.total ?? 0,
     copied: job.done,
+    undated: 0,
     failed: [],
     retryable: 0,
   };

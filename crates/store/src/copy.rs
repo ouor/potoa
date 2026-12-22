@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     StoreResult,
     convert::{Db, id_list},
+    library::Stamp,
     now_ms,
 };
 
@@ -24,7 +25,8 @@ pub struct Source {
     pub photo: PhotoId,
     pub format: PhotoFormat,
     pub path: String,
-    pub size: u64,
+    /// As the import or a save of tags left it.
+    pub stamp: Stamp,
     /// The registered folder it is in.
     pub folder: String,
     /// It was there at the last scan.
@@ -34,7 +36,7 @@ pub struct Source {
 /// By photo, and for each the most promising file first.
 pub fn sources(db: &Transaction<'_>, photos: &[PhotoId]) -> StoreResult<Vec<Source>> {
     let mut statement = db.prepare_cached(
-        "SELECT f.id, f.photo_id, p.format, f.path, f.size, d.path,
+        "SELECT f.id, f.photo_id, p.format, f.path, f.size, f.modified_ns, d.path,
              d.connected = 1 AND f.status = 'present' AS was_there
          FROM photo_file f JOIN photo p ON p.id = f.photo_id
              JOIN folder d ON d.id = f.folder_id AND d.active = 1
@@ -47,9 +49,12 @@ pub fn sources(db: &Transaction<'_>, photos: &[PhotoId]) -> StoreResult<Vec<Sour
             photo: PhotoId(row.get(1)?),
             format: row.get::<_, Db<_>>(2)?.0,
             path: row.get(3)?,
-            size: row.get::<_, i64>(4)? as u64,
-            folder: row.get(5)?,
-            was_there: row.get(6)?,
+            stamp: Stamp {
+                size: row.get::<_, i64>(4)? as u64,
+                modified_ns: row.get(5)?,
+            },
+            folder: row.get(6)?,
+            was_there: row.get(7)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -129,6 +134,9 @@ pub fn plan_again(db: &Transaction<'_>, run: CopyRunId) -> StoreResult<()> {
 pub struct Made {
     pub name: String,
     pub hash: String,
+    /// Its dates are not those of the original.
+    #[serde(default)]
+    pub undated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,6 +189,8 @@ pub struct RunRow {
     pub job: Option<(JobId, bool)>,
     pub photos: u32,
     pub copied: u32,
+    /// Part of `copied`: with other dates than the originals.
+    pub undated: u32,
     pub failed: Vec<Problem>,
 }
 
@@ -196,7 +206,9 @@ pub struct Problem {
 pub fn runs(db: &Transaction<'_>) -> StoreResult<Vec<RunRow>> {
     let mut runs = db.prepare(
         "SELECT r.id, r.folder, r.started_at, j.id, j.ended_at IS NULL, count(i.photo_id),
-             count(*) FILTER (WHERE i.step = 'copied')
+             count(*) FILTER (WHERE i.step = 'copied'),
+             count(*) FILTER (WHERE i.step = 'copied'
+                 AND EXISTS (SELECT 1 FROM json_each(i.made) m WHERE m.value ->> '$.undated'))
          FROM copy_run r LEFT JOIN copy_item i ON i.run_id = r.id
              LEFT JOIN job j ON j.id = (SELECT max(id) FROM job
                  WHERE kind = 'copy' AND json_extract(scope, '$.run') = r.id)
@@ -229,6 +241,7 @@ pub fn runs(db: &Transaction<'_>) -> StoreResult<Vec<RunRow>> {
             job: job.map(|job| (JobId(job), is_open)),
             photos: row.get(5)?,
             copied: row.get(6)?,
+            undated: row.get(7)?,
             failed: failed.collect::<Result<_, _>>()?,
         })
     })?;

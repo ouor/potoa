@@ -20,6 +20,8 @@ pub trait CopyFiles: Send + Sync {
     fn is_inside(&self, folder: &Path, others: &[PathBuf]) -> AppResult<bool>;
     /// `false`: there is something with this name already.
     fn make_folder(&self, parent: &Path, name: &str) -> AppResult<bool>;
+    /// Takes back [`Self::make_folder`]. Windows refuses it when anything is inside.
+    fn remove_empty_folder(&self, folder: &Path) -> AppResult<()>;
     fn show_folder(&self, folder: &Path) -> AppResult<()>;
     /// `None`: it is not there.
     fn open_folder(&self, folder: &Path) -> AppResult<Option<Box<dyn CopyFolder>>>;
@@ -33,10 +35,10 @@ pub struct SyncService {
 
 /// A folder the app made for copies. All names are plain names in it.
 pub trait CopyFolder: Send + Sync {
-    /// Reads `source` into a new unfinished copy and gives it the same dates. Writes it through to the
-    /// disk and returns the SHA-256 of what was read. Fails if `name` exists, and never
-    /// downloads a cloud file. Other programs cannot write to `source` meanwhile.
-    fn copy_in(&self, source: &Path, name: &str) -> Result<String, CopyError>;
+    /// Reads `source` into a new unfinished copy and gives it the same dates, as far
+    /// as they can be written. Writes it through to the disk. Fails if `name` exists, and
+    /// never downloads a cloud file. Other programs cannot write to `source` meanwhile.
+    fn copy_in(&self, source: &Path, name: &str) -> Result<Copied, CopyError>;
     /// Whether there is anything with this name.
     fn has(&self, name: &str) -> AppResult<bool>;
     /// `None`: there is no such file.
@@ -46,6 +48,17 @@ pub trait CopyFolder: Send + Sync {
     fn rename(&self, from: &str, to: &str) -> AppResult<bool>;
     /// Only an unfinished copy, by its name. Fine when it is gone.
     fn remove_unfinished(&self, name: &str) -> AppResult<()>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Copied {
+    /// SHA-256 of what was read.
+    pub hash: String,
+    /// The source as it was while it was read.
+    pub source: FileStat,
+    /// The copy has the dates of the source, as exactly as its drive can write them. Some
+    /// dates cannot be written at all, which is no reason to do without the copy.
+    pub is_dated: bool,
 }
 
 #[derive(Debug)]

@@ -64,8 +64,9 @@ impl PlaceLookup for Jeju {
 
 pub struct App {
     pub engine: Engine,
+    ports: Ports,
     pub told: Arc<Told>,
-    store: Arc<Store>,
+    pub store: Arc<Store>,
     pub disk: FakeDisk,
     pub faces: FakeFaces,
     pub folder: TempDir,
@@ -113,16 +114,23 @@ impl App {
         };
         let cache = folder.path().join("cache");
         let told = Arc::new(Told::default());
-        let engine = Engine::new(store.clone(), ports, told.clone(), cache).unwrap();
+        let engine = Engine::new(store.clone(), ports.clone(), told.clone(), cache).unwrap();
         fs::create_dir(folder.path().join("photos")).unwrap();
         Self {
             engine,
+            ports,
             told,
             store,
             disk,
             faces,
             folder,
         }
+    }
+
+    /// The app opened again, once this engine has stopped.
+    pub fn next_start(&self) -> Engine {
+        let cache = self.folder.path().join("cache");
+        Engine::new(self.store.clone(), self.ports.clone(), self.told.clone(), cache).unwrap()
     }
 
     pub fn photos(&self) -> PathBuf {

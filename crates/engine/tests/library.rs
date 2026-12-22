@@ -282,6 +282,43 @@ fn the_start_finds_changes_and_says_nothing_without_any() {
 }
 
 #[test]
+fn the_start_looks_everywhere_although_one_folder_was_not_finished() {
+    let app = App::new();
+    let other = app.folder.path().join("other");
+    fs::create_dir(&other).unwrap();
+    app.file("a.jpg", "hash=a");
+    app.add(&app.photos());
+    app.add(&other);
+    let folder = app.engine.list_folders().unwrap();
+    let first = folder.iter().find(|folder| folder.photos == 1).unwrap().id;
+    app.engine.stop_all().unwrap();
+    for (status, scope) in [
+        ("running", format!(r#"{{"folder":{}}}"#, first.0)),
+        ("paused", format!(r#"{{"folder":{}}}"#, first.0)),
+        ("paused", r#"{"folder":null,"quiet":false}"#.to_owned()),
+    ] {
+        let name = format!("{status}{}.jpg", scope.len());
+        fs::write(other.join(&name), format!("hash={name}")).unwrap();
+        let insert = "INSERT INTO job (kind, status, scope, created_at) VALUES ('import', ?1, ?2, 0)";
+        app.store
+            .write(|db| Ok(db.execute(insert, (status, &scope))?))
+            .unwrap();
+        let next = app.next_start();
+        let photos = next.search_photos(SearchQuery::default()).unwrap().photos.len();
+        next.look_for_changes().unwrap();
+        let start = std::time::Instant::now();
+        while next.search_photos(SearchQuery::default()).unwrap().photos.len() == photos {
+            assert!(start.elapsed().as_secs() < 20, "{status} {scope}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        next.stop_all().unwrap();
+        app.store
+            .write(|db| Ok(db.execute("UPDATE job SET ended_at = 1, status = 'done'", [])?))
+            .unwrap();
+    }
+}
+
+#[test]
 fn folders_inside_each_other_show_photos_once() {
     let app = App::new();
     app.file("a.jpg", "hash=a");

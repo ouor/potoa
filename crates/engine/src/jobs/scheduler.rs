@@ -13,7 +13,7 @@ use potoa_store::{StoreResult, Transaction, jobs as rows, save};
 
 use super::{
     Job, JobKind, JobStatus, NewJob, Position, Progress, ResumeMode, SkippedPhotos, Step, Work, is_quiet,
-    open,
+    open, read_scope,
 };
 use crate::{Context, Event, import::ImportScope};
 
@@ -261,9 +261,14 @@ impl Scheduler {
         }
     }
 
-    /// Also those that are not shown.
-    pub fn has(&self, kind: JobKind) -> bool {
-        self.shared.lock().jobs.iter().any(|job| job.kind == kind)
+    /// Whether an import of all folders runs or waits for its turn, shown or not. One that is
+    /// paused or covers a single folder says nothing about the others.
+    pub fn looks_everywhere(&self) -> bool {
+        self.shared.lock().jobs.iter().any(|job| {
+            job.kind == JobKind::Import
+                && job.wish == Wish::Run
+                && read_scope::<ImportScope>(&job.scope).is_ok_and(|scope| scope.folder.is_none())
+        })
     }
 
     pub fn jobs(&self) -> Vec<Job> {

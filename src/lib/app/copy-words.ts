@@ -10,13 +10,20 @@ const REASONS: Partial<Record<ErrorCode, string>> = {
   internal: "알 수 없는 이유로 복사하지 못했어요",
   fileReadOnly: "이 파일을 읽을 권한이 없어요",
   fileCorrupt: "파일을 끝까지 읽지 못했어요",
+  fileChanged: "앱이 본 뒤에 바뀐 파일이에요",
 };
 export const copyReason = (code: ErrorCode) => REASONS[code] ?? reasonText(code);
 
 const NO_RIGHT = "읽을 권한은 탐색기에서 파일을 오른쪽 클릭하고 속성의 보안에서 볼 수 있어요";
+const CHANGED = "바뀐 사진은 폴더를 다시 확인한 뒤에 지금 모습을 보고 다시 복사해 주세요";
 export function copyHints(files: BlockedFile[]): string[] {
+  const has = (wanted: ErrorCode) => files.some(({ code }) => code === wanted);
   const others = files.filter(({ code }) => code !== "fileReadOnly");
-  return [...hintsFor(others), ...(others.length < files.length ? [NO_RIGHT] : [])];
+  return [
+    ...hintsFor(others),
+    ...(has("fileReadOnly") ? [NO_RIGHT] : []),
+    ...(has("fileChanged") ? [CHANGED] : []),
+  ];
 }
 
 /** `BlockedFile`s for the list. A photo without any file left has no path. */
@@ -34,6 +41,8 @@ export function copyResult(run: CopyRun): Words {
   const [failed, left] = [run.failed.length, notCopied(run)];
   const parts = [];
   if (failed > 0) parts.push(`${photoCount(failed)}은 복사하지 못했어요`);
+  if (run.undated > 0)
+    parts.push(`${photoCount(run.undated)}은 파일의 만든 날짜나 수정한 날짜가 원본과 달라요`);
   if (left > 0) parts.push(`${photoCount(left)}은 복사하기 전에 멈췄어요`);
   return {
     title:

@@ -15,11 +15,11 @@ use std::{
 
 use potoa_core::{
     date::PartialDate,
-    ports::{CopyError, CopyFiles, CopyFolder, FileStat, FileSystem, SyncService},
+    ports::{Copied, CopyError, CopyFiles, CopyFolder, FileStat, FileSystem, SyncService},
     search::{DateCondition, UnsureMode},
 };
 use potoa_platform::WindowsFiles;
-use potoa_store::library::path_key;
+use potoa_store::library::{Stamp, path_key};
 
 use super::{
     work::{CopyWork, Scope},
@@ -40,6 +40,8 @@ struct Disturbed {
     hook: Arc<Hook>,
     free: Option<u64>,
     service: Option<SyncService>,
+    /// A photo whose dates cannot be written.
+    undated: Option<&'static str>,
 }
 
 impl CopyFiles for Disturbed {
@@ -62,6 +64,9 @@ impl CopyFiles for Disturbed {
     fn make_folder(&self, parent: &Path, name: &str) -> AppResult<bool> {
         WindowsFiles.make_folder(parent, name)
     }
+    fn remove_empty_folder(&self, folder: &Path) -> AppResult<()> {
+        WindowsFiles.remove_empty_folder(folder)
+    }
     fn show_folder(&self, _: &Path) -> AppResult<()> {
         Ok(())
     }
@@ -72,6 +77,7 @@ impl CopyFiles for Disturbed {
                 real,
                 path: folder.to_owned(),
                 hook: self.hook.clone(),
+                undated: self.undated,
             })
         }))
     }
@@ -81,14 +87,16 @@ struct DisturbedFolder {
     real: Box<dyn CopyFolder>,
     path: PathBuf,
     hook: Arc<Hook>,
+    undated: Option<&'static str>,
 }
 
 impl CopyFolder for DisturbedFolder {
-    fn copy_in(&self, source: &Path, name: &str) -> Result<String, CopyError> {
+    fn copy_in(&self, source: &Path, name: &str) -> Result<Copied, CopyError> {
         (self.hook)("copy", &self.path, name).map_err(CopyError::Folder)?;
-        let hash = self.real.copy_in(source, name)?;
+        let mut copied = self.real.copy_in(source, name)?;
+        copied.is_dated &= self.undated.is_none_or(|undated| !source.ends_with(undated));
         (self.hook)("copied", &self.path, name).map_err(CopyError::Folder)?;
-        Ok(hash)
+        Ok(copied)
     }
     fn has(&self, name: &str) -> AppResult<bool> {
         self.real.has(name)
@@ -112,6 +120,7 @@ fn disturbed(hook: impl Fn(&str, &Path, &str) -> AppResult<()> + Send + Sync + '
         hook: Arc::new(hook),
         free: None,
         service: None,
+        undated: None,
     }
 }
 
@@ -182,12 +191,15 @@ impl Library {
                 let path = library.photo(name);
                 fs::create_dir_all(path.parent().unwrap()).unwrap();
                 library.write(name, &format!("photo {photo} "));
+                let stamp = library.stamp(name);
                 let text = path.to_str().unwrap();
                 library.sql(&format!(
                     "INSERT INTO photo_file (id, photo_id, folder_id, path, path_key, size, modified_ns, status,
                          fields, parsed_name, rules_version, origin)
-                     VALUES ({file}, {photo}, 1, '{text}', '{}', 200000, 0, 'present', '{{}}', '', 0, 'unknown')",
+                     VALUES ({file}, {photo}, 1, '{text}', '{}', {}, {}, 'present', '{{}}', '', 0, 'unknown')",
                     path_key(text),
+                    stamp.size,
+                    stamp.modified_ns,
                 ));
             }
         }
@@ -214,6 +226,10 @@ impl Library {
 
     fn out(&self) -> PathBuf {
         self.root.join("out")
+    }
+
+    fn stamp(&self, name: &str) -> Stamp {
+        Stamp::of(&CopyFiles::stat(&WindowsFiles, &self.photo(name)).unwrap())
     }
 
     /// With old dates and more content than fits into one read.
@@ -308,7 +324,7 @@ fn copies_are_like_the_originals_which_stay_as_they_are() {
     let before = pairs.map(|(photo, _)| look(&library.photo(photo)));
 
     let preview = library.preview("바다: 2019년?");
-    assert_eq!((preview.photos, preview.bytes), (6, 1_200_000));
+    assert_eq!((preview.photos, preview.bytes), (6, 9_600_000));
     assert_eq!((preview.name.as_str(), preview.problem), ("바다 2019년", None));
     assert!(names_in(&library.out()).is_empty());
     library.engine.start_copy(preview.id).unwrap();
@@ -496,17 +512,109 @@ fn photos_out_of_reach_are_passed_over_and_can_be_tried_again() {
 }
 
 #[test]
+fn another_photo_under_the_same_name_is_not_copied_unseen() {
+    let root = tempfile::tempdir().unwrap();
+    let files = ["swapped.jpg", "good.jpg", "tagged.jpg"];
+    let library = Library::new(root.path(), calm(), &files);
+    let changed = library.photo("swapped.jpg");
+    fs::write(&changed, "another picture").unwrap();
+    // What a save of tags leaves: another content, which the app knows.
+    library.write("tagged.jpg", "with tags ");
+    let known = library.stamp("tagged.jpg");
+    library.sql(&format!(
+        "UPDATE photo_file SET size = {}, modified_ns = {} WHERE photo_id = 3",
+        known.size, known.modified_ns
+    ));
+
+    library.engine.start_copy(library.preview("new").id).unwrap();
+    library.wait("finished", |library| !library.run().is_open);
+    assert_eq!(library.codes(), [(1, ErrorCode::FileChanged)]);
+    let folder = library.out().join("new");
+    assert_eq!(names_in(&folder), set(&["good.jpg", "tagged.jpg"]));
+    // The folders are looked through, so that the user sees what it is now.
+    let store = &library.engine.context.store;
+    let imports = "SELECT count(*) FROM job WHERE kind = 'import'";
+    let count = || store.read(|db| Ok(db.query_row(imports, [], |row| row.get::<_, u32>(0))?));
+    library.wait("looked", |_| count().unwrap() == 1);
+}
+
+#[test]
+fn one_photo_with_impossible_dates_does_not_hold_up_the_others() {
+    let root = tempfile::tempdir().unwrap();
+    let undated = Disturbed {
+        undated: Some("a.jpg"),
+        ..disturbed(|_, _, _| Ok(()))
+    };
+    let library = Library::new(root.path(), ports(undated), &["a.jpg", "b.jpg"]);
+    let run = library.begin();
+    library.work(run).unwrap();
+    assert_eq!(names_in(&library.out().join("new")), set(&["a.jpg", "b.jpg"]));
+    let run = library.run();
+    assert_eq!((run.copied, run.undated, run.failed.len()), (2, 1, 0));
+}
+
+#[test]
+fn a_strange_error_is_the_problem_of_one_photo_until_it_happens_again_and_again() {
+    let root = tempfile::tempdir().unwrap();
+    let files: Vec<_> = (1..=12).map(|n| format!("{n}.jpg")).collect();
+    let files: Vec<_> = files.iter().map(String::as_str).collect();
+    let strange = |photos: &'static [u32]| {
+        disturbed(move |point, folder, name| {
+            let is_one = |photo: &u32| name.ends_with(&format!("-{photo}-0.tmp"));
+            if point == "copy" && photos.iter().any(is_one) {
+                fs::write(folder.join(name), "half").unwrap();
+                return Err(AppError::new(ErrorCode::Internal, "test"));
+            }
+            Ok(())
+        })
+    };
+    let library = Library::new(root.path(), ports(strange(&[1, 3, 4])), &files);
+    let run = library.begin();
+    library.work(run).unwrap();
+    assert_eq!(
+        library.codes(),
+        [1, 3, 4].map(|photo| (photo, ErrorCode::Internal))
+    );
+    assert_eq!(names_in(&library.out().join("new")).len(), 9);
+    drop(library);
+
+    let library = Library::open(root.path(), ports(strange(&[2, 3, 4, 5, 6, 7, 8])));
+    fs::rename(library.out().join("new"), library.out().join("old")).unwrap();
+    let run = library.begin();
+    assert_eq!(library.work(run).unwrap_err().code, ErrorCode::Internal);
+    assert_eq!((library.run().copied, library.run().failed.len()), (1, 5));
+    assert_eq!(names_in(&library.out().join("new")), set(&["1.jpg"]));
+}
+
+#[test]
+fn a_copy_that_cannot_be_recorded_leaves_no_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let library = Library::new(root.path(), calm(), &["a.jpg"]);
+    for table in ["copy_item", "job"] {
+        library.sql(&format!(
+            "CREATE TRIGGER broken BEFORE INSERT ON {table} BEGIN SELECT RAISE(ABORT, 'test'); END"
+        ));
+        let preview = library.preview("new");
+        assert_eq!(preview.name, "new", "{table}");
+        library.engine.start_copy(preview.id).unwrap_err();
+        assert!(names_in(&library.out()).is_empty(), "{table}");
+        assert!(library.engine.list_copy_runs().unwrap().is_empty());
+        library.sql("DROP TRIGGER broken");
+    }
+}
+
+#[test]
 fn a_full_drive_stops_before_the_start_or_in_the_middle() {
     let root = tempfile::tempdir().unwrap();
     let little = Disturbed {
-        free: Some(SPARE + 199_999),
+        free: Some(SPARE + 3_199_999),
         ..disturbed(|_, _, _| Ok(()))
     };
     let library = Library::new(root.path(), ports(little), &["a.jpg", "b.jpg"]);
     let preview = library.preview("new");
     assert_eq!(preview.problem, Some(ErrorCode::DiskFull));
     let error = library.engine.start_copy(preview.id).unwrap_err();
-    assert_eq!(error.shortage.unwrap().missing, Some(200_001));
+    assert_eq!(error.shortage.unwrap().missing, Some(1));
     // Still the one on the screen.
     let again = library.engine.start_copy(preview.id).unwrap_err();
     assert_eq!(again.code, ErrorCode::DiskFull);

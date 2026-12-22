@@ -14,9 +14,12 @@ use potoa_core::{
     copy::{numbered, work_name},
     ids::{CopyRunId, PhotoId},
     photo::PhotoFormat,
-    ports::{CopyError, CopyFolder},
+    ports::{Copied, CopyError, CopyFolder},
 };
-use potoa_store::copy::{self as rows, Made, Progress as Reached, Source};
+use potoa_store::{
+    copy::{self as rows, Made, Progress as Reached, Source},
+    library::Stamp,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{as_place, refuse_library, require_room};
@@ -47,6 +50,10 @@ pub(crate) struct CopyWork {
     /// half a minute each.
     gone: HashSet<String>,
     done: u32,
+    /// One after the other that failed for no reason known here.
+    strange: u32,
+    /// Some originals are other ones than those that were imported.
+    files_changed: bool,
     started: Instant,
 }
 
@@ -65,6 +72,8 @@ impl CopyWork {
             planned: planned.into_iter().rev().collect(),
             gone: HashSet::new(),
             done: 0,
+            strange: 0,
+            files_changed: false,
             started: Instant::now(),
         })
     }
@@ -91,23 +100,42 @@ impl CopyWork {
                 self.copy_file(folder, source)
             };
             let error = match copied {
-                Ok(()) => return Ok(()),
-                Err(CopyError::Folder(error)) => {
+                Ok(()) => {
+                    self.strange = 0;
+                    return Ok(());
+                }
+                Err(CopyError::Folder(error)) if self.stops_everything(&error) => {
                     // When the folder is gone too, the next try or the next start does it.
                     if let Err(error) = settle(&self.context, folder, &self.mark, self.run) {
                         tracing::warn!(%error, photo = photo.0, "a copy is left unfinished");
                     }
                     return Err(error);
                 }
-                Err(CopyError::Source(error)) => error,
+                Err(CopyError::Source(error) | CopyError::Folder(error)) => error,
             };
             tracing::warn!(%error, file = source.file.0, "a photo was not copied");
             settle(&self.context, folder, &self.mark, self.run).map_err(|e| self.of_folder(e))?;
             let code = self.why(source, error.code);
+            self.files_changed |= code == ErrorCode::FileChanged;
             problem.get_or_insert((source.file, code));
         }
         let (file, code) = problem.map_or((None, ErrorCode::FileMissing), |(file, code)| (Some(file), code));
         self.put(photo, &Reached::Failed(file, code))
+    }
+
+    /// What nobody thought of may be about this photo alone, until it happens with one after
+    /// the other.
+    fn stops_everything(&mut self, error: &AppError) -> bool {
+        const TOO_MANY: u32 = 5;
+        use ErrorCode::*;
+        if matches!(
+            error.code,
+            DiskFull | FolderDisconnected | FolderReadOnly | DatabaseDamaged
+        ) {
+            return true;
+        }
+        self.strange += 1;
+        self.strange > TOO_MANY
     }
 
     /// A drive that is unplugged looks like a missing file.
@@ -139,21 +167,27 @@ impl CopyWork {
         let temps: Vec<_> = (0..parts.len())
             .map(|n| work_name(&self.mark, photo, n))
             .collect();
-        let mut hashes = Vec::new();
+        let mut copies = Vec::new();
         for (part, temp) in parts.iter().zip(&temps) {
-            let hash = copy_in(folder, part, temp).map_err(|error| match error {
+            let copied = copy_in(folder, part, temp).map_err(|error| match error {
                 CopyError::Folder(error) => of_folder(error),
                 error => error,
             })?;
-            let copied = patiently(HELD, || folder.sha256(temp)).map_err(of_folder)?;
+            // Read without anybody writing to it, so this is what was copied. The words next to
+            // a RAW photo may change: they show nothing.
+            if part == path && Stamp::of(&copied.source) != source.stamp {
+                let error = AppError::new(ErrorCode::FileChanged, "since the import");
+                return Err(CopyError::Source(error));
+            }
+            let there = patiently(HELD, || folder.sha256(temp)).map_err(of_folder)?;
             let gone = || of_folder(AppError::new(ErrorCode::FileMissing, "the new copy"));
-            if copied.ok_or_else(gone)? != hash {
+            if there.ok_or_else(gone)? != copied.hash {
                 let error = AppError::new(ErrorCode::Internal, "the copy is not like the photo");
                 return Err(CopyError::Folder(error));
             }
-            hashes.push(hash);
+            copies.push(copied);
         }
-        let made = self.give_names(folder, photo, &parts, &temps, &hashes)?;
+        let made = self.give_names(folder, photo, &parts, &temps, &copies)?;
         self.put(photo, &Reached::Copied(made)).map_err(CopyError::Folder)
     }
 
@@ -164,7 +198,7 @@ impl CopyWork {
         photo: PhotoId,
         parts: &[PathBuf],
         temps: &[String],
-        hashes: &[String],
+        copies: &[Copied],
     ) -> Result<Vec<Made>, CopyError> {
         let of_folder = |error| CopyError::Folder(self.of_folder(error));
         let rename = |from: &str, to: &str| patiently(HELD, || folder.rename(from, to)).map_err(of_folder);
@@ -173,10 +207,11 @@ impl CopyWork {
             number += 1;
             let made: Vec<_> = parts
                 .iter()
-                .zip(hashes)
-                .map(|(part, hash)| Made {
+                .zip(copies)
+                .map(|(part, copied)| Made {
                     name: name(part, number),
-                    hash: hash.clone(),
+                    hash: copied.hash.clone(),
+                    undated: !copied.is_dated,
                 })
                 .collect();
             for one in &made {
@@ -240,6 +275,7 @@ impl Work for CopyWork {
         Progress {
             left: Some(left),
             seconds_left: time_left(self.started, self.done, left),
+            files_changed: self.files_changed,
             ..Progress::default()
         }
     }
@@ -252,7 +288,7 @@ fn name(path: &Path, number: u32) -> String {
 }
 
 /// Tries again while another program holds the photo or the new file for a moment.
-fn copy_in(folder: &dyn CopyFolder, source: &Path, temp: &str) -> Result<String, CopyError> {
+fn copy_in(folder: &dyn CopyFolder, source: &Path, temp: &str) -> Result<Copied, CopyError> {
     let mut of_source = false;
     let copied = patiently(HELD, || {
         of_source = false;

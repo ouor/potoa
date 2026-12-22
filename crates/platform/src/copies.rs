@@ -10,12 +10,13 @@ use std::{
     },
     path::{Path, PathBuf},
     ptr,
+    time::{Duration, SystemTime},
 };
 
 use potoa_core::{
     AppError, AppResult, ErrorCode,
     copy::{is_plain_name, is_unfinished},
-    ports::{CopyError, CopyFiles, CopyFolder, FileStat, FileSystem, SyncService},
+    ports::{Copied, CopyError, CopyFiles, CopyFolder, FileStat, FileSystem, SyncService},
 };
 use windows_sys::Win32::{
     Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS},
@@ -30,7 +31,7 @@ use windows_sys::Win32::{
     UI::Shell::{FOLDERID_Desktop, SHGetKnownFolderPath},
 };
 
-use crate::files::{WindowsFiles, is_in_the_cloud, move_new, open_folder, read_all, sha256, wide};
+use crate::files::{WindowsFiles, is_in_the_cloud, move_new, open_folder, read_all, sha256, stat_of, wide};
 
 impl CopyFiles for WindowsFiles {
     fn stat(&self, path: &Path) -> AppResult<FileStat> {
@@ -88,6 +89,10 @@ impl CopyFiles for WindowsFiles {
         }
     }
 
+    fn remove_empty_folder(&self, folder: &Path) -> AppResult<()> {
+        fs::remove_dir(folder).map_err(|e| AppError::io(&e))
+    }
+
     fn show_folder(&self, folder: &Path) -> AppResult<()> {
         open_folder(folder)
     }
@@ -105,7 +110,7 @@ impl CopyFiles for WindowsFiles {
 struct Folder(PathBuf);
 
 impl CopyFolder for Folder {
-    fn copy_in(&self, source: &Path, name: &str) -> Result<String, CopyError> {
+    fn copy_in(&self, source: &Path, name: &str) -> Result<Copied, CopyError> {
         let of_source = |e: io::Error| CopyError::Source(AppError::io(&e));
         let of_folder = |e: io::Error| CopyError::Folder(AppError::io(&e));
         if !is_unfinished(name) {
@@ -123,16 +128,18 @@ impl CopyFolder for Folder {
             let error = AppError::new(ErrorCode::FileCloudOnly, "to copy");
             return Err(CopyError::Source(error));
         }
-        let times = FileTimes::new()
-            .set_created(found.created().map_err(of_source)?)
-            .set_modified(found.modified().map_err(of_source)?);
+        let source = stat_of(&found).map_err(of_source)?;
 
         let target = inside(&self.0, name).map_err(CopyError::Folder)?;
         let mut to = File::create_new(target).map_err(of_folder)?;
         let hash = read_all(from, of_source, |chunk| to.write_all(chunk).map_err(of_folder))?;
-        to.set_times(times).map_err(of_folder)?;
+        let is_dated = set_dates(&to, &source);
         to.sync_all().map_err(of_folder)?;
-        Ok(hash)
+        Ok(Copied {
+            hash,
+            source,
+            is_dated,
+        })
     }
 
     fn has(&self, name: &str) -> AppResult<bool> {
@@ -177,6 +184,27 @@ impl CopyFolder for Folder {
             _ => Ok(()),
         }
     }
+}
+
+/// Whether `file` has the dates of `source` now. An original can have none, and FAT and exFAT
+/// know only 1980 to 2107. One that cannot be written must not cost the other.
+fn set_dates(file: &File, source: &FileStat) -> bool {
+    /// FAT32 counts the changes in steps of two seconds.
+    const COARSEST: Duration = Duration::from_secs(2);
+    for one in [
+        FileTimes::new().set_created(source.created),
+        FileTimes::new().set_modified(source.modified),
+    ] {
+        // What counts is what the file says afterwards.
+        let _ = file.set_times(one);
+    }
+    let is_near = |a: SystemTime, b: SystemTime| {
+        let apart = a.duration_since(b).unwrap_or_else(|earlier| earlier.duration());
+        apart <= COARSEST
+    };
+    file.metadata()
+        .and_then(|found| stat_of(&found))
+        .is_ok_and(|now| is_near(now.created, source.created) && is_near(now.modified, source.modified))
 }
 
 /// The name of the service that has registered `folder` or a parent of it with Windows. An
@@ -256,7 +284,7 @@ fn identity(folder: &Path) -> Option<(u32, u64)> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use std::{process::Command, time::SystemTime};
+    use std::process::Command;
 
     use super::*;
 
@@ -309,6 +337,12 @@ mod tests {
         fs::write(&photo, "a photo").unwrap();
         assert!(WindowsFiles.make_folder(root.path(), "out").unwrap());
         assert!(!WindowsFiles.make_folder(root.path(), "OUT").unwrap());
+        assert!(WindowsFiles.make_folder(root.path(), "none").unwrap());
+        WindowsFiles
+            .remove_empty_folder(&root.path().join("none"))
+            .unwrap();
+        assert!(WindowsFiles.remove_empty_folder(root.path()).is_err());
+        assert!(WindowsFiles.remove_empty_folder(&photo).is_err());
         assert!(!WindowsFiles.make_folder(root.path(), "photo.jpg").unwrap());
         assert!(WindowsFiles.make_folder(root.path(), r"..\up").is_err());
         let path = root.path().join("out");
@@ -316,7 +350,7 @@ mod tests {
 
         let hash = folder.copy_in(&photo, TEMP).unwrap();
         assert!(matches!(folder.copy_in(&photo, TEMP), Err(CopyError::Folder(_))));
-        assert_eq!(folder.sha256(TEMP).unwrap(), Some(hash));
+        assert_eq!(folder.sha256(TEMP).unwrap(), Some(hash.hash));
         fs::write(path.join("a.jpg"), "mine").unwrap();
         assert!(!folder.rename(TEMP, "A.jpg").unwrap());
         assert!(folder.rename(TEMP, "b.jpg").unwrap());
@@ -351,7 +385,7 @@ mod tests {
             Err(CopyError::Source(error)) if error.code == ErrorCode::FileInUse
         ));
         drop(writer);
-        let old = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
         let times = FileTimes::new().set_created(old).set_modified(old);
         File::options()
             .write(true)
@@ -362,6 +396,30 @@ mod tests {
         folder.copy_in(&photo, TEMP).unwrap();
         let copy = fs::metadata(root.path().join(TEMP)).unwrap();
         assert_eq!((copy.created().unwrap(), copy.modified().unwrap()), (old, old));
+    }
+
+    #[test]
+    fn dates_that_cannot_be_written_do_not_cost_the_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("a.jpg");
+        let file = File::create(&path).unwrap();
+        let good = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        // 1601, which is how Windows says that there is no date.
+        let none = SystemTime::UNIX_EPOCH - Duration::from_secs(11_644_473_600);
+        let source = |created, modified| FileStat {
+            size: 0,
+            modified,
+            created,
+            read_only: false,
+            cloud_only: false,
+        };
+        assert!(set_dates(&file, &source(good, good)));
+        assert!(!set_dates(&file, &source(none, good + Duration::from_secs(60))));
+        let now = file.metadata().unwrap().modified().unwrap();
+        assert_eq!(now, good + Duration::from_secs(60));
+        assert!(!set_dates(&file, &source(good, none)));
+        // NTFS takes dates before 1980.
+        assert!(set_dates(&file, &source(SystemTime::UNIX_EPOCH, good)));
     }
 
     #[test]

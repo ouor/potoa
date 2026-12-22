@@ -27,14 +27,7 @@ impl FileSystem for WindowsFiles {
         if !found.is_file() {
             return Err(AppError::new(ErrorCode::FileMissing, "not a file"));
         }
-        let attributes = found.file_attributes();
-        Ok(FileStat {
-            size: found.len(),
-            modified: found.modified().map_err(error)?,
-            created: found.created().map_err(error)?,
-            read_only: attributes & FILE_ATTRIBUTE_READONLY != 0,
-            cloud_only: is_in_the_cloud(attributes),
-        })
+        stat_of(&found).map_err(error)
     }
 
     fn replace(&self, original: &Path, replacement: &Path, backup: &Path) -> AppResult<()> {
@@ -127,6 +120,17 @@ pub(crate) fn read_all<E>(
         pass_on(&chunk[..length])?;
     }
     Ok(hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+pub(crate) fn stat_of(found: &fs::Metadata) -> io::Result<FileStat> {
+    let attributes = found.file_attributes();
+    Ok(FileStat {
+        size: found.len(),
+        modified: found.modified()?,
+        created: found.created()?,
+        read_only: attributes & FILE_ATTRIBUTE_READONLY != 0,
+        cloud_only: is_in_the_cloud(attributes),
+    })
 }
 
 /// Reading such a file would download it.

@@ -307,6 +307,11 @@ export type CopyRun = {
 	folder: string,
 	photos: number,
 	copied: number,
+	/**
+	 *  Part of `copied`: the copy is complete, but the drive did not take the dates of the
+	 *  original file.
+	 */
+	undated: number,
 	failed: UncopiedPhoto[],
 	/**  `failed` and those that were not reached. `retry_copy` tries them again. */
 	retryable: number,

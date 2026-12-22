@@ -83,6 +83,9 @@ pub struct CopyRun {
     pub folder: String,
     pub photos: u32,
     pub copied: u32,
+    /// Part of `copied`: the copy is complete, but the drive did not take the dates of the
+    /// original file.
+    pub undated: u32,
     pub failed: Vec<UncopiedPhoto>,
     /// `failed` and those that were not reached. `retry_copy` tries them again.
     pub retryable: u32,
@@ -197,14 +200,22 @@ impl Engine {
         getrandom::fill(&mut mark).map_err(|_| AppError::new(ErrorCode::Internal, "no random number"))?;
         let mark = format!("{:016x}", u64::from_ne_bytes(mark));
         let folder = self.make_folder(place, &shown.name)?;
-        let text = |path: &Path| path.to_str().map(str::to_owned);
-        let (Some(folder), Some(place)) = (text(&folder), text(place)) else {
+        self.start_in(&folder, shown, &mark).inspect_err(|_| {
+            // Nobody asked for an empty folder.
+            if let Err(error) = self.context.ports.copies.remove_empty_folder(&folder) {
+                tracing::warn!(%error, "an empty folder is left");
+            }
+        })
+    }
+
+    fn start_in(&self, folder: &Path, shown: &Shown, mark: &str) -> AppResult<JobId> {
+        let (Some(folder), Some(place)) = (folder.to_str(), shown.place.to_str()) else {
             return Err(AppError::invalid("place", "not Unicode"));
         };
         let store = &self.context.store;
         let run = store.write(|db| {
             settings::set(db, LAST_PLACE, &place)?;
-            rows::start(db, &folder, &mark, &shown.photos)
+            rows::start(db, folder, mark, &shown.photos)
         })?;
         self.start_job(JobKind::Copy, &Scope { run }, None)
             .inspect_err(|_| {
@@ -338,7 +349,7 @@ fn room(context: &Context, photos: &[PhotoId], place: &Path) -> AppResult<Room> 
     let sources = context.store.read(|db| rows::sources(db, photos))?;
     let mut sizes = HashMap::new();
     for source in sources.iter().filter(|source| source.was_there) {
-        sizes.entry(source.photo).or_insert(source.size);
+        sizes.entry(source.photo).or_insert(source.stamp.size);
     }
     let bytes: u64 = sizes.values().sum();
     let free = context.ports.copies.free_space(place).ok();
@@ -376,6 +387,7 @@ fn describe(row: RunRow) -> CopyRun {
         folder: row.folder,
         photos: row.photos,
         copied: row.copied,
+        undated: row.undated,
         failed: failed.collect(),
         retryable: if is_open { 0 } else { row.photos - row.copied },
     }
