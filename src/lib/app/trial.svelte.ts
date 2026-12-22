@@ -24,10 +24,13 @@ class Trial {
    * there. What a running analysis changes once a second does not matter here.
    */
   follow() {
+    let wasRunning = true;
     let seen = -1;
     $effect(() => {
       const { count, own } = library.change;
-      if (this.running || (seen >= 0 && count !== seen && !own)) return;
+      const ended = wasRunning && !this.running;
+      wasRunning = this.running;
+      if (this.running || (!ended && count !== seen && !own)) return;
       seen = count;
       void this.load();
     });

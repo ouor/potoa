@@ -18,7 +18,9 @@
 
   /** Back at the list of folders after everything was read. */
   let changing = $state(false);
-  const isRead = $derived(!reading && !changing && !!summary && summary.photos > 0);
+  const isRead = $derived(
+    !reading && !changing && folders.length > 0 && !!summary && summary.photos > 0,
+  );
 
   let choosing = $state(false);
   async function choose() {

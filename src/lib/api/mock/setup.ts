@@ -92,9 +92,17 @@ function download() {
     emit({ type: "download", asset: next.info.id, received });
   }, 500);
 }
-if (modelScene === "downloading") {
-  queue = models.slice(0, 4).map((each) => each.info.id);
+function downloadAll(ids: AssetId[]) {
+  queue = ids;
+  for (const each of models) {
+    if (!ids.includes(each.info.id) || each.state.type === "ready") continue;
+    const received = "received" in each.state ? each.state.received : 0;
+    each.state = { type: "downloading", received };
+  }
   download();
+}
+if (modelScene === "downloading") {
+  downloadAll(models.slice(0, 4).map((each) => each.info.id));
 }
 
 export const hasModel = (id: AssetId) =>
@@ -130,13 +138,7 @@ export const setupAnswers: Answers = {
 
   listModels: () => ok(models.map((each) => ({ ...each }))),
   downloadModels: (ids) => {
-    queue = ids;
-    const first = models.find((each) => ids.includes(each.info.id) && each.state.type !== "ready");
-    if (first) {
-      const received = "received" in first.state ? first.state.received : 0;
-      first.state = { type: "downloading", received };
-    }
-    download();
+    downloadAll(ids);
     emit({ type: "modelsChanged" });
     return ok(null);
   },

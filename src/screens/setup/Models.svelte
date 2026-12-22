@@ -45,7 +45,8 @@
   const left = $derived(models.secondsLeft(bytes - received));
   const started = $derived(received > 0 || models.problem !== null);
 
-  const site = (address: string) => address.replace(/^https?:\/\/(www\.)?/, "");
+  const site = (address: string) =>
+    address.replace(/^https?:\/\/(www\.)?/, "").replaceAll("/", "/\u200b");
   const names = (program: Program) => program.models.map((model) => model.info.name);
   function sizeNote(program: Program): string | null {
     const extra = program.models.find((model) => model.info.id === "decisionProjector");
@@ -236,7 +237,8 @@
     {#if text === "loading"}
       <p class="sub">불러오는 중</p>
     {:else if text}
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex: long texts scroll with the keyboard -->
+      <!-- Long texts scroll with the keyboard. -->
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <pre tabindex="0">{text.text}</pre>
     {:else}
       <p>전문은 위 주소에서 볼 수 있어요</p>

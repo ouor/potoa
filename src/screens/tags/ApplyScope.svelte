@@ -10,6 +10,7 @@
   import Button from "$lib/ui/Button.svelte";
   import Dialog from "$lib/ui/Dialog.svelte";
   import RadioCards from "$lib/ui/RadioCards.svelte";
+  import { untrack } from "svelte";
 
   /** Which photos get tags with a question of their own (TRY-4). */
   type Props = {
@@ -18,20 +19,26 @@
     /** Set when the other tags were never applied: they start too, and take this long. */
     others?: { seconds: number | null } | null;
     onclose: () => void;
-    /** Something was started or put off. */
-    ondone: () => void;
+    /** Something was started or put off. `all`: the analysis of all photos started too. */
+    ondone: (all: boolean) => void;
   };
-  let { open, tags, others = null, onclose, ondone }: Props = $props();
+  let { open, tags: askedTags, others: askedOthers = null, onclose, ondone }: Props = $props();
 
   type Scope = "everything" | "search" | "later";
   let scope = $state<Scope>("everything");
   let busy = $state(false);
 
-  /** Fixed when the dialog opens: the photos of a search may change meanwhile. */
+  /** Fixed when the dialog opens: tags and searches change while an analysis runs. */
+  let tags = $state.raw<Tag[]>([]);
+  let others = $state.raw<Props["others"]>(null);
   let found = $state(0);
   let sums = $state.raw<{ everything: ApplyEstimate; search: ApplyEstimate | null } | null>(null);
   $effect(() => {
-    if (!open) return;
+    if (open) return untrack(prepare);
+  });
+  function prepare() {
+    tags = askedTags;
+    others = askedOthers;
     const ids = tags.map((tag) => tag.id);
     let current = true;
     scope = "everything";
@@ -47,7 +54,7 @@
       else onclose();
     });
     return () => (current = false);
-  });
+  }
 
   /** Several tags: the photos of the one with the most, and the time of all. */
   async function estimate(ids: number[], target: ApplyTarget): Promise<ApplyEstimate | null> {
@@ -142,7 +149,7 @@
     }
     busy = false;
     library.changed(true);
-    if (done) ondone();
+    if (done) ondone(!!others);
   }
 </script>
 

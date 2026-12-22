@@ -52,7 +52,7 @@
           {#snippet child({ props })}
             <h3 {...props}>
               <Accordion.Trigger class="criterion">
-                <span class="grow">{label || `${i + 1}번째 값`}의 기준</span>
+                <span class="grow">{label || `${i + 1}번째 값`}</span>
                 <ChevronDown size={18} strokeWidth={1.75} />
               </Accordion.Trigger>
             </h3>

@@ -22,7 +22,7 @@
   import Tabs from "$lib/ui/Tabs.svelte";
   import ValuePicker from "$lib/ui/ValuePicker.svelte";
   import Images from "@lucide/svelte/icons/images";
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import CriteriaEditor from "./CriteriaEditor.svelte";
   import { choicesOf, MANY, unknownOf } from "./status";
   import { tagsView } from "./view.svelte";
@@ -120,6 +120,8 @@
     return value ? `${josa(valueName(tag, value), "으로/로")} 보이는 사진 ${number}` : number;
   });
   const hint = $derived.by(() => {
+    if (onlyChanged && comparison && comparison.changed > photos.length)
+      return "직접 답한 사진은 빼고 보여줘요";
     if (fixed) return "";
     if (isUnsureTab) return "사진을 누르면 맞는 값을 고를 수 있어요. 다 고르지 않아도 돼요";
     return tag.kind === "yesNo"
@@ -184,6 +186,9 @@
       return;
     }
     picking = photo;
+    // The row of values takes some of the height.
+    await tick();
+    document.querySelector(`[data-photo="${photo}"]`)?.scrollIntoView({ block: "nearest" });
   }
 
   async function pick(value: ValueId | null) {
@@ -348,7 +353,7 @@
     <div class="pick">
       <img src={pictureUrl("tile", picking)} alt="" />
       <ValuePicker
-        label="이 사진은 무엇인가요?"
+        label="무엇인가요?"
         values={choicesOf(tag)}
         rest="모르겠음"
         chosen={picked}
@@ -375,6 +380,21 @@
     gap: 14px;
     min-height: 0;
     padding: var(--sp-4) var(--page-x) 0;
+  }
+
+  /* The tabs start where the grid does, and only the grid scrolls. */
+  .photos :global(.tab-list) {
+    flex-wrap: wrap;
+    row-gap: var(--sp-2);
+    padding: 0;
+  }
+
+  .photos :global(.tab-content) {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+    padding-top: var(--sp-3);
+    overflow: visible;
   }
 
   .compare {
@@ -443,6 +463,13 @@
     padding: var(--sp-2) var(--page-x);
     border-top: 1px solid var(--line);
     background: var(--surface-1);
+  }
+
+  .pick > :global(.picker) {
+    flex: 1;
+    min-height: 0;
+    padding: 0;
+    border: 0;
   }
 
   .pick img {

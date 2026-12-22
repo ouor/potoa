@@ -14,7 +14,8 @@
     const { tag } = maker;
     if (!tag || !question) return "";
     if (tag.kind === "yesNo") return `${tag.name} 사진인가요?`;
-    return `${tag.name}: ${josa(`‘${findValue(tag, question.guess)?.label ?? ""}’`, "이/가")} 맞나요?`;
+    const label = findValue(tag, question.guess)?.label ?? "";
+    return `${tag.name}: ‘${label}’${josa.pick(label, "이/가")} 맞나요?`;
   });
   const ANSWERS: { answer: GuessAnswer; label: string }[] = [
     { answer: "right", label: "맞음" },
@@ -122,6 +123,10 @@
     display: grid;
     gap: var(--sp-3);
     margin-top: var(--sp-2);
+  }
+
+  .buttons :global(.content) {
+    width: 100%;
   }
 
   .last {

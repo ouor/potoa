@@ -77,7 +77,7 @@
     tagsView.unsaved = false;
     tagsView.tag = null;
     library.changed(true);
-    say(`${josa(`‘${name}’`, "을/를")} 지웠어요`);
+    say(`‘${name}’${josa.pick(name, "을/를")} 지웠어요`);
   }
   function editWords() {
     maker.resume(tag);
@@ -156,7 +156,7 @@
 
 <ConfirmDialog
   open={deleting}
-  title="{josa(`‘${tag.name}’`, '을/를')} 지울까요?"
+  title="‘{tag.name}’{josa.pick(tag.name, '을/를')} 지울까요?"
   text="{tag.counts.confirmed > 0
     ? `직접 확인한 사진 ${photoCount(tag.counts.confirmed)}의 답도 사라져요. `
     : ''}파일에 이미 적은 태그는 다음에 저장할 때 빠져요"

@@ -255,6 +255,7 @@
   li > :global(:not(.open, .name, svg, .share, .progress)),
   .progress :global(button) {
     position: relative;
+    z-index: 1;
   }
 
   .name {

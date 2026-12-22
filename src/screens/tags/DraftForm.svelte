@@ -45,7 +45,7 @@
     if (kind === definition.kind) return;
     const values = kept;
     kept = definition.values;
-    const fresh = kind === "choice" ? ["", "", NONE] : [];
+    const fresh = kind === "choice" ? ["", ""] : [];
     change({
       kind,
       values:
@@ -76,6 +76,13 @@
   }
   const stored = $derived(maker.existing ? (maker.tag?.values.length ?? 0) : 0);
 </script>
+
+{#snippet wayOut(label: string)}
+  <div class="fixed">
+    {label}
+    <span class="meta">어느 값에도 맞지 않는 사진이 갈 곳이라 지울 수 없어요</span>
+  </div>
+{/snippet}
 
 <div class="title">
   <h1>{maker.existing ? "태그를 고칠까요?" : "이런 태그를 만들까요?"}</h1>
@@ -123,10 +130,7 @@
       <span>값</span>
       {#each definition.values as { label }, i (i)}
         {#if isWayOut(label)}
-          <div class="fixed">
-            {label}
-            <span class="meta">어느 값에도 맞지 않는 사진이 갈 곳이라 지울 수 없어요</span>
-          </div>
+          {@render wayOut(label)}
         {:else}
           <div class="value">
             <TextField
@@ -144,6 +148,7 @@
           </div>
         {/if}
       {/each}
+      {#if !definition.values.some((value) => isWayOut(value.label))}{@render wayOut(NONE)}{/if}
       {#if problems.values}<p class="problem">{problems.values}</p>{/if}
       <div class="line">
         <Button

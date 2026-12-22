@@ -63,6 +63,18 @@ export const JOB_SCENES = {
   tags: { label: "태그 분석", kind: "tags", status: "running" },
   import: { label: "사진 읽기", kind: "import", status: "running", counting: true },
   trial: { label: "시험", kind: "trial", status: "running", unmeasured: true },
+  trialmemory: {
+    label: "시험 중 메모리",
+    kind: "trial",
+    status: "paused",
+    problem: "gpuOutOfMemory",
+  },
+  trialgpu: {
+    label: "그래픽카드 없음",
+    kind: "trial",
+    status: "paused",
+    problem: "gpuUnavailable",
+  },
   preparing: { label: "분석 준비", kind: "tags", status: "preparing" },
   faces: { label: "얼굴 찾기", kind: "faces", status: "running" },
   save: { label: "저장", kind: "save", status: "running" },

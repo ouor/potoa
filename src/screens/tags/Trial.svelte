@@ -7,7 +7,6 @@
   import { startFullRun } from "$lib/app/full-run";
   import { attempt, library } from "$lib/app/library.svelte";
   import { navigation } from "$lib/app/navigation.svelte";
-  import { setup } from "$lib/app/setup.svelte";
   import { trial } from "$lib/app/trial.svelte";
   import TrialProgress from "$lib/app/TrialProgress.svelte";
   import { durationText, josa, photoCount, roughCount } from "$lib/text";
@@ -139,7 +138,9 @@
     </div>
     <div class="grow">
       <h1>{photoCount(trial.size)} 시험 결과</h1>
-      <p class="sub">틀린 사진을 눌러 고쳐 주세요. 다 보지 않아도 전체에 적용할 수 있어요</p>
+      {#if !trial.running && rows.length > 0}
+        <p class="sub">틀린 사진을 눌러 고쳐 주세요. 다 보지 않아도 전체에 적용할 수 있어요</p>
+      {/if}
     </div>
     {#if rows.length > 0 && !trial.running}
       <Button
@@ -237,12 +238,12 @@
 <ApplyScope
   open={dialog}
   tags={applying}
-  others={needsFullRun && setup.reached !== null ? { seconds } : null}
+  others={needsFullRun ? { seconds } : null}
   onclose={() => (dialog = false)}
-  ondone={() => {
+  ondone={(all) => {
     dialog = false;
     tagsView.openList();
-    if (needsFullRun) navigation.open("photos");
+    if (all) navigation.open("photos");
   }}
 />
 <ConfirmDialog

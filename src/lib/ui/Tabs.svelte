@@ -52,6 +52,7 @@
     background: none;
     color: var(--text-2);
     font-weight: var(--fw-medium);
+    white-space: nowrap;
   }
 
   :global(.tab[data-state="active"]) {

@@ -108,7 +108,7 @@ if (scene.analyzed > 0) {
   // One tag is less sure than the rest, as measured, and one is only in part of the photos.
   for (const photo of photos) {
     const answer = photo.answers.get(6);
-    if (answer?.state === "auto" && photo.id % 7 === 0)
+    if (answer?.state === "auto" && photo.id % 4 === 0)
       photo.answers.set(6, { ...answer, state: "unsure", probability: 0.55 });
   }
   if (own) own.applied = "selection";
@@ -446,7 +446,8 @@ export const tagAnswers: Answers = {
         warn: share > 0.2,
       };
     });
-    const remaining = photos.filter((photo) => !photo.answers.has(1)).length;
+    const isDone = overview().idle === "allDone";
+    const remaining = isDone ? 0 : photos.filter((photo) => !photo.answers.has(1)).length;
     return ok({
       photos: trialPhotos.length,
       finished: isFinished(),
