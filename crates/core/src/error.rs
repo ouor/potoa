@@ -56,6 +56,26 @@ impl ErrorCode {
     pub fn from_name(name: &str) -> Option<Self> {
         serde_json::from_value(name.into()).ok()
     }
+
+    /// What this means when it happened while reading the file of a photo. An error nobody
+    /// thought of is a matter of that photo alone: it must not end the work on the others.
+    pub fn while_reading(self) -> ReadProblem {
+        match self {
+            Self::FileCorrupt | Self::FormatUnsupported => ReadProblem::Broken,
+            Self::DiskFull | Self::DatabaseDamaged | Self::Cancelled => ReadProblem::Stop,
+            _ => ReadProblem::NotNow,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadProblem {
+    /// The content is at fault. Reading it again makes sense only after it changed.
+    Broken,
+    /// It is gone, in use, out of reach or unknown. The next run tries again.
+    NotNow,
+    /// Nothing to do with the photo: the others would fail too.
+    Stop,
 }
 
 /// How much room is missing, and where.
@@ -112,8 +132,16 @@ impl AppError {
     pub fn io(error: &io::Error) -> Self {
         const SHARING_VIOLATION: i32 = 32;
         const LOCK_VIOLATION: i32 = 33;
+        /// Not ready, gone from the network, unexpected network error, network name gone,
+        /// time is up, cloud files not running, another disk inside, I/O device error,
+        /// device unplugged.
+        const OUT_OF_REACH: [i32; 9] = [21, 55, 59, 64, 121, 362, 1006, 1117, 1167];
+        /// Bad checksum, damaged file.
+        const DAMAGED: [i32; 2] = [23, 1392];
         let code = match (error.raw_os_error(), error.kind()) {
             (Some(SHARING_VIOLATION | LOCK_VIOLATION), _) => ErrorCode::FileInUse,
+            (Some(number), _) if OUT_OF_REACH.contains(&number) => ErrorCode::FolderDisconnected,
+            (Some(number), _) if DAMAGED.contains(&number) => ErrorCode::FileCorrupt,
             (_, io::ErrorKind::NotFound) => ErrorCode::FileMissing,
             (_, io::ErrorKind::PermissionDenied) => ErrorCode::FileReadOnly,
             (_, io::ErrorKind::StorageFull) => ErrorCode::DiskFull,
@@ -144,9 +172,27 @@ impl AppError {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::{io, path::Path};
 
-    use super::{DiskShortage, ErrorCode};
+    use super::{AppError, DiskShortage, ErrorCode, ReadProblem};
+
+    #[test]
+    fn a_photo_that_cannot_be_read_is_its_own_problem() {
+        let problem = |number| {
+            let error = AppError::io(&io::Error::from_raw_os_error(number));
+            error.code.while_reading()
+        };
+        // Also a number that means nothing to us.
+        for number in [
+            2, 3, 5, 21, 32, 53, 55, 59, 64, 67, 121, 362, 1006, 1117, 1167, 9999,
+        ] {
+            assert_eq!(problem(number), ReadProblem::NotNow, "{number}");
+        }
+        for number in [23, 1392] {
+            assert_eq!(problem(number), ReadProblem::Broken, "{number}");
+        }
+        assert_eq!(problem(112), ReadProblem::Stop);
+    }
 
     #[test]
     fn only_the_drive_of_a_folder_is_told() {

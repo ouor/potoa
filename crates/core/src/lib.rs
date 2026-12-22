@@ -19,4 +19,4 @@ pub mod search;
 pub mod tag;
 pub mod trial;
 
-pub use error::{AppError, AppResult, DiskShortage, ErrorCode};
+pub use error::{AppError, AppResult, DiskShortage, ErrorCode, ReadProblem};
