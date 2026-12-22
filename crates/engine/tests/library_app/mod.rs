@@ -10,13 +10,13 @@ use std::{
 };
 
 use potoa_core::{
-    ids::{PersonId, PhotoId},
+    ids::{FileId, PersonId, PhotoId},
     photo::Coordinates,
     ports::{FileSystem, MetadataTool, PlaceLookup, PlaceNames},
     search::{SearchQuery, TagValueRef},
 };
 use potoa_engine::{Engine, Event, EventSink, Ports, jobs::JobStatus, search::SearchResult};
-use potoa_store::Store;
+use potoa_store::{Store, Transaction, library::path_key, save};
 use potoa_testkit::{FakeDecoder, FakeDisk, FakeFaces, FakeModels, FakePower, FakeWorld};
 use tempfile::TempDir;
 
@@ -110,6 +110,36 @@ impl App {
         let path = self.photos().join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
+    }
+
+    /// The only photo with such a file.
+    pub fn photo_at(&self, name: &str) -> PhotoId {
+        self.at(name).1
+    }
+
+    fn at(&self, name: &str) -> (FileId, PhotoId) {
+        let key = path_key(&self.photos().join(name).to_string_lossy());
+        let sql = "SELECT id, photo_id FROM photo_file WHERE path_key = ?1";
+        let find = |db: &Transaction<'_>| {
+            Ok(db.query_row(sql, [key], |row| Ok((FileId(row.get(0)?), PhotoId(row.get(1)?))))?)
+        };
+        self.store.read(find).unwrap()
+    }
+
+    /// As if a save had put the words into the file.
+    pub fn put_written(&self, name: &str, words: &[&str]) {
+        let words = words.iter().map(|&word| word.to_owned()).collect();
+        let (file, _) = self.at(name);
+        self.store
+            .write(|db| save::put_written(db, file, &words))
+            .unwrap();
+    }
+
+    /// The words in the file that only the app may remove.
+    pub fn written(&self, name: &str) -> Vec<String> {
+        let (file, _) = self.at(name);
+        let words = self.store.read(|db| save::written(db, file)).unwrap();
+        words.into_iter().collect()
     }
 
     /// Waits for the import and returns how many files were read.

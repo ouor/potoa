@@ -19,8 +19,9 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use crate::{
     StoreResult, analysis,
     convert::{DateColumns, Db, Words, read_date},
+    edits::{self, Arrivals, Before},
     now_ms,
-    tags::{self, Photos, not_found},
+    tags::not_found,
 };
 
 /// For comparing paths, because Windows ignores case.
@@ -278,26 +279,33 @@ pub struct ReadFile {
 }
 
 /// Stores a file under its photo. Renamed files are recognized by their content and
-/// edited ones by their path. `None`: its folder was taken off the list meanwhile.
-pub fn put_file(db: &Transaction<'_>, file: &ReadFile, names: &NameContext) -> StoreResult<Option<PhotoId>> {
+/// edited ones by their path. `None`: its folder was taken off the list meanwhile. After the
+/// last file of a scan `arrivals` goes to [`edits::settle`].
+pub fn put_file(
+    db: &Transaction<'_>,
+    file: &ReadFile,
+    names: &NameContext,
+    arrivals: &mut Arrivals,
+) -> StoreResult<Option<PhotoId>> {
     let key = path_key(&file.path);
     let folders = innermost_first(db)?;
     let Some((folder, _)) = folders.iter().find(|(_, prefix)| key.starts_with(prefix)) else {
         return Ok(None);
     };
     let (photo, is_new_photo) = put_photo(db, file, &key)?;
+    let believable = |date: &PartialDate| is_plausible(*date, names.now);
     let at_this_path = db
         .prepare_cached(
             "SELECT id, photo_id, captured_start, captured_precision, post_id
              FROM photo_file WHERE path_key = ?1",
         )?
         .query_row([&key], |row| {
-            Ok(OldFile {
-                id: FileId(row.get(0)?),
+            let before = Before {
                 photo: PhotoId(row.get(1)?),
-                captured: read_date(row.get(2)?, row.get(3)?),
+                captured: read_date(row.get(2)?, row.get(3)?).filter(believable),
                 is_post: row.get::<_, Option<String>>(4)?.is_some(),
-            })
+            };
+            Ok((FileId(row.get(0)?), before))
         })
         .optional()?;
     // The same content under a path that is gone: the file was moved or renamed.
@@ -311,62 +319,26 @@ pub fn put_file(db: &Transaction<'_>, file: &ReadFile, names: &NameContext) -> S
             .optional()?,
     };
 
-    let row = at_this_path.as_ref().map(|old| old.id).or(moved_from);
-    let row = match row {
+    let row = match at_this_path.as_ref().map(|(row, _)| *row).or(moved_from) {
         Some(row) => row,
         None => new_file_row(db, photo, FolderId(*folder), &key)?,
     };
     write_file(db, row, photo, FolderId(*folder), file)?;
     write_name(db, row, stem(&file.path), names)?;
     refresh_photo(db, photo, names.now)?;
-    if let Some(old) = at_this_path.filter(|old| old.photo != photo) {
-        refresh_photo(db, old.photo, names.now)?;
-        let believable = |date: &PartialDate| is_plausible(*date, names.now);
-        let old = OldFile {
-            captured: old.captured.filter(believable),
-            ..old
-        };
-        let captured = file.metadata.captured.filter(believable);
-        replaced(db, &old, photo, captured, is_new_photo)?;
+    match at_this_path {
+        Some((_, before)) if before.photo != photo => {
+            refresh_photo(db, before.photo, names.now)?;
+            let captured = file.metadata.captured.filter(believable);
+            edits::note_other_content(db, arrivals, row, &before, photo, captured, is_new_photo)?;
+        }
+        None if !is_new_photo => {
+            edits::note_new_path(db, arrivals, row, photo, moved_from.is_some())?;
+        }
+        _ => {}
     }
     clear_problem(db, &file.path, ProblemStage::Read)?;
     Ok(Some(photo))
-}
-
-struct OldFile {
-    id: FileId,
-    photo: PhotoId,
-    captured: Option<PartialDate>,
-    is_post: bool,
-}
-
-/// Another image is now at the path of `old` (EX-12).
-fn replaced(
-    db: &Transaction<'_>,
-    old: &OldFile,
-    photo: PhotoId,
-    captured: Option<PartialDate>,
-    is_new_photo: bool,
-) -> StoreResult<()> {
-    let is_edit = match (old.captured, captured) {
-        (Some(before), Some(after)) => before == after,
-        // The name, and with it the post, is the same because the path is.
-        _ if old.is_post => true,
-        _ => {
-            // Only worth a question when there is something to take over.
-            if is_new_photo && has_decisions(db, old.photo)? {
-                db.execute(
-                    "INSERT OR IGNORE INTO edit_question (old_photo_id, new_photo_id) VALUES (?1, ?2)",
-                    [old.photo.0, photo.0],
-                )?;
-            }
-            false
-        }
-    };
-    if is_edit {
-        take_over_decisions(db, old.photo, photo)?;
-    }
-    Ok(())
 }
 
 fn put_photo(db: &Transaction<'_>, file: &ReadFile, key: &str) -> StoreResult<(PhotoId, bool)> {
@@ -672,71 +644,6 @@ pub fn put_place(db: &Transaction<'_>, photo: PhotoId, names: &PlaceNames) -> St
         .transpose()?;
     db.prepare_cached("UPDATE photo SET country_id = ?2, region_id = ?3, city_id = ?4 WHERE id = ?1")?
         .execute(params![photo.0, country, region, city])?;
-    Ok(())
-}
-
-// Edited photos -------------------------------------------------------------
-
-fn has_decisions(db: &Transaction<'_>, photo: PhotoId) -> StoreResult<bool> {
-    Ok(db
-        .prepare(
-            "SELECT 1 FROM photo WHERE id = ?1 AND human_date_start IS NOT NULL
-             UNION ALL SELECT 1 FROM human_answer WHERE photo_id = ?1
-             UNION ALL SELECT 1 FROM human_person WHERE photo_id = ?1",
-        )?
-        .exists([photo.0])?)
-}
-
-/// Copies what people decided about `from`. Decisions that `to` has already stay. The old
-/// photo keeps its own, because a copy of it may still exist.
-fn take_over_decisions(db: &Transaction<'_>, from: PhotoId, to: PhotoId) -> StoreResult<()> {
-    for sql in [
-        "INSERT OR IGNORE INTO human_answer (photo_id, tag_id, value_id, decided_at)
-         SELECT ?2, tag_id, value_id, decided_at FROM human_answer WHERE photo_id = ?1",
-        "INSERT OR IGNORE INTO human_person (photo_id, person_id, present)
-         SELECT ?2, person_id, present FROM human_person WHERE photo_id = ?1",
-        "UPDATE photo SET human_date_start = o.human_date_start, human_date_end = o.human_date_end,
-             human_date_precision = o.human_date_precision
-         FROM photo o WHERE o.id = ?1 AND photo.id = ?2 AND photo.human_date_start IS NULL",
-    ] {
-        db.execute(sql, [from.0, to.0])?;
-    }
-    tags::rebuild(db, Photos::Only(&[to]))
-}
-
-/// Pairs of old and new photo that nobody answered yet.
-pub fn edit_questions(db: &Transaction<'_>) -> StoreResult<Vec<(PhotoId, PhotoId)>> {
-    let mut statement = db.prepare(
-        "SELECT q.old_photo_id, q.new_photo_id FROM edit_question q
-         JOIN photo n ON n.id = q.new_photo_id AND n.visible = 1
-         WHERE q.answer IS NULL ORDER BY 2",
-    )?;
-    let rows = statement.query_map([], |row| Ok((PhotoId(row.get(0)?), PhotoId(row.get(1)?))))?;
-    Ok(rows.collect::<Result<_, _>>()?)
-}
-
-/// `is_same: None` is "모르겠음": nothing moves, and the question does not come back.
-pub fn answer_edit_question(
-    db: &Transaction<'_>,
-    old: PhotoId,
-    new: PhotoId,
-    is_same: Option<bool>,
-) -> StoreResult<()> {
-    let answer = match is_same {
-        Some(true) => "same",
-        Some(false) => "different",
-        None => "unknown",
-    };
-    let rows = db.execute(
-        "UPDATE edit_question SET answer = ?3 WHERE old_photo_id = ?1 AND new_photo_id = ?2 AND answer IS NULL",
-        params![old.0, new.0, answer],
-    )?;
-    if rows == 0 {
-        return Err(not_found("question"));
-    }
-    if is_same == Some(true) {
-        take_over_decisions(db, old, new)?;
-    }
     Ok(())
 }
 

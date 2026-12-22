@@ -12,6 +12,7 @@ use potoa_core::{
 };
 use potoa_store::{
     Store, StoreResult,
+    edits::{self, Arrivals},
     library::{self, ReadFile, Stamp},
     tags,
 };
@@ -50,7 +51,13 @@ impl Library {
     }
 
     pub fn put(&self, file: ReadFile) -> PhotoId {
-        self.write(|db| library::put_file(db, &file, &names())).unwrap()
+        self.write(|db| {
+            let mut arrivals = Arrivals::default();
+            let photo = library::put_file(db, &file, &names(), &mut arrivals)?;
+            edits::settle(db, &arrivals)?;
+            Ok(photo)
+        })
+        .unwrap()
     }
 
     pub fn tag(&self, builtin_key: &str) -> tags::TagRow {

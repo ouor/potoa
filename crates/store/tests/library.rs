@@ -7,6 +7,7 @@ mod common;
 use common::{Library, NOW, file, names, open, value};
 use potoa_core::{ErrorCode, date::DateSource, ids::PhotoId, search::SearchQuery};
 use potoa_store::{
+    edits,
     library::{self, ProblemStage, SkipReason, Stamp},
     photos, search, tags,
 };
@@ -83,14 +84,14 @@ fn an_edit_with_the_same_capture_time_keeps_decisions() {
     assert_ne!(new, old);
     assert!(is_decided(&library, new));
     assert_eq!(visible(&library), 1);
-    assert_eq!(library.read(library::edit_questions), []);
+    assert_eq!(library.read(edits::questions), []);
 
     // Another moment: another photo.
     let mut other = file("C:\\p\\a.jpg", "other");
     other.metadata.captured = Some("2024-05-01T10:00:00".parse().unwrap());
     let other = library.put(other);
     assert!(!is_decided(&library, other));
-    assert_eq!(library.read(library::edit_questions), []);
+    assert_eq!(library.read(edits::questions), []);
 }
 
 #[test]
@@ -102,9 +103,9 @@ fn an_edit_without_evidence_is_asked_about_once() {
         decided(&library, old);
         let new = library.import("C:\\p\\a.jpg", "edited");
         assert!(!is_decided(&library, new));
-        assert_eq!(library.read(library::edit_questions), [(old, new)]);
-        library.write(|db| library::answer_edit_question(db, old, new, answer));
-        assert_eq!(library.read(library::edit_questions), []);
+        assert_eq!(library.read(edits::questions), [(old, new)]);
+        library.write(|db| edits::answer(db, old, new, answer));
+        assert_eq!(library.read(edits::questions), []);
         assert_eq!(is_decided(&library, new), moves);
     }
 
@@ -118,7 +119,7 @@ fn an_edit_without_evidence_is_asked_about_once() {
     assert!(is_decided(&library, new));
     library.import("C:\\p\\b.jpg", "b");
     library.import("C:\\p\\b.jpg", "b edited");
-    assert_eq!(library.read(library::edit_questions), []);
+    assert_eq!(library.read(edits::questions), []);
 }
 
 #[test]

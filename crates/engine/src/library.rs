@@ -11,6 +11,7 @@ use potoa_core::{
     ids::{FileId, FolderId, PhotoId},
 };
 use potoa_store::{
+    edits,
     library::{self, SkipReason},
     people, review, search,
 };
@@ -158,7 +159,7 @@ impl Engine {
                 undated,
                 with_place: library::count_with_place(db)?,
                 new_photos: library::new_photos(db)?.len() as u32,
-                edit_questions: library::edit_questions(db)?.len() as u32,
+                edit_questions: edits::questions(db)?.len() as u32,
                 to_review: review::count_unsure(db)?,
                 people_to_do: people::count_unnamed(db, PHOTOS_TO_SHOW)?
                     + people::open_questions(db)?.len() as u32,
@@ -184,7 +185,7 @@ impl Engine {
     }
 
     pub fn list_edit_questions(&self) -> AppResult<Vec<EditQuestion>> {
-        let pairs = self.read(library::edit_questions)?;
+        let pairs = self.read(edits::questions)?;
         let questions = pairs
             .into_iter()
             .map(|(old_photo, new_photo)| EditQuestion { old_photo, new_photo });
@@ -199,7 +200,7 @@ impl Engine {
             PairAnswer::Different => Some(false),
             PairAnswer::Unknown => None,
         };
-        self.change_for_good(|db| library::answer_edit_question(db, old_photo, new_photo, is_same))
+        self.change_for_good(|db| edits::answer(db, old_photo, new_photo, is_same))
     }
 
     pub fn show_in_explorer(&self, file: FileId) -> AppResult<()> {

@@ -18,8 +18,9 @@ use potoa_core::{
     photo::PhotoFormat,
     save::{file_of_work_name, is_work_name},
 };
-use potoa_store::library::{
-    self, FileStatus, KnownFile, ProblemStage, ReadFile, SkipReason, Skipped, Stamp, path_key,
+use potoa_store::{
+    edits::{self, Arrivals},
+    library::{self, FileStatus, KnownFile, ProblemStage, ReadFile, SkipReason, Skipped, Stamp, path_key},
 };
 use serde::{Deserialize, Serialize};
 
@@ -69,12 +70,12 @@ impl Work for Import {
         if scan.walk_on(&self.context)? {
             return Ok(Step::More);
         }
-        scan.read_some(&self.context)?;
-        Ok(if scan.to_read.is_empty() {
-            Step::Finished
-        } else {
-            Step::More
-        })
+        if !scan.to_read.is_empty() {
+            scan.read_some(&self.context)?;
+            return Ok(Step::More);
+        }
+        self.context.store.write(|db| edits::settle(db, &scan.arrivals))?;
+        Ok(Step::Finished)
     }
 
     fn progress(&self) -> Progress {
@@ -144,6 +145,7 @@ struct Scan {
     problems: HashMap<String, Stamp>,
     walks: Vec<Walk>,
     to_read: Vec<FoundFile>,
+    arrivals: Arrivals,
 }
 
 impl Scan {
@@ -160,6 +162,7 @@ impl Scan {
                     .map(|folder| Walk::new(folder.id, folder.path.into()))
                     .collect(),
                 to_read: Vec::new(),
+                arrivals: Arrivals::default(),
             })
         })?)
     }
@@ -226,12 +229,10 @@ impl Scan {
     fn read_some(&mut self, context: &Context) -> AppResult<()> {
         let rest = self.to_read.len().saturating_sub(FILES);
         let files = &self.to_read[rest..];
-        if files.is_empty() {
-            return Ok(());
-        }
         let paths: Vec<&Path> = files.iter().map(|file| file.path.as_path()).collect();
         let results = context.ports.metadata.read(&paths)?;
         let names = name_context();
+        let arrivals = &mut self.arrivals;
         context.store.write(|db| {
             for (file, result) in files.iter().zip(results) {
                 let path = file.path.to_string_lossy();
@@ -245,12 +246,13 @@ impl Scan {
                             metadata,
                             place,
                         };
-                        library::put_file(db, &file, &names)?;
+                        library::put_file(db, &file, &names, arrivals)?;
                     }
                     // Deleted since the folder was looked through. The next scan notes it.
                     Err(error) if error.code == ErrorCode::FileMissing => {}
                     Err(error) => {
                         tracing::warn!(%error, "photo was not read");
+                        arrivals.has_unread = true;
                         library::put_unreadable(db, &path, file.stamp, error.code, names.now)?;
                     }
                 }

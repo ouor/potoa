@@ -6,6 +6,7 @@
 pub mod analysis;
 pub mod backup;
 mod convert;
+pub mod edits;
 pub mod faces;
 pub mod jobs;
 pub mod library;
