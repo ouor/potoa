@@ -6,7 +6,8 @@
   import { bytesText, gigabytes } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import { onMount } from "svelte";
-  import { Models, type Program } from "../setup/programs.svelte";
+  import ProgramDetails from "../setup/ProgramDetails.svelte";
+  import { Models, sizeOf, type Program } from "../setup/programs.svelte";
 
   const models = new Models();
   onMount(() => models.follow());
@@ -35,9 +36,7 @@
       <li>
         <div class="grow">
           <b>{program.does}</b>
-          <p class="meta">
-            {program.models.map((model) => model.info.name).join(", ")}, {bytesText(program.bytes)}
-          </p>
+          <p class="meta">{sizeOf(program)}</p>
         </div>
         {#if state.is === "ready"}
           <span class="mark ready"><Check size={16} strokeWidth={2.25} />준비됨</span>
@@ -70,6 +69,9 @@
         <span class="meta">다른 PC에서 받은 파일을 쓸 수 있어요</span>
       </li>
     {/if}
+    {#if models.programs.length > 0}
+      <li class="details"><ProgramDetails programs={models.programs} /></li>
+    {/if}
   </ul>
 {/if}
 
@@ -83,6 +85,10 @@
 
   .failed {
     gap: var(--sp-3);
+  }
+
+  .details {
+    display: block;
   }
 
   .ready {

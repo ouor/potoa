@@ -11,7 +11,7 @@
     type PersonId,
   } from "$lib/api";
   import { errorWords } from "$lib/app/errors";
-  import { findFaces } from "$lib/app/faces";
+  import { FACES_STAY, findFaces } from "$lib/app/faces";
   import { isGrouping } from "$lib/app/job-words";
   import { isTyping } from "$lib/app/keys";
   import { followLibrary, library } from "$lib/app/library.svelte";
@@ -78,8 +78,7 @@
 
   const grouping = $derived(!!job && isGrouping(job));
   const isOff = $derived(overview?.stage === "off" || overview?.stage === "notStarted");
-  const ABOUT =
-    "비슷한 얼굴끼리 모아 드려요. 얼굴 정보는 이 PC에만 있고 설정에서 모두 지울 수 있어요";
+  const ABOUT = `비슷한 얼굴끼리 모아 드려요. ${FACES_STAY}`;
 
   // Choosing groups to merge
 

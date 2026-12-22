@@ -10,6 +10,7 @@
     type PersonId,
     type PhotoDetail,
   } from "$lib/api";
+  import { Answers } from "$lib/app/answers.svelte";
   import { change } from "$lib/app/changes";
   import { library } from "$lib/app/library.svelte";
   import { josa } from "$lib/text";
@@ -27,10 +28,13 @@
     detail: PhotoDetail;
     /** The same while it is about the photo on screen: only then it takes answers. */
     shown: PhotoDetail | null;
+    /** What `library.made` was when it was asked for. */
+    asOf: number;
     /** The face the pointer is on, in the photo or in the list. */
     near: FaceId | null;
   };
-  let { detail, shown, near = $bindable() }: Props = $props();
+  let { detail, shown, asOf, near = $bindable() }: Props = $props();
+  let section = $state<HTMLElement | null>(null);
 
   let changing = $state<number | null>(null);
   /** Chosen in the menu; the picker opens once the menu has given the focus back. */
@@ -43,18 +47,36 @@
   const question = $derived(detail.faceQuestion ?? null);
   const asked = $derived(people.find((person) => person.id === question?.person));
   /** It stays on screen until the photo was read again, and takes one answer. */
-  let answered = $state.raw<FaceQuestion | null>(null);
+  const answers = new Answers<string>();
+  const about = ({ face, person }: FaceQuestion) => `${face}:${person}`;
+  const isOpen = $derived(!!shown && !!question && answers.isOpen(about(question), asOf));
+  /** The face just answered about: its row keeps the focus when the question goes. */
+  let left = $state.raw<{ face: FaceId; button: Element | null } | null>(null);
   async function answer(person: { name: string }, same: boolean) {
-    if (!shown || !question || answered === question) return;
-    answered = question;
-    const done = await change(commands.answerFaceQuestion(question, same), () =>
-      same
-        ? `이 얼굴을 ${given(person.name, "으로/로")} 정했어요`
-        : `이 얼굴은 ${given(person.name, "이/가")} 아니라고 기억할게요`,
+    if (!question || !isOpen) return;
+    left = { face: question.face, button: document.activeElement };
+    const done = await answers.give(
+      about(question),
+      change(commands.answerFaceQuestion(question, same), () =>
+        same
+          ? `이 얼굴을 ${given(person.name, "으로/로")} 정했어요`
+          : `이 얼굴은 ${given(person.name, "이/가")} 아니라고 기억할게요`,
+      ),
     );
     // The photo has changed meanwhile: show what there is now.
     if (!done) library.changed(false);
   }
+  $effect(() => {
+    if (left === null || (question?.face === left.face && !isOpen)) return;
+    const { face, button } = left;
+    left = null;
+    // Only the focus that went with the buttons, not one the user has moved since.
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const next = button?.isConnected
+      ? button
+      : section?.querySelector(`[data-face="${face}"] button`);
+    if (next instanceof HTMLElement) next.focus();
+  });
 
   async function addPerson(person: { id: PersonId; name: string }) {
     if (!shown) return;
@@ -102,7 +124,7 @@
   }
 </script>
 
-<section>
+<section bind:this={section}>
   <div class="heading">
     <h3>인물</h3>
     <PersonPicker onpick={addPerson} without={people.map((person) => person.id)}>
@@ -114,6 +136,7 @@
   {#each people as person (person.id)}
     <div
       class={["person", { near: person.face !== null && near === person.face }]}
+      data-face={person.face}
       onpointerenter={() => (near = person.face)}
       onpointerleave={() => (near = null)}
       role="presentation"
@@ -187,6 +210,7 @@
   {#each strangers as face (face.id)}
     <div
       class={["person", { near: near === face.id }]}
+      data-face={face.id}
       onpointerenter={() => (near = face.id)}
       onpointerleave={() => (near = null)}
       role="presentation"
@@ -197,11 +221,7 @@
           <span>이 얼굴이 <b>{asked.name}</b>인가요?</span>
           <div>
             {#each [true, false] as same (same)}
-              <Button
-                size="s"
-                disabled={!shown || answered === question}
-                onclick={() => answer(asked, same)}
-              >
+              <Button size="s" disabled={!isOpen} onclick={() => answer(asked, same)}>
                 {same ? "맞아요" : "다른 사람이에요"}
               </Button>
             {/each}

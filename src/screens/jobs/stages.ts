@@ -2,7 +2,7 @@ import type { FaceStage, Folder, Job, JobsOverview } from "$lib/api";
 import { isGrouping, trialSize } from "$lib/app/job-words";
 import { count, photoCount } from "$lib/text";
 
-export type Stage = { name: string; is: "done" | "now" | "later"; note: string };
+export type Stage = { name: string; is: "done" | "now" | "later" | "unknown"; note: string };
 
 const isStopped = ({ status }: Job) => status === "paused" || status === "interrupted";
 
@@ -23,6 +23,14 @@ export function stagesOf({ jobs, idle, photos }: JobsOverview, faces: FaceStage 
     return { name, is: "now", note: isStopped(job) ? `${part}에서 멈춤` : part };
   };
   const tried = ["trialDone", "photosLeft", "allDone"].includes(idle) || find("tags") !== undefined;
+
+  function tagged(): Omit<Stage, "name"> {
+    if (idle === "allDone") return { is: "done", note: "끝남" };
+    if (!tried) return { is: "later", note: "아직 안 함" };
+    // Photos left are only counted while nothing runs (requests.md R27).
+    if (jobs.length > 0) return { is: "unknown", note: "" };
+    return { is: "later", note: "남은 사진 있음" };
+  }
 
   const [reading, trying, tagging, finding] = [
     "사진 불러오기",
@@ -45,10 +53,7 @@ export function stagesOf({ jobs, idle, photos }: JobsOverview, faces: FaceStage 
       (tried
         ? { name: trying, is: "done", note: "끝남" }
         : { name: trying, is: "later", note: "아직 안 함" }),
-    open(tagging, "tags", "이어서 할 차례") ??
-      (idle === "allDone"
-        ? { name: tagging, is: "done", note: "끝남" }
-        : { name: tagging, is: "later", note: tried ? "남은 사진 있음" : "아직 안 함" }),
+    open(tagging, "tags", "이어서 할 차례") ?? { name: tagging, ...tagged() },
     open(finding, "faces", "이어서 할 차례") ?? {
       name: finding,
       is: faces === "done" ? "done" : "later",

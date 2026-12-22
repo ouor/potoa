@@ -96,7 +96,7 @@
       case "import":
         return "읽은 사진부터 바로 볼 수 있어요";
       case "trial":
-        return "시험이 끝나면 결과를 보고 전체에 적용할 수 있어요";
+        return "시험이 끝나면 결과를 보고 모든 사진을 분석할 수 있어요";
       case "save":
       case "restore":
         return "한 파일씩 확인하며 바꿔요. 중간에 멈춰도 사진은 망가지지 않아요";
@@ -317,6 +317,8 @@
               <Check size={18} strokeWidth={2.25} />
             {:else if stage.is === "now"}
               <ChevronRight size={18} strokeWidth={2.25} />
+            {:else if stage.is === "unknown"}
+              <span class="blank"></span>
             {:else}
               <Clock size={18} strokeWidth={1.75} />
             {/if}
@@ -410,6 +412,10 @@
 
   li.now {
     font-weight: var(--fw-strong);
+  }
+
+  .blank {
+    width: 18px;
   }
 
   li.later {

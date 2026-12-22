@@ -59,17 +59,20 @@ async function type(goes: { person: number | null; cluster: number | null }) {
 
 test("a name being typed follows its face into another group", async () => {
   const { field, seen, getGroup, onleave } = await type({ person: null, cluster: 900 });
+  await vi.waitFor(() => {
+    expect(getGroup).toHaveBeenLastCalledWith({ type: "cluster", id: 900 });
+  });
+  await rest();
   expect(onleave).not.toHaveBeenCalled();
-  expect(getGroup).toHaveBeenLastCalledWith({ type: "cluster", id: 900 });
   expect(field.value).toBe("새사람");
   const name = vi.spyOn(commands, "nameGroup");
   await fireEvent.click(screen.getByRole("button", { name: "이름 붙이기" }));
-  expect(name.mock.lastCall?.[0].group.id).toBe(900);
+  await vi.waitFor(() => expect(name.mock.lastCall?.[0].group.id).toBe(900));
   expect(name.mock.lastCall?.[0].faces).toContain(seen.face);
 });
 
 test("a name being typed goes when its face is somebody by now", async () => {
   const { onleave } = await type({ person: 1, cluster: null });
-  expect(onleave).toHaveBeenCalled();
+  await vi.waitFor(() => expect(onleave).toHaveBeenCalled());
   expect(vi.mocked(say).mock.lastCall?.[0]).toContain("적던 이름은 지웠어요");
 });

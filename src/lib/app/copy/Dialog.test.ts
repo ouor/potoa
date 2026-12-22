@@ -1,9 +1,10 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { afterEach, expect, test, vi } from "vitest";
-import { commands } from "$lib/api";
+import { commands, type CopyRun } from "$lib/api";
 import { copies } from "$lib/app/copies.svelte";
 import { emptyQuery } from "$lib/app/query";
 import { hold } from "$lib/testing/hold";
+import StatusBar from "../StatusBar.svelte";
 import CopyDialog from "./Dialog.svelte";
 
 afterEach(() => {
@@ -73,4 +74,87 @@ test("a dialog closed while the copy starts stays closed", async () => {
   });
   await listed.mock.results[0]?.value;
   expect(copies.shown).toBeNull();
+});
+
+/** The next previews count these photos, as after an analysis found more. */
+async function countAs(photos: number, unsure = 0) {
+  const real = commands.previewCopy;
+  vi.spyOn(commands, "previewCopy").mockImplementation(async (...asked) => {
+    const answer = await real(...asked);
+    return answer.status === "ok"
+      ? { ...answer, data: { ...answer.data, photos, unsure } }
+      : answer;
+  });
+}
+
+test.each([
+  ["photos", 5, 0],
+  ["unsure photos", 2, 1],
+])("a copy never starts with a number of %s nobody saw", async (_, photos, unsure) => {
+  const button = await open();
+  const start = vi.spyOn(commands, "startCopy");
+  await countAs(photos, unsure);
+  await fireEvent.input(screen.getByLabelText("새 폴더 이름"), { target: { value: "여행" } });
+  await fireEvent.click(button);
+  await screen.findByText("그사이 바뀐 것이 있어 다시 셌어요");
+  expect(start).not.toHaveBeenCalled();
+  await fireEvent.click(screen.getByRole("button", { name: `${photos}장 복사하기` }));
+  await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+});
+
+test("a late list of copies does not replace a newer one", async () => {
+  const run = (isOpen: boolean): CopyRun => ({
+    id: 77,
+    job: 7,
+    isOpen,
+    startedAt: 0,
+    folder: "D:\\보낼 사진",
+    photos: 1,
+    copied: isOpen ? 0 : 1,
+    undated: 0,
+    failed: [],
+    retryable: 0,
+  });
+  const late: ((isOpen: boolean) => void)[] = [];
+  vi.spyOn(commands, "listCopyRuns").mockImplementation(
+    () =>
+      new Promise((answer) => {
+        late.push((isOpen) => answer({ status: "ok", data: [run(isOpen)] }));
+      }),
+  );
+  const asked = [copies.load(), copies.load()];
+  late[1]?.(false);
+  late[0]?.(true);
+  await Promise.all(asked);
+  expect(copies.runs.map(({ isOpen }) => isOpen)).toEqual([false]);
+});
+
+test("nothing says that photos stay here while the copies go where they are uploaded", async () => {
+  const real = commands.previewCopy;
+  vi.spyOn(commands, "previewCopy").mockImplementation(async (...asked) => {
+    const answer = await real(...asked);
+    const uploads = asked[1] === null ? { service: "OneDrive" } : null;
+    return answer.status === "ok" ? { ...answer, data: { ...answer.data, uploads } } : answer;
+  });
+  render(StatusBar);
+  const promise = () => screen.queryByText("사진은 이 PC 밖으로 나가지 않아요");
+  expect(promise()).toBeTruthy();
+  const button = await open();
+  expect(promise()).toBeNull();
+  await fireEvent.click(screen.getByRole("button", { name: "다른 곳 고르기" }));
+  await vi.waitFor(() => expect(promise()).toBeTruthy());
+
+  copies.shown = null;
+  await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  copies.shown = { target: { query: emptyQuery, photos: [1, 2] } };
+  await vi.waitFor(() => expect(promise()).toBeNull());
+  void button;
+  await fireEvent.click(await screen.findByRole("button", { name: "2장 복사하기" }));
+  await screen.findByRole("heading", { name: "폴더로 복사하는 중" });
+  expect(promise()).toBeNull();
+  copies.shown = null;
+  expect(copies.runs[0]?.isOpen).toBe(true);
+  expect(promise()).toBeNull();
+  copies.runs = copies.runs.map((run) => ({ ...run, isOpen: false }));
+  await vi.waitFor(() => expect(promise()).toBeTruthy());
 });

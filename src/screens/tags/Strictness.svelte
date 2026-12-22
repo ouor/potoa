@@ -82,9 +82,9 @@
         </div>
         <p class="meta">
           {#if then.toReview === now.toReview}
-            직접 볼 사진은 {photoCount(now.toReview)} 그대로예요
+            확인할 태그는 {count(now.toReview)}개 그대로예요
           {:else}
-            직접 볼 사진이 {photoCount(now.toReview)}에서 {photoCount(then.toReview)}으로 {then.toReview >
+            확인할 태그가 {count(now.toReview)}개에서 {count(then.toReview)}개로 {then.toReview >
             now.toReview
               ? "늘어요"
               : "줄어요"}

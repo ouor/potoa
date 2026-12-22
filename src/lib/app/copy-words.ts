@@ -57,7 +57,7 @@ export function copyResult(run: CopyRun): Words {
 
 const PLACES: Partial<Record<ErrorCode, Words>> = {
   folderInLibrary: {
-    title: "앱에 등록한 사진 폴더 안이에요",
+    title: ERROR_WORDS.folderInLibrary.title,
     text: "여기에 복사하면 앱에 같은 사진이 또 들어와요. 다른 곳을 골라 주세요",
   },
   folderDisconnected: {
@@ -65,7 +65,7 @@ const PLACES: Partial<Record<ErrorCode, Words>> = {
     text: "드라이브를 연결하거나 다른 곳을 골라 주세요",
   },
   folderReadOnly: {
-    title: "이 폴더에는 파일을 만들 수 없어요",
+    title: ERROR_WORDS.folderReadOnly.title,
     text: "쓸 권한이 없는 폴더예요. 다른 곳을 골라 주세요",
   },
 };

@@ -70,6 +70,10 @@
 
   const problem = $derived(refused ?? preview?.problem ?? null);
   const uploads = $derived(preview && uploadWords(preview));
+  $effect(() => {
+    copies.asksUpload = uploads !== null;
+    return () => (copies.asksUpload = false);
+  });
   const name = $derived(typed ?? preview?.name ?? "");
   const renamed = $derived(typed !== null && preview !== null && preview.name !== typed.trim());
 
@@ -77,6 +81,7 @@
     event.preventDefault();
     if (starting) return;
     starting = true;
+    const seen = preview;
     // Enter right after typing: what was typed last counts.
     if (timer !== undefined) {
       clearTimeout(timer);
@@ -84,8 +89,11 @@
       void again();
     }
     await loading;
-    if (preview && !preview.problem && !failure) {
-      const error = await copies.start(preview.id);
+    if (preview?.photos !== seen?.photos || preview?.unsure !== seen?.unsure) {
+      // Nobody has seen this number yet.
+      recounted = true;
+    } else if (preview && !preview.problem && !failure) {
+      const error = await copies.start(preview);
       if (error?.code === "stale") {
         await again();
         recounted = true;

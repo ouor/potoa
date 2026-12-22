@@ -6,6 +6,9 @@ import { attempt, library } from "./library.svelte";
 export const BEFORE_TRIAL =
   "시작하면 곧 걸리는 시간을 알려드려요. 분석하는 동안 PC가 느려질 수 있어요. 언제든 멈췄다 이어서 할 수 있어요";
 
+/** Next to how long it takes. Whoever starts the app again is asked whether to go on. */
+export const GOES_ON = "PC를 껐다 켜도 이어서 할 수 있어요";
+
 /** The trial of 200 photos: the first run, the tags screen and making a tag share it. */
 class Trial {
   overview = $state.raw<TrialOverview | null>(null);

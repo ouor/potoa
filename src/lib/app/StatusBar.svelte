@@ -67,9 +67,11 @@
       {/if}
     {/if}
   {/if}
-  <span class="private">
-    <Lock size={16} strokeWidth={1.75} />사진은 이 PC 밖으로 나가지 않아요
-  </span>
+  {#if !copies.mayUpload}
+    <span class="private">
+      <Lock size={16} strokeWidth={1.75} />사진은 이 PC 밖으로 나가지 않아요
+    </span>
+  {/if}
   <span class="visually-hidden" role="status">
     {library.jobs ? announcement(library.jobs, library.folders) : ""}
   </span>

@@ -46,6 +46,8 @@
 
   const photo = $derived(photos[index]);
   let detail = $state.raw<PhotoDetail | null>(null);
+  /** What `library.made` was when `detail` was asked for. */
+  let asOf = $state(0);
   let failure = $state.raw<unknown>(null);
   let broken = $state<PhotoId | null>(null);
   let showsFaces = $state(false);
@@ -58,9 +60,10 @@
 
   function load(isCurrent: () => boolean) {
     if (photo === undefined) return;
+    const asked = library.made;
     unwrap(commands.getPhoto(photo)).then(
       (data) => {
-        if (isCurrent()) [detail, failure] = [data, null];
+        if (isCurrent()) [detail, failure, asOf] = [data, null, asked];
       },
       (error) => {
         if (isCurrent()) [detail, failure] = [null, error];
@@ -128,9 +131,19 @@
 
   // Files
 
-  /** Only what is there. Not having written tags is nothing that is missing. */
-  const written = (file: PhotoDetail["files"][number]) => file.saved !== "notSaved";
-  const all = $derived(detail?.files.every(written) ?? false);
+  /**
+   * Only what is certain. Not having written tags is nothing that is missing, and what
+   * another program did to the tags since is not known (R27).
+   */
+  function writtenWords({ saved }: PhotoDetail["files"][number]): string | null {
+    if (saved === "notSaved") return null;
+    return saved === "changedSince" ? "태그를 쓴 적 있음" : "파일에 태그 있음";
+  }
+  /** The same for every file is said once. */
+  const all = $derived.by(() => {
+    const [first, ...others] = new Set(detail?.files.map(writtenWords));
+    return others.length === 0 ? (first ?? null) : null;
+  });
   const keywords = $derived([...new Set(detail?.files.flatMap((file) => file.originalKeywords))]);
 
   function copy() {
@@ -288,7 +301,7 @@
         </p>
       </section>
 
-      <People {detail} {shown} bind:near />
+      <People {detail} {shown} {asOf} bind:near />
 
       <section>
         <div class="heading"><h3>태그</h3></div>
@@ -321,7 +334,7 @@
       <section class="files">
         <div class="heading">
           <h3>파일 {count(detail.files.length)}개</h3>
-          {#if all}<span class="meta">파일에 태그 있음</span>{/if}
+          {#if all}<span class="meta">{all}</span>{/if}
           <Button size="s" icon={FolderOutput} onclick={copy}>폴더로 복사</Button>
         </div>
         {#each detail.files as file (file.id)}
@@ -332,8 +345,8 @@
               </span>
               {#if !file.available}
                 <span class="meta">찾을 수 없음</span>
-              {:else if written(file) && !all}
-                <span class="meta">파일에 태그 있음</span>
+              {:else if !all && writtenWords(file)}
+                <span class="meta">{writtenWords(file)}</span>
               {/if}
             </span>
             <Button

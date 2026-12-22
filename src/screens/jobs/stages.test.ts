@@ -45,6 +45,14 @@ test("stages say what is done, what runs and what comes", () => {
   ]);
 });
 
+test("what is left is not told while another job runs, as nobody counts it then", () => {
+  for (const kind of ["faces", "import", "copy", "save"] as const) {
+    expect(looks(at([job(kind)], "trialDone"), "done")[2]).toBe("unknown ");
+  }
+  expect(looks(at([], "trialDone"), "done")[2]).toBe("later 남은 사진 있음");
+  expect(looks(at([job("import")], "imported"), "done")[2]).toBe("later 아직 안 함");
+});
+
 test("skipped files are added up over the folders", () => {
   const skipped = (extension: string, files: number) => ({ extension, files });
   expect(

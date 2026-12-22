@@ -2,6 +2,9 @@ import { commands } from "$lib/api";
 import { attempt, library } from "./library.svelte";
 import { settings } from "./settings.svelte";
 
+/** Said wherever the user is asked about it. */
+export const FACES_STAY = "얼굴 정보는 이 PC에만 있고 설정에서 모두 지울 수 있어요";
+
 /** Keeps the answer to whether faces may be looked for. Returns whether it was kept. */
 export async function allowFaces(allowed: boolean): Promise<boolean> {
   const kept = await attempt(commands.setFacesEnabled(allowed));

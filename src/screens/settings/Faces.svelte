@@ -23,6 +23,14 @@
 
   const on = $derived(settings.current?.facesEnabled === true);
 
+  /** The switch shows the old answer until the new one is kept. */
+  let switching = $state(false);
+  async function turn(find: boolean) {
+    switching = true;
+    await (find ? findFaces() : allowFaces(false));
+    switching = false;
+  }
+
   async function ask() {
     namesToo = false;
     const people = await attempt(commands.getPeople());
@@ -53,13 +61,13 @@
   <li>
     <div class="grow">
       <b>얼굴 찾기</b>
-      <p class="meta">끄면 새 얼굴을 찾지 않아요. 붙여 둔 이름은 남아요</p>
+      <p class="meta">켜면 바로 찾기 시작하고, 끄면 새 얼굴을 찾지 않아요. 붙여 둔 이름은 남아요</p>
     </div>
     <Switch
       label="얼굴 찾기"
       checked={on}
-      disabled={!settings.current}
-      onchange={(find) => (find ? findFaces() : allowFaces(false))}
+      disabled={!settings.current || switching}
+      onchange={turn}
     />
   </li>
   <li>

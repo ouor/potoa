@@ -24,7 +24,14 @@
   onMount(() => first?.focus());
 </script>
 
-<div class="where" bind:this={first} tabindex="-1">
+<!-- The result is read out with the focus: the title alone changed before it. -->
+<div
+  class="where"
+  bind:this={first}
+  tabindex="-1"
+  role="group"
+  aria-label="{words.title}. {words.text}"
+>
   <span class="sub">{run.copied > 0 ? "복사한 폴더" : "복사할 폴더"}</span>
   <p>{run.folder}</p>
 </div>

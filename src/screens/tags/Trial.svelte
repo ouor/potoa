@@ -8,7 +8,7 @@
   import { screenWhileAnalyzing, startFullRun } from "$lib/app/full-run";
   import { attempt, followLibrary, library } from "$lib/app/library.svelte";
   import { navigation, type Screen } from "$lib/app/navigation.svelte";
-  import { trial } from "$lib/app/trial.svelte";
+  import { GOES_ON, trial } from "$lib/app/trial.svelte";
   import TrialProgress from "$lib/app/TrialProgress.svelte";
   import { josa, photoCount, roughCount, takesText } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
@@ -110,7 +110,7 @@
     if (needsFullRun)
       return {
         title: left,
-        text: "PC를 껐다 켜도 이어서 해요",
+        text: GOES_ON,
       };
     return analysis
       ? { title: "전체에 적용하고 있어요", text: "아래에서 진행 상황을 볼 수 있어요" }

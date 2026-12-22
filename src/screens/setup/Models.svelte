@@ -1,22 +1,21 @@
 <script lang="ts">
   import Check from "@lucide/svelte/icons/check";
   import Lock from "@lucide/svelte/icons/lock";
-  import { commands, type License, type Model } from "$lib/api";
   import { diskFullWords, ERROR_WORDS } from "$lib/app/errors";
   import { setup } from "$lib/app/setup.svelte";
   import { bytesText, gigabytes, leftText } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
   import Checkbox from "$lib/ui/Checkbox.svelte";
-  import Dialog from "$lib/ui/Dialog.svelte";
   import EmptyState from "$lib/ui/EmptyState.svelte";
   import LinkButton from "$lib/ui/LinkButton.svelte";
   import Notice from "$lib/ui/Notice.svelte";
   import ProgressBar from "$lib/ui/ProgressBar.svelte";
   import CloudOff from "@lucide/svelte/icons/cloud-off";
-  import { onMount } from "svelte";
-  import { Models, type Program } from "./programs.svelte";
+  import { onMount, tick } from "svelte";
+  import ProgramDetails from "./ProgramDetails.svelte";
+  import { Models, sizeOf } from "./programs.svelte";
 
-  /** Step 2: what is downloaded, from where and under which license (SET-1). */
+  /** Step 2: what is downloaded and how large it is; the rest is folded (SET-1). */
   const models = new Models();
   onMount(() => models.follow());
 
@@ -43,17 +42,14 @@
   const left = $derived(models.secondsLeft(bytes - received));
   const started = $derived(received > 0 || models.problem !== null);
 
-  const site = (address: string) =>
-    address.replace(/^https?:\/\/(www\.)?/, "").replaceAll("/", "/\u200b");
-  const names = (program: Program) => program.models.map((model) => model.info.name);
-  function sizeNote(program: Program): string | null {
-    const extra = program.models.find((model) => model.info.id === "decisionProjector");
-    return extra ? `이미지 처리 파일 ${bytesText(extra.info.bytes)} 포함` : null;
+  /** Name, source and license, which most people pass over. */
+  let detailed = $state(false);
+  let details = $state<HTMLElement | null>(null);
+  async function showLicenses() {
+    detailed = true;
+    await tick();
+    details?.querySelector("button")?.focus();
   }
-  /** Each license once. */
-  const licenses = (program: Program) => [
-    ...new Map(program.models.map((model) => [model.info.license, model])).values(),
-  ];
 
   const PROBLEM_WORDS = {
     downloadFailed: { button: "이어받기", help: "받은 곳부터 이어서 받을 수 있어요" },
@@ -67,22 +63,6 @@
     if (code === "diskFull") return { button: "다시 시도", ...diskFullWords(models.shortage) };
     return { ...words, title: ERROR_WORDS[code].title };
   });
-
-  // The text of a license
-
-  let reading = $state.raw<Model["info"] | null>(null);
-  let text = $state.raw<License | null | "loading">(null);
-  async function read(info: Model["info"]) {
-    reading = info;
-    text = "loading";
-    const answer = await commands.listLicenses();
-    if (reading !== info) return;
-    const all = answer.status === "ok" ? answer.data : [];
-    text =
-      all.find((each) => info.name.startsWith(each.name) && each.license === info.license) ??
-      all.find((each) => each.license === info.license) ??
-      null;
-  }
 
   const next = () => (setup.reached ? setup.go("tags") : setup.leave("tags"));
 </script>
@@ -107,40 +87,19 @@
     {#snippet actions()}<Button onclick={() => models.load()}>다시 시도</Button>{/snippet}
   </EmptyState>
 {:else if models.list}
-  <table>
-    <thead>
-      <tr><th>이름</th><th>하는 일</th><th>출처</th><th>라이선스</th><th>용량</th></tr>
-    </thead>
-    <tbody>
-      {#each models.programs as program (program.key)}
-        {const note = $derived(sizeNote(program))}
-        <tr>
-          <td>
-            <b>
-              {names(program)[0]}{program.key === "faces" ? `, ${names(program)[1] ?? ""}` : ""}
-            </b>
-            {#if note}<div class="meta">{note}</div>{/if}
-          </td>
-          <td class="does">{program.does}</td>
-          <td class="source">{site(program.models[0]?.info.source ?? "")}</td>
-          <td>
-            {#each licenses(program) as model, i (model.info.id)}{i > 0 ? ", " : ""}<LinkButton
-                onclick={() => read(model.info)}
-              >
-                {model.info.license}
-              </LinkButton>{/each}
-          </td>
-          <td>
-            {#if program.ready}
-              <span class="ready"><Check size={16} strokeWidth={2.25} />준비됨</span>
-            {:else}
-              {bytesText(program.bytes)}
-            {/if}
-          </td>
-        </tr>
-      {/each}
-    </tbody>
-  </table>
+  <ul class="programs">
+    {#each models.programs as program (program.key)}
+      <li>
+        <b>{program.does}</b>
+        {#if program.ready}
+          <span class="ready"><Check size={16} strokeWidth={2.25} />준비됨</span>
+        {:else}
+          <span>{sizeOf(program)}</span>
+        {/if}
+      </li>
+    {/each}
+  </ul>
+  <div bind:this={details}><ProgramDetails programs={models.programs} bind:open={detailed} /></div>
 
   {#if models.downloading}
     <div class="download">
@@ -201,9 +160,12 @@
           새 태그 초안 쓰기도 받기 ({bytesText(drafts.bytes, 1)})
         </Checkbox>
       {/if}
-      <Checkbox checked={agreed} onchange={(on) => (agreed = on)}>
-        받을 AI의 라이선스를 읽었고 동의해요
-      </Checkbox>
+      <div class="agree">
+        <Checkbox checked={agreed} onchange={(on) => (agreed = on)}>
+          받을 AI의 라이선스를 읽었고 동의해요
+        </Checkbox>
+        <LinkButton onclick={showLicenses}>라이선스 보기</LinkButton>
+      </div>
     </div>
     <div class="note">
       <Lock size={18} strokeWidth={1.75} />
@@ -236,36 +198,7 @@
   </Button>
 {/snippet}
 
-<Dialog
-  open={reading !== null}
-  wide
-  onclose={() => (reading = null)}
-  title={reading?.license ?? "라이선스"}
->
-  {#if reading}
-    <p class="sub">{reading.name}, {site(reading.source)}</p>
-    {#if text === "loading"}
-      <p class="sub">불러오는 중</p>
-    {:else if text}
-      <!-- Long texts scroll with the keyboard. -->
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <pre tabindex="0">{text.text}</pre>
-    {:else}
-      <p>전문은 위 주소에서 볼 수 있어요</p>
-    {/if}
-  {/if}
-  {#snippet actions()}<Button onclick={() => (reading = null)}>닫기</Button>{/snippet}
-</Dialog>
-
 <style>
-  .does {
-    white-space: nowrap;
-  }
-
-  .source {
-    max-width: 190px;
-  }
-
   .ready {
     display: inline-flex;
     align-items: center;
@@ -292,16 +225,25 @@
     margin-top: var(--sp-2);
   }
 
-  pre {
-    max-height: 50vh;
-    margin: 0;
-    padding: var(--sp-4);
-    overflow: auto;
-    border-radius: var(--r-m);
-    background: var(--surface-1);
-    font: inherit;
-    font-size: var(--fs-13);
-    line-height: var(--lh-13);
-    white-space: pre-wrap;
+  .programs {
+    border-block: 1px solid var(--line);
+  }
+
+  .programs li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 48px;
+  }
+
+  .programs li + li {
+    border-top: 1px solid var(--line);
+  }
+
+  .agree {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sp-3);
   }
 </style>

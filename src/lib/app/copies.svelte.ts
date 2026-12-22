@@ -1,7 +1,7 @@
 import {
   CommandError,
   commands,
-  type CopyPreviewId,
+  type CopyPreview,
   type CopyRun,
   type CopyRunId,
   type CopyTarget,
@@ -30,8 +30,25 @@ class Copies {
   /** The copies that were not over when last looked at. */
   #jobs: JobId[] | null = null;
 
-  async load() {
+  /** The copy being asked about would go where files are uploaded. */
+  asksUpload = $state(false);
+  /** The copies that went there, as far as this window knows. */
+  #uploaded = $state.raw<ReadonlySet<CopyRunId>>(new Set());
+  /** "사진은 이 PC 밖으로 나가지 않아요" would read like a promise about these copies too. */
+  mayUpload = $derived(
+    this.asksUpload || this.runs.some(({ id, isOpen }) => isOpen && this.#uploaded.has(id)),
+  );
+
+  #request = 0;
+  #last = Promise.resolve();
+  /** Ends when the newest list is here, also for those who asked earlier. */
+  load(): Promise<void> {
+    return (this.#last = this.#load());
+  }
+  async #load(): Promise<void> {
+    const mine = ++this.#request;
     const answer = await commands.listCopyRuns();
+    if (mine !== this.#request) return this.#last;
     this.error = answer.status === "error" ? new CommandError(answer.error) : null;
     if (answer.status === "ok") this.runs = answer.data;
   }
@@ -68,11 +85,11 @@ class Copies {
   }
 
   /** Returns the error, for the dialog to explain in place. */
-  async start(preview: CopyPreviewId) {
+  async start({ id, uploads }: CopyPreview) {
     const asked = this.shown;
-    const answer = await commands.startCopy(preview);
+    const answer = await commands.startCopy(id);
     if (answer.status === "error") return answer.error;
-    await this.#began(answer.data, asked);
+    await this.#began(answer.data, asked, !!uploads);
     return null;
   }
 
@@ -84,10 +101,11 @@ class Copies {
   }
 
   /** `asked`: the dialog that began it, which the user may have closed since. */
-  async #began(job: JobId, asked: Copies["shown"]) {
+  async #began(job: JobId, asked: Copies["shown"], uploads = false) {
     await Promise.all([library.loadJobs(), this.load()]);
-    if (this.shown !== asked) return;
     const run = this.runs.find((candidate) => candidate.job === job);
+    if (run && uploads) this.#uploaded = new Set([...this.#uploaded, run.id]);
+    if (this.shown !== asked) return;
     // Without it nothing could be told about the copy here; the status bar still shows it.
     this.shown = run ? { run: run.id } : null;
   }

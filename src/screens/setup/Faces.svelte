@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { allowFaces, findFaces } from "$lib/app/faces";
+  import { allowFaces, FACES_STAY, findFaces } from "$lib/app/faces";
   import { settings } from "$lib/app/settings.svelte";
   import Button from "$lib/ui/Button.svelte";
 
@@ -30,7 +30,7 @@
     {#if answer === null}
       <div>
         <h2>사람도 찾을까요?</h2>
-        <p class="sub">얼굴 정보는 이 PC에만 있고 설정에서 모두 지울 수 있어요</p>
+        <p class="sub">{FACES_STAY}</p>
       </div>
       <div class="buttons">
         <Button disabled={working} onclick={() => choose(true)}>얼굴 찾기</Button>

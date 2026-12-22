@@ -5,7 +5,7 @@
   import { screenWhileAnalyzing, startFullRun } from "$lib/app/full-run";
   import { library } from "$lib/app/library.svelte";
   import { setup } from "$lib/app/setup.svelte";
-  import { BEFORE_TRIAL, trial } from "$lib/app/trial.svelte";
+  import { BEFORE_TRIAL, GOES_ON, trial } from "$lib/app/trial.svelte";
   import TrialProgress from "$lib/app/TrialProgress.svelte";
   import { count, josa, photoCount, roughCount, takesText } from "$lib/text";
   import Button from "$lib/ui/Button.svelte";
@@ -77,7 +77,7 @@
         남은 {photoCount(overview.remaining)}을 분석하면
         <b>
           {typeof overview.seconds === "number" ? takesText(overview.seconds) : "시간이 꽤 걸려요"}
-        </b>. PC를 껐다 켜도 이어서 해요
+        </b>. {GOES_ON}
       </p>
     {:else}
       <h1>사진을 모두 분석했어요</h1>

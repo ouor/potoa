@@ -72,12 +72,13 @@
   const offersRange = $derived(hasDates && (typed === "" || groups.some((g) => g.kind === "date")));
   const onlyUseless = $derived(useless.length > 0 && groups.length === 0);
 
-  /** What the empty field offers: only what finds something. Asked until all is there. */
+  /** What the empty field offers: only what finds something. Asked until all is there, and
+   * only while the field is empty: an analysis changes the library again and again. */
   let examples = $state.raw<string[]>([]);
   const hasPlaces = $derived((library.summary?.withPlace ?? 0) > 0);
   followLibrary(
     async (isCurrent) => {
-      if (examples.length === EXAMPLE_COUNT) return;
+      if (search.active || examples.length === EXAMPLE_COUNT) return;
       const offered = await Promise.all(
         ["", ...EXAMPLE_TAGS].map((word) => commands.suggest(word, emptyQuery)),
       );
@@ -85,7 +86,7 @@
       const items = offered.flatMap((each) => (each.status === "ok" ? each.data.items : []));
       examples = searchExamples(items, library.tags, hasPlaces);
     },
-    () => hasPlaces,
+    () => [hasPlaces, search.active],
   );
 
   const key = (item: Suggestion) => JSON.stringify(item.target);

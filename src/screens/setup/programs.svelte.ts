@@ -8,7 +8,7 @@ import {
 } from "$lib/api";
 import { attempt } from "$lib/app/library.svelte";
 import { say } from "$lib/app/toasts.svelte";
-import { josa } from "$lib/text";
+import { bytesText } from "$lib/text";
 
 /** Files that are one program to the user. */
 export type Program = {
@@ -19,8 +19,11 @@ export type Program = {
   ready: boolean;
 };
 
+/** "1.3GB", and "0.04GB" for what would be 0.0. */
+export const sizeOf = ({ bytes }: Program) => bytesText(bytes, bytes < 1e8 ? 2 : 1);
+
 const PROGRAMS: { key: Program["key"]; does: string; ids: AssetId[] }[] = [
-  { key: "tags", does: "사진 태그", ids: ["decisionModel", "decisionProjector"] },
+  { key: "tags", does: "사진 태그 달기", ids: ["decisionModel", "decisionProjector"] },
   { key: "faces", does: "얼굴 찾기", ids: ["faceDetector", "faceRecognizer"] },
   { key: "drafts", does: "새 태그 초안 쓰기", ids: ["draftModel"] },
 ];
@@ -117,8 +120,8 @@ export class Models {
     const id = await attempt(commands.chooseModelFile());
     this.choosing = false;
     await this.load();
-    const model = this.list?.find((candidate) => candidate.info.id === id);
-    if (model) say(`${josa(model.info.name, "을/를")} 쓸 수 있어요`);
+    const program = this.programs.find(({ models }) => models.some(({ info }) => info.id === id));
+    if (program) say(`‘${program.does}’에 쓰는 파일이에요. 이제 쓸 수 있어요`);
   }
 
   async cancel() {
