@@ -11,14 +11,20 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
     System::{
-        Diagnostics::ToolHelp::{
-            CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+        Diagnostics::{
+            Debug::DebugActiveProcessStop,
+            ToolHelp::{
+                CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+            },
         },
         JobObjects::{
             AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
         },
-        Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME},
+        Threading::{
+            CREATE_NO_WINDOW, CREATE_SUSPENDED, DEBUG_ONLY_THIS_PROCESS, OpenThread, ResumeThread,
+            THREAD_SUSPEND_RESUME,
+        },
     },
 };
 
@@ -27,17 +33,21 @@ use windows_sys::Win32::{
 pub struct BoundChild(Child);
 
 impl BoundChild {
-    /// The child starts suspended and runs only once it is in the job, so there is no
-    /// moment in which it could escape.
+    /// The child starts suspended and runs only once it is in the job. Should the app die
+    /// before that, the child would wait forever, so until then the app is its debugger:
+    /// Windows makes this bond together with the process, and ends a process whose debugger
+    /// is gone.
     pub fn spawn(command: &mut Command) -> io::Result<Self> {
         let job = shared_job()?;
         let child = Self(
             command
-                .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED)
+                .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED | DEBUG_ONLY_THIS_PROCESS)
                 .spawn()?,
         );
         // SAFETY: both handles are open; `child` owns the process handle.
         check(unsafe { AssignProcessToJobObject(job, child.0.as_raw_handle()) })?;
+        // SAFETY: plain call, on the thread that started the child, as it has to be.
+        check(unsafe { DebugActiveProcessStop(child.0.id()) })?;
         resume(child.0.id())?;
         Ok(child)
     }

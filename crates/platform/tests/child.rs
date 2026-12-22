@@ -6,7 +6,7 @@ use std::{
     env,
     io::{BufRead, BufReader},
     process::{Command, Stdio},
-    thread::sleep,
+    thread::{self, sleep},
     time::{Duration, Instant},
 };
 
@@ -55,6 +55,55 @@ fn children_die_with_the_app() {
         assert!(Instant::now() < deadline, "the child outlived its owner");
         sleep(Duration::from_millis(50));
     }
+}
+
+/// Not a test by itself: starts children without a break until it is killed.
+#[test]
+fn busy_owner_process() {
+    if env::var_os(ROLE).is_none() {
+        return;
+    }
+    println!("\nready");
+    thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                loop {
+                    drop(spawn_ping())
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn a_child_that_is_only_starting_dies_too() {
+    let owners: Vec<u32> = (0..60)
+        .map(|round| {
+            let mut owner = Command::new(env::current_exe().unwrap())
+                .args(["busy_owner_process", "--exact", "--nocapture"])
+                .env(ROLE, "1")
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut lines = BufReader::new(owner.stdout.take().unwrap()).lines();
+            assert!(lines.any(|line| line.unwrap() == "ready"));
+            sleep(Duration::from_millis(20 + round % 13));
+            owner.kill().unwrap();
+            owner.wait().unwrap();
+            owner.id()
+        })
+        .collect();
+    sleep(Duration::from_secs(1));
+    let query = "Get-CimInstance Win32_Process -Filter \"Name='ping.exe'\" | % ParentProcessId";
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-Command", query])
+        .output()
+        .unwrap();
+    let parents = String::from_utf8_lossy(&out.stdout);
+    let left = parents
+        .lines()
+        .filter(|parent| parent.trim().parse().is_ok_and(|id| owners.contains(&id)));
+    assert_eq!(left.count(), 0, "children outlived their owners");
 }
 
 #[test]
