@@ -27,6 +27,7 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 pub struct ExifTool {
     assets: Arc<dyn AssetStore>,
     process: Mutex<Option<Process>>,
+    last_words: Mutex<String>,
 }
 
 impl ExifTool {
@@ -35,6 +36,7 @@ impl ExifTool {
         Self {
             assets,
             process: Mutex::default(),
+            last_words: Mutex::default(),
         }
     }
 
@@ -44,10 +46,26 @@ impl ExifTool {
             Some(process) => process,
             None => self.start()?,
         };
-        let reply = process.run(&arguments, TIMEOUT)?;
+        let reply = process.run(&arguments, TIMEOUT).map_err(|mut error| {
+            if error.detail == process::STOPPED {
+                let end = process.end();
+                error.detail = format!("{}: {}", process::STOPPED, end.how);
+                *self.last_words.lock().unwrap_or_else(PoisonError::into_inner) = end.last_words;
+            }
+            error
+        })?;
         // Only a process that answered is used again.
         *slot = Some(process);
         Ok(reply)
+    }
+
+    /// What the last process that died wrote at the end. May contain paths.
+    #[doc(hidden)]
+    pub fn last_words_for_test(&self) -> String {
+        self.last_words
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Ends the process as a crash would.
@@ -72,7 +90,7 @@ impl ExifTool {
         let arguments = JSON.into_iter().map(str::to_owned).chain(options);
         let arguments: Vec<_> = arguments.chain(file_arguments(path)?).collect();
         let reply = match self.run(arguments.clone()) {
-            Err(error) if error.detail == process::STOPPED => self.run(arguments)?,
+            Err(error) if error.detail.starts_with(process::STOPPED) => self.run(arguments)?,
             reply => reply?,
         };
         Tags::parse(&reply.output)

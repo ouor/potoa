@@ -20,6 +20,14 @@ pub struct Process {
     requests: u32,
 }
 
+/// How a process ended that should not have.
+pub struct End {
+    /// Without paths, for the log.
+    pub how: String,
+    /// The last line it wrote to stderr. May contain paths: only for tests.
+    pub last_words: String,
+}
+
 pub struct Reply {
     pub output: Vec<u8>,
     /// Warnings and errors. May contain paths and tag values: never log it.
@@ -78,6 +86,26 @@ impl Process {
     pub fn kill(&mut self) {
         let process = self.child.process();
         let _ = process.kill().and_then(|()| process.wait());
+    }
+
+    /// Call it after `STOPPED`. A pipe can close a moment before the process is gone.
+    pub fn end(&mut self) -> End {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while self.is_running() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let how = match self.child.process().try_wait() {
+            Ok(Some(status)) => format!("{status}"),
+            Ok(None) => "still running, its pipe closed".to_owned(),
+            Err(error) => format!("{:?}", error.kind()),
+        };
+        self.kill();
+        let errors: Vec<u8> = self.errors.iter().flatten().collect();
+        let errors = String::from_utf8_lossy(&errors);
+        End {
+            how,
+            last_words: errors.lines().last().unwrap_or_default().to_owned(),
+        }
     }
 
     pub fn is_running(&mut self) -> bool {

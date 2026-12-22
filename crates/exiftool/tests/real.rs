@@ -8,14 +8,14 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    sync::Arc,
+    sync::{Arc, atomic::AtomicBool},
 };
 
 use potoa_assets::Assets;
 use potoa_core::{
-    ErrorCode,
+    AppResult, ErrorCode,
     photo::{ContentHash, PhotoFormat},
-    ports::{AssetId, AssetStore, MetadataTool},
+    ports::{AssetId, AssetInfo, AssetStore, MetadataTool},
     save::WritableFields,
 };
 use potoa_exiftool::ExifTool;
@@ -209,7 +209,12 @@ fn writing_changes_only_our_fields_and_can_be_taken_back() {
         assert_eq!(fs::read(&file).unwrap(), original, "the source was touched");
         if let Err(error) = result {
             println!("{name}: {error}");
-            assert_eq!(error.code, ErrorCode::FormatUnsupported, "{name}: {error}");
+            let last_words = tool.last_words_for_test();
+            assert_eq!(
+                error.code,
+                ErrorCode::FormatUnsupported,
+                "{name}: {error}, last words: {last_words:?}"
+            );
             problems.push(Path::new(name).file_name().unwrap().to_owned());
         }
         let _ = fs::remove_file(saved);
@@ -388,4 +393,58 @@ fn a_killed_process_is_started_again() {
     read(&tool, &file);
     tool.kill_for_test();
     read(&tool, &file);
+}
+
+/// In place of ExifTool, a program that ends at once.
+struct Dying;
+
+impl AssetStore for Dying {
+    fn list(&self) -> Vec<AssetInfo> {
+        Vec::new()
+    }
+
+    fn path(&self, _: AssetId) -> Option<PathBuf> {
+        Some(r"C:\Windows\System32\where.exe".into())
+    }
+
+    fn folder(&self) -> &Path {
+        Path::new("")
+    }
+
+    fn received(&self, _: AssetId) -> u64 {
+        0
+    }
+
+    fn download(&self, _: AssetId, _: &dyn Fn(u64), _: &AtomicBool) -> AppResult<()> {
+        unreachable!()
+    }
+
+    fn import(&self, _: AssetId, _: PathBuf) -> AppResult<()> {
+        unreachable!()
+    }
+}
+
+#[test]
+fn a_process_that_dies_is_no_damaged_photo() {
+    let folder = tempfile::tempdir().unwrap();
+    let photo = folder.path().join("private name.jpg");
+    fs::write(&photo, "photo").unwrap();
+    let tool = ExifTool::new(Arc::new(Dying));
+    let fields = WritableFields {
+        xmp_subject: Some(vec!["바다".to_owned()]),
+        ..WritableFields::default()
+    };
+    for error in [
+        tool.read_fields(&photo).unwrap_err(),
+        tool.write_copy(&photo, &folder.path().join("copy.jpg"), &fields)
+            .unwrap_err(),
+    ] {
+        assert_eq!(error.code, ErrorCode::Internal);
+        assert!(
+            error.detail.starts_with("exiftool stopped: exit code: 2"),
+            "{error}"
+        );
+        assert!(!tool.last_words_for_test().is_empty());
+    }
+    assert_eq!(fs::read(&photo).unwrap(), b"photo");
 }
