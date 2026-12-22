@@ -137,9 +137,9 @@ impl Server {
 fn device_arguments(device: Device) -> &'static [&'static str] {
     match device {
         Device::Gpu => &["-ngl", "99", "--fit", "off"],
-        // The server itself keeps as many layers in normal memory as it takes to leave
-        // 256 MB of the free graphics memory alone.
-        Device::GpuLowMemory => &["--fit", "on", "--fit-target", "256"],
+        // Measured: 560 MB less, and each photo takes about 1.7 times as long. The server's
+        // own `--fit` changes nothing for the decision model.
+        Device::GpuLowMemory => &["-ngl", "8", "--fit", "off"],
         Device::Cpu => &["--device", "none", "-ngl", "0", "--no-mmproj-offload"],
     }
 }

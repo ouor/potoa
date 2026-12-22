@@ -110,6 +110,23 @@ fn a_request_that_takes_too_long_leaves_the_session_usable() {
 
 #[test]
 #[ignore = "needs .local"]
+fn less_memory_gives_the_same_answers() {
+    let (_, jpeg) = &photos(1)[0];
+    let ask = |device| {
+        let mut model = host()
+            .start_decision(device, DecisionSettings::default())
+            .unwrap();
+        match model.ask(jpeg, &builtin_questions(), LIMIT).unwrap()["food"] {
+            RawAnswer::Yes(yes) => yes,
+            RawAnswer::Choice(_) => panic!("not a yes/no question"),
+        }
+    };
+    let difference = ask(Device::Gpu) - ask(Device::GpuLowMemory);
+    assert!(difference.abs() < 0.05, "{difference}");
+}
+
+#[test]
+#[ignore = "needs .local"]
 fn drafts_have_the_asked_form() {
     let mut model = host().start_draft(Device::Gpu).unwrap();
     let bicycle = model.draft("자전거 타는 사진 따로 모아줘", LIMIT).unwrap();
