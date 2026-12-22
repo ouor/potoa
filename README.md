@@ -24,7 +24,7 @@
 | --- | --- |
 | `pwsh tools/check.ps1` | 서식, 린트, 모든 시험, 화면 빌드. `-NoModels`는 AI 모델 시험을 뺌 |
 | `cargo test --workspace` | 빠른 Rust 시험. **진짜 파일에 쓰는 시험은 들어 있지 않음** |
-| `cargo test -p potoa-engine --lib -- --ignored` | 파일 저장과 복구 시험. 진짜 ExifTool이 필요하고, 중간에 끊지 않음 |
+| `cargo test -p potoa-engine --lib -- --ignored` | 파일에 태그 쓰기와 강제 종료 뒤 복구 시험. 진짜 ExifTool이 필요하고, 중간에 끊지 않음 |
 | `pnpm check`, `pnpm lint`, `pnpm test`, `pnpm build` | 화면 검사, 시험, 빌드 |
 | `pnpm bindings` | Rust 명령이나 자료형을 바꾼 뒤 TypeScript 쪽 다시 만들기 |
 | `pnpm format` | 전체 서식 맞추기 |

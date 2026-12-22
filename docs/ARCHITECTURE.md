@@ -36,6 +36,10 @@ Svelte 화면 ── 명령 / AppEvent / http://photo.localhost ── src-tauri
 - 화면은 `src/lib/api`로만 Rust와 닿습니다(ESLint가 확인). `bindings.ts`는 Rust에서 만들어 커밋하고, 시험이 어긋남을 잡습니다.
 - 오류는 `code`로 오고 한국어 문구는 화면이 고릅니다. 예외로 `invalidInput`은 화면이 `detail`도 읽습니다.
 - 이벤트는 "바뀌었으니 다시 물어보라"는 신호입니다. 놓쳐도 틀린 화면이 남지 않습니다.
+- **화면이 보여 준 것에만 합니다.** 그사이 달라졌으면 아무것도 하지 않고 `stale`로 답하고, 화면이 다시 묻습니다. 보여 준 것을 가리키는 방법은 셋이고, 새 명령은 이 가운데 하나를 씁니다.
+  - 미리 본 뒤 시작하는 일(파일에 쓰기, 복사)은 미리보기의 번호: `engine/src/shown.rs`. 번호는 다시 쓰지 않습니다.
+  - 뒤에서 저절로 바뀌는 묶음(얼굴)은 번호와 화면에 있던 얼굴: `store::people`의 `SeenGroup`.
+  - 되돌리기는 `Change`의 번호.
 - 사진은 `pictureUrl(...)` 주소로만 받고, 폴더와 파일 고르기 창은 Rust가 엽니다.
 
 ## 4. 화면 코드
@@ -56,7 +60,8 @@ Svelte 화면 ── 명령 / AppEvent / http://photo.localhost ── src-tauri
 - 앱을 켤 때 열려 있던 작업은 사용자가 누를 때만 잇습니다. 불러오기만 스스로 잇습니다.
 - 앱을 켤 때마다 폴더가 바뀌었는지 조용히 한 번 확인합니다(`ImportScope::quiet`). 바뀐 파일이나 문제가 나올 때까지는 작업 목록에 보이지 않습니다.
 - **작은 그림은 가장 늦게 요청한 것부터 만듭니다**(`engine/src/pictures.rs`의 `Line`). WebView2는 화면이 요청을 거둔 것을 알려 주지 않아서, 300개가 넘게 밀리면 오래된 것을 돌려보내고 아직 보이는 타일이 한 번 더 요청합니다. 얼굴 찾기는 화면이 기다리는 동안 자리를 내줍니다.
-- 얼굴 찾기와 태그 분석은 사진을 푼 김에 작은 그림도 남깁니다. 그래서 파일이 바뀌거나 폴더가 끊겨도 볼 그림이 있습니다. 그림만 만들려고 도는 작업은 없습니다.
+- 얼굴 찾기와 태그 분석은 사진을 푼 김에 작은 그림도 남깁니다. 남기지 못해도 작업은 계속합니다. 그래서 파일이 바뀌거나 폴더가 끊겨도 볼 그림이 있습니다. 그림만 만들려고 도는 작업은 없습니다.
+- **얼굴은 사용자가 "찾기"라고 답한 뒤에만 찾습니다**(`may_look_for_faces`). 답은 `set_faces_enabled`로만 바뀌고, 설정 전체를 저장하는 `update_settings`는 그 칸을 무시합니다. 얼굴은 100장, 200장, 400장째처럼 두 배가 될 때마다 묶습니다. 오래 걸리는 걸음은 `wanted`를 물어 멈춥니다.
 - **사진을 읽지 못한 이유는 셋으로 나눕니다**(`ErrorCode::while_reading`). 내용이 손상됐으면 문제로 기록하고, 지금만 못 읽는 것(없음, 사용 중, 클라우드에만 있음, 불러온 뒤 바뀜)은 이번에 건너뛰어 수만 알리고 다음 작업이 다시 봅니다. 디스크 부족처럼 사진과 상관없는 것은 작업을 멈춥니다.
 - **모델이 답하지 않으면** 한 번 더, 서버를 다시 켜고 한 번 더 묻습니다. 그래도 안 되면 그 사진만 실패로 두되, 모델이 다른 사진에 답한 뒤에야 기록합니다. 고장 난 모델이 멀쩡한 사진에 표시를 남기지 않게 하기 위해서입니다. 연속 5장이면 멈춥니다. GPU 메모리가 부족하면 설정을 낮춰 한 번 더 해 보고, 스스로 CPU로 바꾸지는 않습니다.
 - GPU를 쓸 때 모델 서버의 CPU 스레드는 하나입니다. 더 주어도 GPU를 기다리며 헛돌 뿐 빨라지지 않습니다. 프로세스의 우선순위를 낮추면 바쁜 PC에서 아예 나아가지 못합니다(`llama/src/server.rs`).
@@ -64,7 +69,7 @@ Svelte 화면 ── 명령 / AppEvent / http://photo.localhost ── src-tauri
 
 ## 6. 파일에 쓰기
 
-원본을 바꾸는 유일한 길은 `engine/src/save/work.rs`입니다.
+화면의 "파일에 태그 쓰기"가 코드에서는 `save`입니다. 원본의 내용을 바꾸는 유일한 길은 `engine/src/save/work.rs`입니다.
 
 1. **기록:** 파일을 다시 읽어 저장 전 값과 해시를 DB에 적고 `replacing`(되돌릴 때는 `restoring`)으로 표시합니다.
 2. **사본:** 같은 폴더에 새 값을 담은 사본을 만들고, 이미지 내용이 같고 바꾸려던 칸만 바뀌었는지 확인합니다. ExifTool은 원본을 바꾸지 않습니다.
@@ -75,7 +80,9 @@ Svelte 화면 ── 명령 / AppEvent / http://photo.localhost ── src-tauri
 
 **여기를 고치면** 단계마다 프로세스를 죽여 보는 시험을 먼저 돌리세요: `cargo test -p potoa-engine --lib -- --ignored`. ExifTool이 도는 시험을 중간에 끊지 마세요.
 
-**폴더로 복사**(`engine/src/copy`)는 원본을 읽기만 합니다. 원본 경로를 받는 함수가 읽는 것뿐인 `CopyFiles`만 쓰고, 쓰는 함수(`CopyFolder`)는 앱이 만든 폴더 안의 이름만 받습니다. `.potoa-copy-…` 이름으로 쓰고 해시를 확인한 뒤 이름을 붙이며, 있는 이름은 Windows가 거절합니다. 이름과 해시를 먼저 DB에 적으므로, 언제 꺼져도 다음 시작 때 `settle`이 앱의 파일만 가려내 끝내거나 지웁니다.
+**폴더로 복사**(`engine/src/copy`)는 원본을 읽기만 합니다. 원본 경로를 받는 함수가 읽는 것뿐인 `CopyFiles`만 쓰고, 쓰는 함수(`CopyFolder`)는 앱이 만든 폴더 안의 이름만 받습니다. `.potoa-copy-…` 이름으로 쓰고 해시를 확인한 뒤 이름을 붙이며, 있는 이름은 Windows가 거절합니다. 이름과 해시를 먼저 DB에 적으므로, 언제 꺼져도 다음 시작 때 `settle`이 앱의 파일만 가려내 끝내거나 지웁니다. 불러온 뒤 바뀐 파일은 복사하지 않습니다.
+
+두 작업은 순서가 비슷해 보여도 일부러 합치지 않았습니다. 쓰기는 있는 파일을 바꾸고 되돌려야 하고, 복사는 새 파일만 만듭니다. 함께 쓰는 것은 다른 프로그램이 잠깐 잡고 있는 파일을 기다리는 `engine/src/held.rs`와 `.potoa-` 이름뿐입니다. 복사가 쓰는 쪽 함수를 부르게 하지 마세요.
 
 ## 7. 사생활과 보안
 
@@ -95,7 +102,12 @@ Svelte 화면 ── 명령 / AppEvent / http://photo.localhost ── src-tauri
 - `store/migrations`에 새 파일, `migrations/data`에 그 버전의 자료, `store/src/migrate.rs`의 두 목록에 한 줄씩. 배포한 파일은 고치지 않습니다. 시험이 자료를 모두 채운 DB를 올려 잃는 줄이 없는지 봅니다. 이어서 `store/src/photos.rs`, `engine/src/photos.rs`, `mock/photos.ts`, 화면.
 - 사람이 정하는 값이면 `undo::Before`, `store/src/library.rs`의 `take_over_decisions`와 `has_decisions`에도 넣습니다.
 - `ADD COLUMN`은 간단합니다. CHECK나 자료형을 바꾸려면 표를 새로 만들어야 하고, 순서는 `migrate.rs`의 주석에 있습니다. 옮기는 동안 외래 키는 `migrate`가 끕니다. **켜진 채로 옛 표를 지우면 딸린 사람의 결정까지 지워집니다.**
-- 늘어날 목록은 CHECK 대신 Rust의 열거형에만 두면 다음에 표를 다시 만들지 않아도 됩니다(예: `SkipReason`, 0004).
+- 늘어날 목록은 CHECK 대신 Rust의 열거형에만 두면 다음에 표를 다시 만들지 않아도 됩니다(예: `SkipReason`, `JobKind`).
+- 화면이 들고 있을 번호를 지울 수 있는 표라면 `AUTOINCREMENT`로 만듭니다. 아니면 SQLite가 지운 번호를 다시 줘서 다른 것을 가리킵니다(0007).
+
+**작업 종류 추가.**
+- `engine/src/jobs.rs`의 `JobKind`와 `open`, `jobs/scheduler.rs` 앞부분의 `lane`, `rank`, `is_exclusive`, `waits_for_trial`, `changes_library`. `open`, `lane`, `rank`는 컴파일러가 알려 주고 나머지는 알려 주지 않습니다. 규칙은 여기에 두고 스케줄러 안에서 종류를 비교하지 않습니다.
+- 화면은 `src/lib/app/job-words.ts`. 마이그레이션은 필요 없습니다. 저장된 이름은 바꾸지 마세요. `store`의 SQL도 그 이름으로 찾습니다.
 
 **검색 조건 추가.**
 - `core/src/search.rs`, `store/src/search.rs`, `engine/src/search.rs`(제안, 이름, 하나씩 빼기).
