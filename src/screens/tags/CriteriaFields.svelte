@@ -73,8 +73,19 @@
     {/each}
   </Accordion.Root>
 {/if}
+<!-- Always there, so that a screen reader says it when it comes. -->
+<p class="together" role="status">{problems.together}</p>
 
 <style>
+  .together {
+    color: var(--danger);
+    font-size: var(--fs-13);
+  }
+
+  .together:empty {
+    display: none;
+  }
+
   :global(.criteria) {
     border-top: 1px solid var(--line);
   }

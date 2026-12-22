@@ -25,8 +25,8 @@ export const ERROR_WORDS: Record<ErrorCode, Words> = {
   },
   modelTimeout: { title: "시간이 너무 오래 걸려 분석하지 못했어요" },
   questionTooLong: {
-    title: "태그 설명이 너무 길어요",
-    help: "태그를 고쳐 설명을 줄이면 이어서 할 수 있어요",
+    title: "태그의 묻는 말과 기준이 너무 길어요",
+    help: "태그 화면에서 글을 줄인 뒤 다시 시도하세요",
   },
   downloadFailed: {
     title: "인터넷이 끊겨 멈췄어요",

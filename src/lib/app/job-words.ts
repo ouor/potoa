@@ -29,7 +29,7 @@ const PROBLEMS: Partial<Record<ErrorCode, string>> = {
   modelMissing: "분석 프로그램 없음",
   modelFailed: "분석 프로그램 오류",
   modelTimeout: "분석 프로그램이 응답하지 않음",
-  questionTooLong: "태그 설명이 너무 긺",
+  questionTooLong: "태그의 기준이 너무 긺",
   folderDisconnected: "폴더 연결 끊김",
 };
 

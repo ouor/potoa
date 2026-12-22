@@ -6,8 +6,13 @@ export const MAX_VALUES = 8;
 const MAX_NAME = 20;
 const MAX_BYTES = 64;
 const MAX_TEXT = 200;
+/** The question and all criteria together. */
+const MAX_TOGETHER = 1200;
 
-/** What is wrong, by field: `name`, `question`, `values`, `values.0`, `values.0.criterion`. */
+/**
+ * What is wrong, by field: `name`, `question`, `values`, `values.0`, `values.0.criterion`,
+ * and `together` for the question and the criteria as a whole.
+ */
 export type Problems = Partial<Record<string, string>>;
 
 /** Words by the reason the app gives. */
@@ -15,7 +20,7 @@ const WORDS: Record<string, string> = {
   empty: "비워 둘 수 없어요",
   taken: "이미 있는 이름이에요",
   tooLong: "20자까지 쓸 수 있어요",
-  tooLongTogether: "설명이 너무 길어요. 조금씩 줄여 주세요",
+  tooLongTogether: "묻는 말과 기준이 너무 길어요. 조금씩 줄여 주세요",
   tooManyBytes: "이름이 너무 길어요. 조금 줄여 주세요",
   forbiddenCharacter: "쉼표와 세미콜론은 쓸 수 없어요",
   valueCount: "값은 2개에서 8개까지 만들 수 있어요",
@@ -96,10 +101,16 @@ export function problemsOf(definition: TagDefinition, tags: Tag[], self?: Tag): 
   if ([...question.trim()].length > MAX_TEXT) put("question", "200자까지 쓸 수 있어요");
 
   const criteria = criteriaOf(definition);
+  const isChoice = definition.kind === "choice";
   criteria.forEach(({ criterion }, i) => {
     if ([...criterion.trim()].length > MAX_TEXT)
       put(`values.${i}.criterion`, "200자까지 쓸 수 있어요");
   });
+  // As the app stores them: a value without a criterion is asked by its name.
+  const texts = [question, ...criteria.map((v) => v.criterion.trim() || (isChoice ? v.label : ""))];
+  if (isChoice && !criteria.some(({ label }) => isWayOut(label))) texts.push(NONE);
+  const over = texts.reduce((sum, text) => sum + [...text.trim()].length, -MAX_TOGETHER);
+  if (over > 0) put("together", `묻는 말과 기준이 너무 길어요. 모두 합쳐 ${over}자를 줄여 주세요`);
   if (definition.kind === "yesNo") {
     const filled = criteria.filter(({ criterion }) => criterion.trim() !== "").length;
     criteria.forEach(({ criterion }, i) => {
@@ -122,5 +133,6 @@ export function problemsOf(definition: TagDefinition, tags: Tag[], self?: Tag): 
 /** The same for an answer of the app, or `null` when it is about something else. */
 export function problemsIn(error: AppError): Problems | null {
   if (error.code !== "invalidInput" || !error.field) return null;
-  return { [error.field]: WORDS[error.detail] ?? "이 내용은 쓸 수 없어요" };
+  const field = error.detail === "tooLongTogether" ? "together" : error.field;
+  return { [field]: WORDS[error.detail] ?? "이 내용은 쓸 수 없어요" };
 }

@@ -10,6 +10,7 @@ import type {
   Job,
   JobKind,
   JobsOverview,
+  SkippedPhotos,
   PhotoId,
 } from "../bindings";
 import { countTags, faceCrop, makePhotos, type Photo } from "./library";
@@ -69,7 +70,7 @@ export let job: Job | null = jobScene.kind
       problem: jobScene.problem ?? null,
       shortage: jobScene.problem === "diskFull" ? { drive: "C:", missing: 1.2e9 } : null,
       position: { type: "undated" },
-      skipped: 0,
+      skipped: jobScene.skipped ?? 0,
     }
   : null;
 if (photos.length === 0 || scene.noFolders) job = null;
@@ -88,6 +89,9 @@ let after: After | null = null;
 /** Gave way to a more urgent job and goes on after it. */
 let waiting: { job: Job; goal: number | null; step: number; after: After | null } | null = null;
 
+let skipped: SkippedPhotos[] =
+  jobScene.skipped && !job ? [{ kind: "tags", photos: jobScene.skipped }] : [];
+
 export const overview = (): JobsOverview => ({
   jobs: [
     ...(job ? [{ ...job }] : []),
@@ -95,7 +99,7 @@ export const overview = (): JobsOverview => ({
   ],
   idle,
   photos: photos.length,
-  skipped: [],
+  skipped,
 });
 
 setInterval(() => {
@@ -133,6 +137,7 @@ export function startJob(kind: JobKind, total: number, then?: After) {
     skipped: 0,
   };
   after = then ?? null;
+  skipped = skipped.filter((one) => one.kind !== kind);
   emit({ type: "jobs", overview: overview() });
   return ok(job.id);
 }

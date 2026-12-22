@@ -24,7 +24,9 @@
   const leave = (field: string) => (left = new Set(left).add(field));
   const all = $derived(problemsOf(definition, library.tags, maker.tag));
   const problems = $derived({
-    ...Object.fromEntries(Object.entries(all).filter(([field]) => left.has(field))),
+    ...Object.fromEntries(
+      Object.entries(all).filter(([field]) => field === "together" || left.has(field)),
+    ),
     ...maker.refused,
   });
   const valid = $derived(Object.keys(all).length === 0 && Object.keys(maker.refused).length === 0);
@@ -33,7 +35,9 @@
     if (fields.length === 0) return null;
     if (fields.includes("name")) return "이름을 고치면";
     if (fields.includes("question")) return "묻는 말을 고치면";
-    return fields.some((field) => field.endsWith("criterion")) ? "기준을 고치면" : "값을 고치면";
+    return fields.some((field) => field === "together" || field.endsWith("criterion"))
+      ? "기준을 고치면"
+      : "값을 고치면";
   });
   const onlyWords = $derived(
     maker.existing && !!maker.tag && sameQuestion(definition, definitionOf(maker.tag)),

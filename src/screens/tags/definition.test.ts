@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Tag, TagDefinition } from "$lib/api";
-import { problemsIn, problemsOf, sameQuestion } from "./definition";
+import { NONE, problemsIn, problemsOf, sameQuestion } from "./definition";
 
 const choice = (name: string, labels: string[]): TagDefinition => ({
   name,
@@ -45,4 +45,15 @@ test("a refusal by the app lands at its field", () => {
   const error = { code: "invalidInput", detail: "inUse", field: "values.0" } as const;
   expect(problemsIn(error)?.["values.0"]).toContain("직접 확인한");
   expect(problemsIn({ code: "internal", detail: "" })).toBeNull();
+});
+
+test("texts that are too long together are told with how much, before and after asking", () => {
+  const long = choice("날씨", ["비", "눈", "맑음", "흐림", "안개", "바람"]);
+  long.values.forEach((value) => (value.criterion = "가".repeat(200)));
+  expect(problemsOf(long, []).together).toContain(`${"무엇인가?".length + NONE.length}자를`);
+  long.question = "";
+  long.values[0] = { label: "비", criterion: "" };
+  expect(problemsOf(long, []).together).toBeUndefined();
+  const error = { code: "invalidInput", field: "values", detail: "tooLongTogether" } as const;
+  expect(problemsIn(error)).toEqual({ together: expect.stringContaining("너무 길어요") });
 });

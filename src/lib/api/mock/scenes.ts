@@ -66,6 +66,8 @@ export type JobScene = {
   counting?: boolean;
   unmeasured?: boolean;
   idle?: IdleState;
+  /** Photos passed over, by the job that runs or by those that ended. */
+  skipped?: number;
 };
 
 export const JOB_SCENES = {
@@ -100,6 +102,9 @@ export const JOB_SCENES = {
   imported: { label: "읽기 끝", idle: "imported" },
   trialDone: { label: "시험 끝", idle: "trialDone" },
   allDone: { label: "모두 끝", idle: "allDone" },
+  skipping: { label: "건너뛰는 중", kind: "tags", status: "running", skipped: 12 },
+  skipped: { label: "건너뛴 사진", idle: "allDone", skipped: 30 },
+  tooLong: { label: "기준이 너무 긺", kind: "tags", status: "paused", problem: "questionTooLong" },
 } satisfies Record<string, JobScene>;
 
 /** How far the first run has come: `?setup=folder&scene=fresh&job=imported`. */

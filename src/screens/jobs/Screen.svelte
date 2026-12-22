@@ -25,6 +25,7 @@
   import Notice from "$lib/ui/Notice.svelte";
   import ProgressBar from "$lib/ui/ProgressBar.svelte";
   import { onMount } from "svelte";
+  import Skipped from "./Skipped.svelte";
   import { skippedText, stagesOf } from "./stages";
 
   /** What runs, what comes next and which files need a look (S11). */
@@ -175,6 +176,11 @@
         <ProgressBar value={job.done} max={job.total} label={words.title} />
       {/if}
       {#if explain(job)}<p class="sub">{explain(job)}</p>{/if}
+      {#if job.skipped > 0}
+        <p class="sub">
+          {photoCount(job.skipped)}은 파일을 열지 못해 건너뛰었어요. 끝난 뒤에 다시 해 볼 수 있어요
+        </p>
+      {/if}
     {:else if overview}
       <div class="line">
         {#if overview.idle === "noFolder"}
@@ -222,6 +228,7 @@
         </Notice>
       {/if}
       <DisconnectedFolders />
+      <Skipped />
       {#if cloudOnly > 0}
         <Notice
           title="OneDrive에만 있는 사진 {photoCount(cloudOnly)}은 읽지 않았어요"

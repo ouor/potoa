@@ -5,6 +5,7 @@
   import Notice from "$lib/ui/Notice.svelte";
   import { diskFullWords, ERROR_WORDS } from "./errors";
   import { attempt, library } from "./library.svelte";
+  import { navigation } from "./navigation.svelte";
   import { setup } from "./setup.svelte";
 
   /** Why the app paused a job by itself, and what can be done (DESIGN chapter 7). */
@@ -14,7 +15,8 @@
     problem === "diskFull" ? diskFullWords(job.shortage) : ERROR_WORDS[problem],
   );
   const text = $derived(
-    job.done > 0 && !["diskFull", "gpuUnavailable", "modelMissing"].includes(problem)
+    job.done > 0 &&
+      !["diskFull", "gpuUnavailable", "modelMissing", "questionTooLong"].includes(problem)
       ? `끝난 ${photoCount(job.done)}은 저장돼 있고 원본 사진은 그대로예요`
       : words.help,
   );
@@ -32,6 +34,9 @@
     {:else if problem === "gpuUnavailable"}
       <Button size="s" onclick={() => resume("withoutGpu")}>느리게 계속</Button>
     {:else}
+      {#if problem === "questionTooLong"}
+        <Button size="s" onclick={() => navigation.open("tags")}>태그 고치기</Button>
+      {/if}
       <Button size="s" onclick={() => resume("normal")}>다시 시도</Button>
       {#if problem === "gpuOutOfMemory"}
         <Button size="s" onclick={() => resume("withoutGpu")}>그래픽카드 없이 느리게 계속</Button>
