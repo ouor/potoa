@@ -15,8 +15,11 @@ const HASH: &str = "File:ImageDataHash";
 const SIZE: &str = "Composite:ImageSize";
 const EXIF_ORIENTATION: &str = "IFD0:Orientation";
 const HEIC_ROTATION: &str = "QuickTime:Rotation";
-const LATITUDE: &str = "Composite:GPSLatitude";
-const LONGITUDE: &str = "Composite:GPSLongitude";
+/// Latitude and longitude, best first. Some editors write XMP only.
+const POSITIONS: [[&str; 2]; 2] = [
+    ["Composite:GPSLatitude", "Composite:GPSLongitude"],
+    ["XMP-exif:GPSLatitude", "XMP-exif:GPSLongitude"],
+];
 /// Best first. Other groups are left out: dates of containers and of the file itself.
 const CAPTURED: [&str; 4] = [
     "ExifIFD:DateTimeOriginal",
@@ -40,8 +43,9 @@ pub fn field_arguments() -> impl Iterator<Item = String> {
 
 pub fn arguments() -> impl Iterator<Item = String> {
     let options = ["-api", "ImageHashType=SHA256"].map(str::to_owned);
-    let tags = [HASH, SIZE, EXIF_ORIENTATION, HEIC_ROTATION, LATITUDE, LONGITUDE]
+    let tags = [HASH, SIZE, EXIF_ORIENTATION, HEIC_ROTATION]
         .into_iter()
+        .chain(POSITIONS.into_iter().flatten())
         .chain(CAPTURED)
         .map(|tag| format!("-{tag}"));
     options.into_iter().chain(field_arguments()).chain(tags)
@@ -54,7 +58,7 @@ pub fn metadata(path: &Path, tags: &Tags) -> AppResult<FileMetadata> {
         captured: CAPTURED
             .iter()
             .find_map(|name| tags.text(name).and_then(parse_date)),
-        coordinates: coordinates(tags),
+        coordinates: POSITIONS.iter().find_map(|names| coordinates(tags, *names)),
         fields: tags.fields(),
     })
 }
@@ -127,9 +131,9 @@ fn parse_date(text: &str) -> Option<PartialDate> {
     PartialDate::new(at, precision).ok()
 }
 
-fn coordinates(tags: &Tags) -> Option<Coordinates> {
+fn coordinates(tags: &Tags, [latitude, longitude]: [&str; 2]) -> Option<Coordinates> {
     let number = |name| tags.text(name)?.parse::<f64>().ok();
-    let (latitude, longitude) = (number(LATITUDE)?, number(LONGITUDE)?);
+    let (latitude, longitude) = (number(latitude)?, number(longitude)?);
     let on_earth = latitude.abs() <= 90.0 && longitude.abs() <= 180.0;
     // Devices without a fix write zeros.
     let has_fix = (latitude, longitude) != (0.0, 0.0);
@@ -161,8 +165,8 @@ mod tests {
     #[test]
     fn places_without_a_fix_are_no_places() {
         let at = |latitude: &str, longitude: &str| {
-            let json = format!(r#"[{{"{LATITUDE}": "{latitude}", "{LONGITUDE}": "{longitude}"}}]"#);
-            coordinates(&Tags::parse(json.as_bytes()).unwrap())
+            let json = format!(r#"[{{"a": "{latitude}", "b": "{longitude}"}}]"#);
+            coordinates(&Tags::parse(json.as_bytes()).unwrap(), ["a", "b"])
         };
         assert!(at("37.5", "-127").is_some());
         assert!(at("0", "0").is_none());
