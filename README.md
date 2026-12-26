@@ -35,6 +35,8 @@
 
 ---
 
+코드는 [MIT 라이선스](LICENSE)입니다. AI 모델과 화면 속 사진에는 각각의 라이선스가 적용됩니다.
+
 화면 속 사진은 Flickr의 공개 사진이고 날짜와 위치는 임의로 붙였습니다([출처](docs/images/CREDITS.md)). 태그를 다는 AI는 Liquid AI의 모델이며, 연 매출 1천만 달러 이상인 조직은 그 [라이선스](https://www.liquid.ai/lfm-license)에 따라 상업적으로 쓸 수 없습니다.
 
 직접 빌드하려면 [개발 문서](docs/DEVELOPMENT.md)를 보세요.
