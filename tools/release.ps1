@@ -5,7 +5,7 @@
     pwsh tools/release.ps1 -Get       download missing archives of the installer (about 60 MB)
     pwsh tools/release.ps1 -Jobs 2    easier on the PC (default 4)
 
-  The steps before and after are in README.md. Installs nothing on this PC.
+  The steps before and after are in docs/DEVELOPMENT.md. Installs nothing on this PC.
   src-tauri/tauri.release.conf.json adds the files to the installer. It is a file of its own
   because Tauri wants them to exist even for `cargo check`.
 #>

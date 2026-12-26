@@ -133,7 +133,7 @@ Svelte 화면 ── 명령 / AppEvent / http://photo.localhost ── src-tauri
 
 ## 9. 배포와 남은 결정
 
-설치 파일을 만드는 법은 [README](../README.md#배포)에 있습니다. 실행 파일과 작은 모델, 지명 자료는 설치 파일에 들어가고 큰 모델 셋은 앱이 받습니다(`assets.json`의 `downloaded`). 앱 자료는 `%LOCALAPPDATA%\potoa`에 있습니다.
+설치 파일을 만드는 법은 [DEVELOPMENT.md](DEVELOPMENT.md#배포)에 있습니다. 실행 파일과 작은 모델, 지명 자료는 설치 파일에 들어가고 큰 모델 셋은 앱이 받습니다(`assets.json`의 `downloaded`). 앱 자료는 `%LOCALAPPDATA%\potoa`에 있습니다.
 
 아직 정하지 않은 것과 권하는 답:
 
