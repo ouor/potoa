@@ -31,7 +31,7 @@
 
 ## 아직 확인하지 못한 것
 
-0.8.0은 첫 공개 버전입니다. 그래픽 메모리가 4GB인 PC, 아이폰에서 바로 꺼낸 HEIC 원본, OneDrive나 USB에 있는 사진은 충분히 시험하지 못했습니다. 문제가 있으면 [이슈](https://github.com/ouor/potoa/issues)로 알려 주세요.
+공개한 지 얼마 안 된 앱입니다. 그래픽 메모리가 4GB인 PC, 아이폰에서 바로 꺼낸 HEIC 원본, OneDrive나 USB에 있는 사진은 충분히 시험하지 못했습니다. 문제가 있으면 [이슈](https://github.com/ouor/potoa/issues)로 알려 주세요.
 
 ---
 

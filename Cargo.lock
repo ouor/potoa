@@ -2787,7 +2787,7 @@ dependencies = [
 
 [[package]]
 name = "potoa-app"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "potoa-assets",
  "potoa-core",
@@ -2814,7 +2814,7 @@ dependencies = [
 
 [[package]]
 name = "potoa-assets"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "potoa-core",
  "serde",
@@ -2826,7 +2826,7 @@ dependencies = [
 
 [[package]]
 name = "potoa-core"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "jiff",
  "serde",
@@ -2839,7 +2839,7 @@ dependencies = [
 
 [[package]]
 name = "potoa-engine"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "getrandom 0.4.4",
  "image",
@@ -2864,7 +2864,7 @@ dependencies = [
 
 [[package]]
 name = "potoa-exiftool"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "base64 0.23.1",
  "jiff",
@@ -2878,7 +2878,7 @@ dependencies = [
 
 [[package]]
 name = "potoa-faces"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "image",
  "ort",
@@ -2888,7 +2888,7 @@ dependencies = [
 
 [[package]]
 name = "potoa-geo"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "potoa-assets",
  "potoa-core",
@@ -2898,7 +2898,7 @@ dependencies = [
 
 [[package]]
 name = "potoa-llama"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.4",
@@ -2913,7 +2913,7 @@ dependencies = [
 
 [[package]]
 name = "potoa-media"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "fast_image_resize",
  "heic-decoder",
@@ -2928,7 +2928,7 @@ dependencies = [
 
 [[package]]
 name = "potoa-platform"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "potoa-core",
  "sha2",
@@ -2938,7 +2938,7 @@ dependencies = [
 
 [[package]]
 name = "potoa-store"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "jiff",
  "potoa-core",
@@ -2955,7 +2955,7 @@ dependencies = [
 
 [[package]]
 name = "potoa-testkit"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "potoa-core",
  "serde_json",
