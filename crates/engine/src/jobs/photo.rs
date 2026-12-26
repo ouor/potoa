@@ -15,8 +15,8 @@ use potoa_store::{
 use super::Position;
 use crate::{Context, pictures::keep_tile};
 
-pub(super) enum Look {
-    Photo(RgbImage),
+pub(super) enum Look<T = RgbImage> {
+    Photo(T),
     /// It cannot be read now. It may be back at the next run.
     NotNow(ErrorCode),
     /// The content is damaged or of an unknown kind.

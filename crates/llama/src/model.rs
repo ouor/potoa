@@ -8,6 +8,9 @@ pub const PROMPT_VERSION: u32 = 1;
 pub const IMAGE_SIDE: u32 = 1024;
 /// Tokens. The photo and one question have to fit in one batch.
 pub const BATCH: &str = "2048";
+/// Photos to ask about at the same time. The server answers one after the other, but
+/// unpacks the next photo meanwhile. This changes neither the answers nor the memory.
+pub const AT_ONCE: usize = 3;
 /// Measured: 560 MB less than all layers, and each photo takes about 1.7 times as long.
 /// The server's own `--fit` changes nothing for this model.
 pub const LOW_MEMORY_LAYERS: &str = "8";

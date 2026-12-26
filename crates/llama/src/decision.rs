@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::{
-    model::BATCH,
+    model::{AT_ONCE, BATCH},
     server::{Running, Server},
 };
 
@@ -21,7 +21,10 @@ const WARM_UP_LIMIT: Duration = Duration::from_secs(600);
 /// 1024 x 768, plain grey.
 const WARM_UP_PHOTO: &[u8] = include_bytes!("warm-up.jpg");
 
-pub struct Decision(Server);
+pub struct Decision {
+    server: Server,
+    at_once: usize,
+}
 
 impl Decision {
     pub fn start(
@@ -34,7 +37,13 @@ impl Decision {
         let mut arguments: Vec<OsString> =
             vec!["-m".into(), model.into(), "--mmproj".into(), projector.into()];
         arguments.extend(["-c", BATCH, "-b", BATCH, "-ub", BATCH].map(OsString::from));
-        let mut session = Self(Server::start(running, program, &arguments, device)?);
+        let session = Self {
+            server: Server::start(running, program, &arguments, device)?,
+            at_once: match device {
+                Device::Gpu => AT_ONCE,
+                Device::GpuLowMemory | Device::Cpu => 1,
+            },
+        };
         let questions: Vec<_> = builtin::TAGS.iter().map(Question::from).collect();
         session.ask(WARM_UP_PHOTO, &questions, WARM_UP_LIMIT)?;
         Ok(session)
@@ -42,13 +51,19 @@ impl Decision {
 }
 
 impl DecisionSession for Decision {
+    fn at_once(&self) -> usize {
+        self.at_once
+    }
+
     fn ask(
-        &mut self,
+        &self,
         jpeg: &[u8],
         questions: &[Question],
         timeout: Duration,
     ) -> AppResult<BTreeMap<String, RawAnswer>> {
-        let reply: Reply = self.0.post("/v1/systemone", &body(jpeg, questions), timeout)?;
+        let reply: Reply = self
+            .server
+            .post("/v1/systemone", &body(jpeg, questions), timeout)?;
         questions
             .iter()
             .map(|question| {

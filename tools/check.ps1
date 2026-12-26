@@ -26,7 +26,7 @@ $faces = $path.onnxRuntime, $path.faceDetector, $path.faceRecognizer, 'faces/lfw
 $models = $path.llamaServer, $path.decisionModel, $path.decisionProjector, 'photos/coco'
 
 # These only measure or take very long without optimization. Their comments tell how to run them.
-$measurements = 'time_tiles', 'how_long_copies_take', 'how_long_an_import_takes', 'time_for_a_big_library', 'a_big_library_stays_usable'
+$measurements = 'time_tiles', 'how_long_copies_take', 'how_long_an_import_takes', 'time_for_a_big_library', 'a_big_library_stays_usable', 'how_fast_it_is'
 
 $rust = @(
     @{ Name = 'rust format'; Run = 'cargo fmt --all --check' }

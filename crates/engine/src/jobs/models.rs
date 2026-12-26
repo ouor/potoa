@@ -49,12 +49,20 @@ enum Session {
     Draft(Box<dyn DraftSession>),
 }
 
+/// A photo and what to ask about it.
+pub(crate) struct Asked<'a> {
+    pub jpeg: &'a [u8],
+    pub questions: &'a [Question],
+}
+
+type Answers = AppResult<BTreeMap<String, RawAnswer>>;
+
 /// An error next to this means that the model itself cannot go on.
 pub(crate) enum Reply {
     Answers {
         answers: BTreeMap<String, RawAnswer>,
-        /// `None` when it took more than one try, which says nothing about the speed.
-        took: Option<Duration>,
+        /// Otherwise the time it took says nothing about the speed.
+        at_first_try: bool,
     },
     /// Only this photo failed, after all tries.
     Failed(ErrorCode),
@@ -106,19 +114,53 @@ impl Models {
         self.decision(&mut self.lock()).map(|_| ())
     }
 
-    /// Asks again after an error, and once more after a restart.
-    pub fn ask(&self, jpeg: &[u8], questions: &[Question]) -> AppResult<Reply> {
-        const TRIES: usize = 3;
+    /// How many photos to ask about at the same time.
+    pub fn at_once(&self) -> usize {
+        match &self.lock().session {
+            Session::Decision(session) => session.at_once().max(1),
+            _ => 1,
+        }
+    }
+
+    /// Asks about all of them at the same time. The replies have the same order.
+    pub fn ask(&self, asked: &[Asked]) -> AppResult<Vec<Reply>> {
         let mut loaded = self.lock();
+        let limit = loaded.limit();
+        let first = together(self.decision_again(&mut loaded)?, asked, limit);
+        let mut failed = false;
+        asked
+            .iter()
+            .zip(first)
+            .map(|(asked, first)| {
+                // What fails one request often fails the others with it, for example when
+                // the server ends. Only the first error counts, the others ask again.
+                let counts = first.is_ok() || !std::mem::replace(&mut failed, true);
+                self.insist(&mut loaded, asked, counts.then_some(first))
+            })
+            .collect()
+    }
+
+    /// Asks again after an error, and once more after a restart. `first`: the result of the
+    /// first try.
+    fn insist(&self, loaded: &mut Loaded, asked: &Asked, mut first: Option<Answers>) -> AppResult<Reply> {
+        const TRIES: usize = 3;
         let mut failures = 0;
         loop {
-            let limit = loaded.limit();
-            let session = self.decision_again(&mut loaded)?;
-            let start = Instant::now();
-            match session.ask(jpeg, questions, limit) {
+            let result = match first.take() {
+                Some(result) => result,
+                None => {
+                    let limit = loaded.limit();
+                    let session = self.decision_again(loaded)?;
+                    session.ask(asked.jpeg, asked.questions, limit)
+                }
+            };
+            match result {
                 Ok(answers) => {
-                    let took = (failures == 0).then(|| start.elapsed());
-                    return Ok(Reply::Answers { answers, took });
+                    let at_first_try = failures == 0;
+                    return Ok(Reply::Answers {
+                        answers,
+                        at_first_try,
+                    });
                 }
                 Err(error) if error.code == ErrorCode::GpuOutOfMemory => {
                     loaded.session = Session::None;
@@ -249,6 +291,21 @@ impl Models {
     fn lock(&self) -> MutexGuard<'_, Loaded> {
         self.loaded.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+fn together(session: &dyn DecisionSession, asked: &[Asked], limit: Duration) -> Vec<Answers> {
+    let ask = |asked: &Asked| session.ask(asked.jpeg, asked.questions, limit);
+    if let [alone] = asked {
+        return vec![ask(alone)];
+    }
+    thread::scope(|scope| {
+        let threads: Vec<_> = asked.iter().map(|asked| scope.spawn(|| ask(asked))).collect();
+        let broken = |_| Err(AppError::new(ErrorCode::Internal, "an asking thread ended"));
+        threads
+            .into_iter()
+            .map(|thread| thread.join().unwrap_or_else(broken))
+            .collect()
+    })
 }
 
 fn not_loaded() -> AppError {

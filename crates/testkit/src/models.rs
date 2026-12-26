@@ -24,6 +24,8 @@ struct State {
     starts: VecDeque<AppResult<()>>,
     drafts: VecDeque<AppResult<TagDefinition>>,
     delay: Duration,
+    /// 0 stands for 1.
+    at_once: usize,
     asked: Vec<Vec<Question>>,
     feedback: Vec<Vec<Feedback>>,
     started: Vec<Device>,
@@ -55,6 +57,12 @@ impl FakeModels {
     /// How long each request takes.
     pub fn slow(self, delay: Duration) -> Self {
         self.state().delay = delay;
+        self
+    }
+
+    /// How many photos to ask about at the same time. Which of them gets which reply is open.
+    pub fn at_once(self, photos: usize) -> Self {
+        self.state().at_once = photos;
         self
     }
 
@@ -132,7 +140,11 @@ impl Drop for Loaded {
 }
 
 impl DecisionSession for Loaded {
-    fn ask(&mut self, _: &[u8], questions: &[Question], _: Duration) -> Reply {
+    fn at_once(&self) -> usize {
+        self.0.state().at_once.max(1)
+    }
+
+    fn ask(&self, _: &[u8], questions: &[Question], _: Duration) -> Reply {
         let state = self.0.state();
         let (delay, stops) = (state.delay, state.stops);
         drop(state);

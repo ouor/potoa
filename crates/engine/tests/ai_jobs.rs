@@ -83,11 +83,10 @@ fn a_full_run_starts_with_the_newest_and_ends_with_undated_photos() {
     let app = App::new(6, FakeModels::default());
     app.finish_trial();
     add_photos(&app.store, 7, 6);
-    app.decoder.forget();
+    note_the_order(&app);
     app.engine().start_full_run().unwrap();
     app.wait_until_idle();
-    let order: Vec<_> = app.decoder.decoded();
-    assert_eq!(order, ["12.jpg", "10.jpg", "8.jpg", "11.jpg", "7.jpg", "9.jpg"]);
+    assert_eq!(analyzed_in_order(&app), [12, 10, 8, 11, 7, 9]);
 
     // No search for faces and no window: the analysis alone leaves a picture of each photo.
     assert_eq!(app.count("SELECT count(*) FROM face_scan"), 0);
@@ -209,6 +208,79 @@ fn a_cancelled_job_is_gone_but_its_answers_stay() {
     assert!(app.analyzed() >= 3);
     assert!(!app.engine().get_trial().unwrap().finished);
     assert_eq!(app.engine().pause_job(job).unwrap_err().code, ErrorCode::NotFound);
+}
+
+/// Call it before the first answer that [`analyzed_in_order`] should tell.
+fn note_the_order(app: &App) {
+    let sql = "CREATE TABLE noted (id INTEGER PRIMARY KEY, photo_id INTEGER UNIQUE);
+        CREATE TRIGGER note AFTER INSERT ON ai_answer
+        WHEN new.photo_id NOT IN (SELECT photo_id FROM noted)
+        BEGIN INSERT INTO noted (photo_id) VALUES (new.photo_id); END;";
+    app.store.write(|db| Ok(db.execute_batch(sql)?)).unwrap();
+}
+
+fn analyzed_in_order(app: &App) -> Vec<u32> {
+    app.store
+        .read(|db| {
+            let mut rows = db.prepare("SELECT photo_id FROM noted ORDER BY id")?;
+            let photos = rows.query_map([], |row| row.get(0))?;
+            Ok(photos.collect::<Result<_, _>>()?)
+        })
+        .unwrap()
+}
+
+#[test]
+fn photos_asked_about_at_the_same_time_are_each_analyzed_once_and_in_order() {
+    let one_by_one = App::new(50, FakeModels::default());
+    note_the_order(&one_by_one);
+    one_by_one.finish_trial();
+    let app = App::new(
+        50,
+        FakeModels::default().at_once(3).slow(Duration::from_millis(5)),
+    );
+    for photo in [7, 20] {
+        app.decoder.fail(&format!("{photo}.jpg"), ErrorCode::FileCorrupt);
+    }
+    note_the_order(&app);
+    app.finish_trial();
+    assert_eq!((app.analyzed(), app.failed()), (48, 2));
+    assert_eq!(app.models.asked().len(), 48);
+    assert_eq!(app.decoder.decoded().len(), 48, "each was read once");
+    let mut expected = analyzed_in_order(&one_by_one);
+    let mut order = analyzed_in_order(&app);
+    for photos in [&mut expected, &mut order] {
+        photos.retain(|photo| ![7, 20].contains(photo));
+    }
+    assert_eq!(order, expected);
+}
+
+#[test]
+fn a_server_that_ends_during_several_requests_costs_no_photo() {
+    for code in [ErrorCode::ModelFailed, ErrorCode::GpuOutOfMemory] {
+        let failures = (0..3).map(|_| Err(error(code)));
+        let app = App::new(10, FakeModels::new(failures).at_once(3));
+        app.finish_trial();
+        assert_eq!((app.analyzed(), app.failed()), (10, 0));
+        // Three failed, and each of them was asked again.
+        assert_eq!(app.models.asked().len(), 13);
+        let small = app.models.started().contains(&Device::GpuLowMemory);
+        assert_eq!(small, code == ErrorCode::GpuOutOfMemory);
+        assert_eq!(app.models.most_loaded(), 1);
+    }
+}
+
+#[test]
+fn a_pause_during_several_requests_blames_nobody_and_repeats_nothing() {
+    let models = FakeModels::default().at_once(3).slow(Duration::from_millis(20));
+    let app = App::new(30, models);
+    let job = app.engine().start_trial(None).unwrap();
+    app.wait("a few answers", |app| app.analyzed() >= 6);
+    app.engine().pause_job(job).unwrap();
+    app.wait_until_paused();
+    app.engine().resume_job(job, ResumeMode::Normal).unwrap();
+    app.wait_until_idle();
+    assert_eq!((app.analyzed(), app.failed()), (30, 0));
+    assert_eq!(app.models.asked().len(), 30);
 }
 
 #[test]

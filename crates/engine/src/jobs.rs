@@ -1,5 +1,6 @@
 //! What runs in the background (PRD RUN-5 to 10, S11). Scheduling: ARCHITECTURE.md 5.
 
+mod ahead;
 mod faces;
 mod models;
 mod photo;

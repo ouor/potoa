@@ -102,7 +102,9 @@ impl App {
 }
 
 fn add_photos(store: &Store, count: usize) {
-    let mut files: Vec<_> = fs::read_dir(local().join("photos/coco"))
+    let folder = std::env::var_os("POTOA_SPEED_PHOTOS");
+    let folder = folder.map_or_else(|| local().join("photos/coco"), PathBuf::from);
+    let mut files: Vec<_> = fs::read_dir(folder)
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|extension| extension == "jpg"))
@@ -221,4 +223,17 @@ fn the_cpu_can_do_it_too() {
     app.wait_until_idle();
     assert_eq!(app.answered(), 2);
     println!("2 photos on the CPU after {:?}", start.elapsed());
+}
+
+/// Not a check: prints the speed. `POTOA_SPEED_PHOTOS` names another folder of JPEGs.
+#[test]
+#[ignore = "needs .local"]
+fn how_fast_it_is() {
+    let app = App::new(200);
+    app.engine.start_trial(None).unwrap();
+    app.wait("answers", |app| app.answered() >= 20);
+    let (start, before) = (Instant::now(), app.answered());
+    app.wait_until_idle();
+    let took = start.elapsed() / (app.answered() - before);
+    println!("{took:?} for each photo");
 }

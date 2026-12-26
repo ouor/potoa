@@ -1,9 +1,6 @@
-//! Trials and tag jobs: one request to the decision model per step.
+//! Trials and tag jobs: each step asks the decision model about a few photos.
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{collections::HashMap, sync::Arc, thread, time::Instant};
 
 use potoa_core::{
     AppError, AppResult, ErrorCode,
@@ -12,20 +9,22 @@ use potoa_core::{
     tag::TagKind,
 };
 use potoa_store::{
-    analysis::{self as rows, Answer, QueuedPhoto, Stage},
+    analysis::{self as rows, Answer, Stage},
     trial,
 };
 
 use super::{
     JobKind, Progress, Step, Work,
-    models::Reply,
-    photo::{Look, Skipped, Suspects, look, position},
+    ahead::{Ahead, Picture, Read},
+    models::{Asked, Reply},
+    photo::{Skipped, Suspects, position},
     plan::{Plan, QuestionSet, Scope, range},
     speed::Speed,
 };
 use crate::Context;
 
-const JPEG_QUALITY: u8 = 90;
+/// Photos to have ready or in work for each one that is asked about.
+const READY: usize = 3;
 
 pub(crate) struct Tagging {
     context: Arc<Context>,
@@ -35,21 +34,16 @@ pub(crate) struct Tagging {
     plan: Plan,
     /// One for each set of the plan.
     speeds: Vec<Speed>,
-    /// The part of them for reading the photo.
+    /// The part of them for waiting for the photo.
     look_speed: Speed,
-    /// The photo at the head of the queue, ready for the model.
-    picture: Option<Picture>,
+    ahead: Ahead,
+    /// Photos near the head of the queue, ready for the model.
+    pictures: HashMap<PhotoId, Picture>,
     suspects: Suspects<Failure>,
     skipped: Skipped,
     /// Why the last photo without an answer has none.
     last_problem: Option<ErrorCode>,
     insisted: bool,
-}
-
-struct Picture {
-    photo: PhotoId,
-    jpeg: Vec<u8>,
-    took: Duration,
 }
 
 struct Failure {
@@ -70,6 +64,7 @@ impl Tagging {
             .map_err(|_| AppError::new(ErrorCode::Internal, "unreadable job scope"))?;
         let (plan, speeds) = Self::plan(&context, job, kind, &scope)?;
         Ok(Self {
+            ahead: Ahead::new(context.clone()),
             context,
             job,
             kind,
@@ -77,7 +72,7 @@ impl Tagging {
             plan,
             speeds,
             look_speed: Speed::new(None),
-            picture: None,
+            pictures: HashMap::new(),
             suspects: Suspects::new(),
             skipped: Skipped::new(insisted),
             last_problem: None,
@@ -109,60 +104,62 @@ impl Tagging {
         Ok(())
     }
 
-    /// The next photo and set. The photo's kind may have become known since the plan was made.
-    fn next(&mut self) -> AppResult<Option<(QueuedPhoto, usize)>> {
-        while let Some(todo) = self.plan.queue.front_mut() {
+    /// The next photos, each with the first set it lacks. A photo's kind may have become
+    /// known since the plan was made.
+    fn upcoming(&mut self, count: usize) -> AppResult<Vec<(PhotoId, usize)>> {
+        let mut upcoming = Vec::new();
+        while upcoming.len() < count
+            && let Some(todo) = self.plan.queue.get_mut(upcoming.len())
+        {
+            let photo = todo.photo.photo;
             let Some(&set) = todo.sets.front() else {
-                self.plan.queue.pop_front();
+                self.leave(photo);
                 continue;
             };
-            let photo = todo.photo;
             if self.plan.sets[set].ordinary_photos
-                && !self.context.store.read(|db| rows::is_ordinary(db, photo.photo))?
+                && !self.context.store.read(|db| rows::is_ordinary(db, photo))?
             {
                 todo.sets.pop_front();
                 continue;
             }
-            return Ok(Some((photo, set)));
+            upcoming.push((photo, set));
         }
-        Ok(None)
+        Ok(upcoming)
     }
 
-    /// `None`: the file cannot be read now or never. Either way the photo is dealt with.
-    fn picture(&mut self, photo: PhotoId) -> AppResult<Option<&Picture>> {
-        if self.picture.as_ref().is_none_or(|picture| picture.photo != photo) {
-            self.picture = None;
-            let start = Instant::now();
-            let side = self.context.ports.models.decision_identity().image_side;
-            match look(&self.context, photo, side)? {
-                Look::Photo(image) => {
-                    self.skipped.in_reach();
-                    let jpeg = self.context.ports.decoder.encode_jpeg(&image, JPEG_QUALITY)?;
-                    let took = start.elapsed();
-                    self.look_speed.add(took);
-                    self.picture = Some(Picture { photo, jpeg, took });
-                }
-                Look::NotNow(code) => {
-                    self.last_problem = Some(code);
-                    self.leave_photo();
-                    self.skipped.add(photo, code)?;
-                }
-                Look::Broken(code) => {
-                    self.last_problem = Some(code);
-                    self.skipped.in_reach();
-                    let sets = self.leave_photo();
-                    self.store_failure(&Failure { photo, sets, code }, Stage::Decode)?;
-                }
+    /// `false`: the file cannot be read now or never. Either way the photo is dealt with.
+    fn has_picture(&mut self, photo: PhotoId) -> AppResult<bool> {
+        if self.pictures.contains_key(&photo) {
+            return Ok(true);
+        }
+        match self.ahead.take(photo)? {
+            Read::Picture(picture) => {
+                self.skipped.in_reach();
+                self.look_speed.add(picture.waited);
+                self.pictures.insert(photo, picture);
+                return Ok(true);
+            }
+            Read::NotNow(code) => {
+                self.last_problem = Some(code);
+                self.leave(photo);
+                self.skipped.add(photo, code)?;
+            }
+            Read::Broken(code) => {
+                self.last_problem = Some(code);
+                self.skipped.in_reach();
+                let sets = self.leave(photo);
+                self.store_failure(&Failure { photo, sets, code }, Stage::Decode)?;
             }
         }
-        Ok(self.picture.as_ref())
+        Ok(false)
     }
 
-    /// Takes the first photo off the queue and returns what it lacks.
-    fn leave_photo(&mut self) -> Vec<usize> {
-        self.plan
-            .queue
-            .pop_front()
+    /// Takes a photo off the queue and returns what it lacks.
+    fn leave(&mut self, photo: PhotoId) -> Vec<usize> {
+        // It is always near the head.
+        let index = self.plan.queue.iter().position(|todo| todo.photo.photo == photo);
+        index
+            .and_then(|index| self.plan.queue.remove(index))
             .map_or_else(Vec::new, |todo| todo.sets.into())
     }
 
@@ -179,17 +176,18 @@ impl Tagging {
             }
             rows::store_answers(db, photo, setup, &answers)
         })?;
-        if let Some(todo) = self.plan.queue.front_mut() {
+        let mut queue = self.plan.queue.iter_mut();
+        if let Some(todo) = queue.find(|todo| todo.photo.photo == photo) {
             todo.sets.pop_front();
             if todo.sets.is_empty() {
-                self.plan.queue.pop_front();
+                self.leave(photo);
             }
         }
         Ok(())
     }
 
     fn failed(&mut self, photo: PhotoId, code: ErrorCode) -> AppResult<()> {
-        let sets = self.leave_photo();
+        let sets = self.leave(photo);
         self.last_problem = Some(code);
         self.suspects.add(Failure { photo, sets, code }, code)
     }
@@ -257,30 +255,56 @@ impl Work for Tagging {
 
     fn step(&mut self, _wanted: &dyn Fn() -> bool) -> AppResult<Step> {
         self.follow_changes()?;
-        let Some((queued, set)) = self.next()? else {
+        let at_once = self.context.models.at_once();
+        let upcoming = self.upcoming(read_ahead(at_once))?;
+        if upcoming.is_empty() {
             self.finish()?;
             return Ok(Step::Finished);
-        };
-        let photo = queued.photo;
-        if self.picture(photo)?.is_none() {
+        }
+        let mut photos: Vec<_> = upcoming.iter().map(|(photo, _)| *photo).collect();
+        self.pictures.retain(|photo, _| photos.contains(photo));
+        photos.retain(|photo| !self.pictures.contains_key(photo));
+        self.ahead.read(&photos);
+
+        let mut now = Vec::new();
+        for &(photo, set) in upcoming.iter().take(at_once) {
+            if self.has_picture(photo)? {
+                now.push((photo, set));
+            }
+        }
+        if now.is_empty() {
             return Ok(Step::More);
         }
-        let Some(picture) = &self.picture else {
-            return Ok(Step::More);
-        };
-        let reply = self
-            .context
-            .models
-            .ask(&picture.jpeg, &self.plan.sets[set].questions)?;
-        match reply {
-            Reply::Answers { answers, took } => {
-                if let Some(took) = took {
-                    self.speeds[set].add(took + picture.took);
+        let asked: Vec<_> = now
+            .iter()
+            .map(|(photo, set)| Asked {
+                jpeg: &self.pictures[photo].jpeg,
+                questions: &self.plan.sets[*set].questions,
+            })
+            .collect();
+        let start = Instant::now();
+        let replies = self.context.models.ask(&asked)?;
+        let took = start.elapsed() / now.len() as u32;
+        let is_smooth = replies.iter().all(|reply| {
+            matches!(
+                reply,
+                Reply::Answers {
+                    at_first_try: true,
+                    ..
                 }
-                let answers = by_revision(&self.plan.sets[set], answers)?;
-                self.answered(photo, set, answers)?;
+            )
+        });
+        for ((photo, set), reply) in now.into_iter().zip(replies) {
+            match reply {
+                Reply::Answers { answers, .. } => {
+                    if is_smooth {
+                        self.speeds[set].add(took + self.pictures[&photo].waited);
+                    }
+                    let answers = by_revision(&self.plan.sets[set], answers)?;
+                    self.answered(photo, set, answers)?;
+                }
+                Reply::Failed(code) => self.failed(photo, code)?,
             }
-            Reply::Failed(code) => self.failed(photo, code)?,
         }
         Ok(Step::More)
     }
@@ -297,6 +321,13 @@ impl Work for Tagging {
             tag: self.plan.next_set().and_then(|set| set.tag),
         }
     }
+}
+
+/// How many photos to have ready or in work, those to ask about now included. Other programs
+/// keep half of the CPU.
+fn read_ahead(at_once: usize) -> usize {
+    let cores = thread::available_parallelism().map_or(1, usize::from);
+    (at_once * READY).min(cores / 2).max(at_once)
 }
 
 /// As stored: every value key with its probability.

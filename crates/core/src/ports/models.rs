@@ -45,13 +45,16 @@ pub enum Device {
 }
 
 /// A loaded model. Dropping it ends the process and frees the GPU.
-pub trait DecisionSession: Send {
+pub trait DecisionSession: Send + Sync {
+    /// How many requests at the same time keep the device busy.
+    fn at_once(&self) -> usize;
+
     /// Questions of one request influence each other. Callers send either exactly
     /// [`crate::builtin::TAGS`] in order, or a single question.
     ///
     /// `Err(ModelTimeout)` leaves the session usable for a retry.
     fn ask(
-        &mut self,
+        &self,
         jpeg: &[u8],
         questions: &[Question],
         timeout: Duration,
